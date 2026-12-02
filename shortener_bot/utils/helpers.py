@@ -33,15 +33,24 @@ def apply_filters(text: str, uploader_id: int) -> str:
 
 
 def get_short_link(url: str) -> str:
+    token = (settings.external_api.terabox_token or "").strip()
+    if not url or not token:
+        return url
+    encoded_token = quote(token, safe='')
     try:
         r = requests.get(
-            f"{settings.external_api.shortener_api_url}?api={settings.external_api.terabox_token}&url={quote(url)}",
+            f"{settings.external_api.shortener_api_url}?api={encoded_token}&url={quote(str(url), safe='')}",
             timeout=8,
         ).json()
-        if r and r.get("status") != "error" and r.get("shortenedUrl"):
+        if isinstance(r, dict) and r.get("status") != "error" and r.get("shortenedUrl"):
             return r["shortenedUrl"]
     except Exception as e:
-        logger.warning(f"ShortLink API error: {e}")
+        err_msg = str(e)
+        if encoded_token:
+            err_msg = err_msg.replace(encoded_token, "***")
+        if token:
+            err_msg = err_msg.replace(token, "***")
+        logger.warning(f"ShortLink API error: {err_msg}")
     return url
 
 
@@ -56,7 +65,7 @@ def ico(val: int) -> str:
 def format_time_ago(iso_time: str) -> str:
     try:
         dt = datetime.fromisoformat(iso_time.replace("Z", "+00:00"))
-        now = datetime.now()
+        now = datetime.now(dt.tzinfo) if dt.tzinfo is not None else datetime.now()
         diff = now - dt
         seconds = int(diff.total_seconds())
 
@@ -78,7 +87,7 @@ def format_time_ago(iso_time: str) -> str:
 
 def get_file_count_from_link(link: str) -> int:
     try:
-        m = re.search(r'[?&]start=([A-Za-z0-9]+)', link)
+        m = re.search(r'[?&]start=([A-Za-z0-9_-]+)', link)
         if not m:
             return 0
         fk = m.group(1)
@@ -94,7 +103,16 @@ def get_file_count_from_link(link: str) -> int:
 def admin_required(func):
     @wraps(func)
     def wrapper(call, bot, *args, **kwargs):
-        cid = str(call.message.chat.id)
+        from_user = getattr(call, "from_user", None)
+        uid = getattr(from_user, "id", None) if from_user is not None else None
+        if not (isinstance(uid, (int, str)) and not isinstance(uid, bool)):
+            msg = getattr(call, "message", None)
+            chat = getattr(msg, "chat", None) if msg is not None else None
+            uid = getattr(chat, "id", None) if chat is not None else None
+        if not (isinstance(uid, (int, str)) and not isinstance(uid, bool)):
+            bot.answer_callback_query(call.id, "⛔ এডমিন অ্যাক্সেস প্রয়োজন!", show_alert=True)
+            return
+        cid = str(uid)
         if UserModel.is_banned(cid):
             bot.answer_callback_query(call.id, "🚫 আপনি ব্যান করা হয়েছেন!", show_alert=True)
             return
@@ -108,23 +126,27 @@ def admin_required(func):
 def build_post_markup(user: dict, dl_link: str, share_text: str):
     from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
+    user = user or {}
     mk = InlineKeyboardMarkup()
 
     if user.get("btn_tutorial", 1):
         from shortener_bot.models.database import db
         for tut in db.tutorials.find():
-            mk.add(InlineKeyboardButton(f"📽️ {tut['name']}", url=tut['url']))
+            tut_url = str(tut.get("url") or "").strip() if isinstance(tut, dict) else ""
+            if tut_url:
+                mk.add(InlineKeyboardButton(f"📽️ {tut.get('name', 'Tutorial')}", url=tut_url))
 
-    for btn in user.get("custom_buttons", []):
-        if btn.get("status") == "on":
-            mk.add(InlineKeyboardButton(btn['name'], url=btn['url']))
+    for btn in (user.get("custom_buttons") or []):
+        btn_url = str(btn.get("url") or "").strip() if isinstance(btn, dict) else ""
+        if isinstance(btn, dict) and btn.get("status") == "on" and btn_url:
+            mk.add(InlineKeyboardButton(btn.get("name", "Link"), url=btn_url))
 
     row = []
-    if user.get("btn_download", 1):
-        row.append(InlineKeyboardButton("📥 ডাউনলোড", url=dl_link))
-    if user.get("btn_share", 1):
-        encoded = quote(share_text, safe='')
-        share_url = f"https://t.me/share/url?url={encoded}&text="
+    if user.get("btn_download", 1) and dl_link and str(dl_link).strip():
+        row.append(InlineKeyboardButton("📥 ডাউনলোড", url=str(dl_link).strip()))
+    if user.get("btn_share", 1) and share_text and str(share_text).strip():
+        encoded = quote(str(share_text), safe='')
+        share_url = f"https://t.me/share/url?url=&text={encoded}"
         row.append(InlineKeyboardButton("🔗 শেয়ার করুন", url=share_url))
     if row:
         mk.row(*row)

@@ -548,7 +548,6 @@
                         <div class="input-wrapper"><i class="fa-solid fa-link"></i><input type="text" id="set-direct-ad-url" placeholder="https://monetag.com/direct-link-url"></div>
                         <p class="field-hint">Adsgram বা Monetag ফলব্যাক হলে এই লিংক ওপেন হবে (সব ধরনের অডিয়েন্স ও প্ল্যাটফর্মের জন্য)।</p>
                     </div>
-                <div class="grid-2">
                     <div class="input-group">
                         <label>Repeat Ad Delay (মিনিট)</label>
                         <div class="input-wrapper"><i class="fa-solid fa-hourglass-half"></i><input type="number" id="set-repeat-ad-delay" placeholder="যেমন: 60 (১ ঘণ্টা)"></div>
@@ -715,7 +714,7 @@
 <!-- Comment Management Modal -->
 <div id="commentModal" class="modal">
     <div class="modal-content">
-        <i class="fa-solid fa-xmark close-btn" role="button" tabindex="0" aria-label="বন্ধ করুন" onclick="document.getElementById('commentModal').style.display='none'"></i>
+        <i class="fa-solid fa-xmark close-btn" role="button" tabindex="0" aria-label="বন্ধ করুন" onclick="closeCommentModal()"></i>
         <div class="modal-title"><i class="fa-solid fa-comments"></i> কমেন্ট রিভিউ ও রিপ্লাই</div>
         <div id="admin-comment-list"></div>
     </div>
@@ -731,18 +730,40 @@
         appId: "1:146679908038:web:aff6867b1d7ed806aa79c7",
         databaseURL: "https://telegram-bot-ca2a6-default-rtdb.firebaseio.com"
     };
-    firebase.initializeApp(firebaseConfig);
-    const db = firebase.database();
 
     // ── সাহায্যকারী ফাংশন ──
     // ডেটাবেসের টেক্সট HTML-এ বসানোর আগে escape (XSS বন্ধ)
     function esc(v) {
         return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     }
+    function escJsAttr(v) {
+        return esc(JSON.stringify(String(v == null ? '' : v)).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029'));
+    }
     // শুধু http/https লিংক গ্রহণযোগ্য (javascript: ইত্যাদি বাদ)
     function safeUrl(u) {
         u = String(u || '').trim();
         return /^https?:\/\//i.test(u) ? u : '';
+    }
+    function isValidTargetUrl(u) {
+        u = String(u || '').trim();
+        return /^(https?:\/\/|tg:\/\/)/i.test(u);
+    }
+
+    let db;
+    if (typeof firebase !== 'undefined') {
+        firebase.initializeApp(firebaseConfig);
+        db = firebase.database();
+    } else {
+        const _noopRef = {
+            on: () => {}, off: () => {},
+            once: () => Promise.reject(new Error("Firebase SDK unavailable")),
+            set: () => Promise.reject(new Error("Firebase SDK unavailable")),
+            update: () => Promise.reject(new Error("Firebase SDK unavailable")),
+            remove: () => Promise.reject(new Error("Firebase SDK unavailable")),
+            push: () => Promise.reject(new Error("Firebase SDK unavailable")),
+            orderByKey: () => _noopRef, limitToLast: () => _noopRef
+        };
+        db = { ref: () => _noopRef };
     }
     // categories যেকোনো আকারে থাকতে পারে: ["নাম", ...] / {id: "নাম"} / {id: {name: "নাম"}}
     // সবগুলোকে [{id, name}] এ রূপান্তর করে (আগে শুধু {name} ধরা হতো, তাই "undefined" দেখাত)
@@ -803,8 +824,9 @@
         document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
         document.querySelectorAll('.tab-content').forEach(content => content.classList.remove('active'));
 
-        btnElement.classList.add('active');
-        document.getElementById('tab-' + tabName).classList.add('active');
+        if (btnElement) btnElement.classList.add('active');
+        const tabEl = document.getElementById('tab-' + tabName);
+        if (tabEl) tabEl.classList.add('active');
     }
 
     // লাইভ ইউজার ট্র্যাকিং
@@ -812,12 +834,13 @@
         const count = snapshot.numChildren() || 0;
         document.getElementById('live-count').innerText = count;
         document.getElementById('live-count-pill').innerText = count;
-    });
+    }, err => console.error('online_users error:', err));
 
     // সেটিংস লোড করা
      db.ref('settings').on('value', (snap) => {
         if (snap.exists()) {
-            const data = snap.val();
+            const raw = snap.val();
+            const data = (raw && typeof raw === 'object') ? raw : {};
             document.getElementById('set-site-name').value = data.siteName || "";
             document.getElementById('set-tg-app-url').value = data.tgAppUrl || "";
             document.getElementById('set-tutorial-url').value = data.tutorialUrl || "";
@@ -832,7 +855,7 @@
             document.getElementById('set-repeat-ad-delay').value = data.repeatAdDelay || "";
             document.getElementById('dash-site-name').innerText = data.siteName || "StreamX";
         }
-    });
+    }, err => console.error('settings error:', err));
 
     function saveSettings() {
         db.ref('settings').set({
@@ -847,12 +870,14 @@
             idleAdsgramId: document.getElementById('set-idle-adsgram-id').value,
             repeatAdsgramId: document.getElementById('set-repeat-adsgram-id').value,
             dlAdsgramId: document.getElementById('set-dl-adsgram-id').value,
-            repeatAdDelay: parseInt(document.getElementById('set-repeat-ad-delay').value) || 0
-        }).then(() => showToast("সেটিংস সফলভাবে সেভ হয়েছে!", "success"));
+            repeatAdDelay: Math.max(0, parseInt(document.getElementById('set-repeat-ad-delay').value, 10) || 0)
+        }).then(() => showToast("সেটিংস সফলভাবে সেভ হয়েছে!", "success"))
+          .catch(err => showToast("সেটিংস সেভ করা যায়নি: " + (err.message || err), "error"));
     }
 
     // ক্যাটাগরি লজিক
     let catCount = 0;
+    let currentCats = [];
     db.ref('categories').on('value', snap => {
         try {
             const catList = document.getElementById('category-list');
@@ -861,6 +886,7 @@
 
             let opts = '<option value="Others">Others</option>';
             const cats = normCats(snap.val());
+            currentCats = cats;
             catCount = cats.length;
             document.getElementById('stats-total-cats').innerText = catCount;
 
@@ -870,9 +896,11 @@
                     list += `
                     <div class="cat-item">
                         <span><i class="fa-solid fa-folder"></i> ${esc(c.name)}</span>
-                        <button onclick="deleteCat('${esc(c.id)}')"><i class="fa-solid fa-trash"></i> ডিলিট</button>
+                        <button onclick="deleteCat(${escJsAttr(c.id)})"><i class="fa-solid fa-trash"></i> ডিলিট</button>
                     </div>`;
-                    opts += `<option value="${esc(c.name)}">${esc(c.name)}</option>`;
+                    if (c.name.toLowerCase() !== 'others') {
+                        opts += `<option value="${esc(c.name)}">${esc(c.name)}</option>`;
+                    }
                 });
                 catList.innerHTML = list;
             } else {
@@ -882,7 +910,15 @@
             uploadSelect.innerHTML = opts;
             editSelect.innerHTML = opts;
             if (prevAdd) uploadSelect.value = prevAdd;
-            if (prevEdit) editSelect.value = prevEdit;
+            if (prevEdit) {
+                if (!Array.from(editSelect.options).some(o => o.value === prevEdit)) {
+                    const extraOpt = document.createElement('option');
+                    extraOpt.value = prevEdit;
+                    extraOpt.textContent = prevEdit;
+                    editSelect.appendChild(extraOpt);
+                }
+                editSelect.value = prevEdit;
+            }
         } catch (e) {
             showLoadError('category-list', 'ক্যাটাগরি', e);
         }
@@ -891,15 +927,21 @@
     function addCategory() {
         const name = document.getElementById('new-cat-name').value.trim();
         if (name === '') return showToast("ক্যাটাগরির নাম লিখুন!", "error");
+        if (name.toLowerCase() === 'others' || currentCats.some(c => c.name.toLowerCase() === name.toLowerCase())) {
+            return showToast("এই ক্যাটাগরি আগেই রয়েছে!", "error");
+        }
         db.ref('categories').push({ name: name }).then(() => {
             document.getElementById('new-cat-name').value = '';
             showToast("ক্যাটাগরি যুক্ত করা হয়েছে!", "success");
-        });
+        }).catch(err => showToast("ক্যাটাগরি যুক্ত করা যায়নি: " + (err.message || err), "error"));
     }
 
     function deleteCat(id) {
+        if (!id) return;
         if (confirm("এই ক্যাটাগরি ডিলিট করবেন?")) {
-            db.ref('categories/' + id).remove().then(() => showToast("ক্যাটাগরি মুছে ফেলা হয়েছে!", "success"));
+            db.ref('categories/' + id).remove()
+                .then(() => showToast("ক্যাটাগরি মুছে ফেলা হয়েছে!", "success"))
+                .catch(err => showToast("ক্যাটাগরি ডিলিট করা যায়নি: " + (err.message || err), "error"));
         }
     }
 
@@ -909,11 +951,14 @@
         const c = document.getElementById('add-category').value || "Others";
         const th = document.getElementById('add-thumb').value.trim();
         const u = document.getElementById('add-url').value.trim();
-        const watchAds = parseInt(document.getElementById('add-watch-ads').value) || 1;
+        const watchAds = Math.max(1, parseInt(document.getElementById('add-watch-ads').value, 10) || 1);
         const fcUrl = document.getElementById('add-fc-url').value.trim();
-        const fcAds = parseInt(document.getElementById('add-fc-ads').value) || 0;
+        const fcAds = Math.max(0, parseInt(document.getElementById('add-fc-ads').value, 10) || 0);
 
         if (!t || !u) return showToast("শিরোনাম এবং টার্গেট লিঙ্ক দিন!", "error");
+        if (!isValidTargetUrl(u)) return showToast("সঠিক টার্গেট লিঙ্ক দিন (http://, https:// বা tg:// সহ)!", "error");
+        if (th && !safeUrl(th)) return showToast("সঠিক থাম্বনেইল লিঙ্ক দিন (http:// বা https:// সহ)!", "error");
+        if (fcUrl && !isValidTargetUrl(fcUrl)) return showToast("সঠিক ফুল কালেকশন লিঙ্ক দিন (http://, https:// বা tg:// সহ)!", "error");
 
         db.ref('videos').push({
             title: t,
@@ -937,7 +982,8 @@
             document.getElementById('add-watch-ads').value = "1";
             document.getElementById('add-fc-url').value = "";
             document.getElementById('add-fc-ads').value = "";
-        });
+        })
+        .catch(err => showToast("আপলোড ব্যর্থ হয়েছে: " + (err.message || err), "error"));
     }
 
     // ভিডিও লিস্ট (পেজ করা — একবারে সব ভিডিও ডাউনলোড/রেন্ডার করে না) এবং ড্যাশবোর্ড স্ট্যাট
@@ -968,9 +1014,9 @@
                             ${v.fullCollectionUrl ? `<span class="badge badge-warning"><i class="fa-solid fa-link"></i> FC Active</span>` : ''}
                         </div>
                         <div class="vcard-actions">
-                            <button class="btn btn-ghost" onclick="manageComments('${esc(id)}')"><i class="fa-solid fa-comments"></i> কমেন্টস</button>
-                            <button class="btn btn-ghost" onclick="openEditModal('${esc(id)}')"><i class="fa-solid fa-pen"></i> এডিট</button>
-                            <button class="btn btn-ghost btn-ghost-danger" onclick="deleteVideo('${esc(id)}')"><i class="fa-solid fa-trash"></i> ডিলিট</button>
+                            <button class="btn btn-ghost" onclick="manageComments(${escJsAttr(id)})"><i class="fa-solid fa-comments"></i> কমেন্টস</button>
+                            <button class="btn btn-ghost" onclick="openEditModal(${escJsAttr(id)})"><i class="fa-solid fa-pen"></i> এডিট</button>
+                            <button class="btn btn-ghost btn-ghost-danger" onclick="deleteVideo(${escJsAttr(id)})"><i class="fa-solid fa-trash"></i> ডিলিট</button>
                         </div>
                     </div>
                 </div>`;
@@ -1044,54 +1090,98 @@
     }, 15000);
 
     function deleteVideo(id) {
+        if (!id) return;
         if (confirm("⚠️ আপনি কি সত্যিই এই লিঙ্কটি ডিলিট করতে চান?")) {
-            db.ref('videos/' + id).remove().then(() => showToast("লিঙ্কটি ডিলিট করা হয়েছে!", "success"));
+            db.ref('videos/' + id).remove()
+                .then(() => showToast("লিঙ্কটি ডিলিট করা হয়েছে!", "success"))
+                .catch(err => showToast("লিঙ্ক ডিলিট করা যায়নি: " + (err.message || err), "error"));
         }
     }
 
     function openEditModal(id) {
+        if (!id) return;
         db.ref('videos/' + id).once('value').then(snap => {
             let v = snap.val();
-            if (!v) return showToast("ভিডিওটি পাওয়া যায়নি!", "error");
+            if (!v || typeof v !== 'object') return showToast("ভিডিওটি পাওয়া যায়নি!", "error");
             document.getElementById('edit-id').value = id;
-            document.getElementById('edit-title').value = v.title;
-            document.getElementById('edit-category').value = v.category || "Others";
+            document.getElementById('edit-title').value = v.title || "";
+            const catVal = v.category || "Others";
+            const editSelect = document.getElementById('edit-category');
+            if (!Array.from(editSelect.options).some(o => o.value === catVal)) {
+                const extraOpt = document.createElement('option');
+                extraOpt.value = catVal;
+                extraOpt.textContent = catVal;
+                editSelect.appendChild(extraOpt);
+            }
+            editSelect.value = catVal;
             document.getElementById('edit-thumb').value = v.thumb || "";
             document.getElementById('edit-url').value = v.url || "";
             document.getElementById('edit-watch-ads').value = v.watchAds || 1;
             document.getElementById('edit-fc-url').value = v.fullCollectionUrl || "";
             document.getElementById('edit-fc-ads').value = v.fullCollectionAds || "";
             document.getElementById('editModal').style.display = 'flex';
-        });
+        }).catch(err => showToast("ভিডিও লোড করা যায়নি: " + (err.message || err), "error"));
     }
 
     function saveEditVideo() {
-        const id = document.getElementById('edit-id').value;
+        const id = document.getElementById('edit-id').value.trim();
+        if (!id) return showToast("ভিডিও আইডি পাওয়া যায়নি!", "error");
+        const t = document.getElementById('edit-title').value.trim();
+        const c = document.getElementById('edit-category').value || "Others";
+        const th = document.getElementById('edit-thumb').value.trim();
+        const u = document.getElementById('edit-url').value.trim();
+        const watchAds = Math.max(1, parseInt(document.getElementById('edit-watch-ads').value, 10) || 1);
+        const fcUrl = document.getElementById('edit-fc-url').value.trim();
+        const fcAds = Math.max(0, parseInt(document.getElementById('edit-fc-ads').value, 10) || 0);
+
+        if (!t || !u) return showToast("শিরোনাম এবং টার্গেট লিঙ্ক দিন!", "error");
+        if (!isValidTargetUrl(u)) return showToast("সঠিক টার্গেট লিঙ্ক দিন (http://, https:// বা tg:// সহ)!", "error");
+        if (th && !safeUrl(th)) return showToast("সঠিক থাম্বনেইল লিঙ্ক দিন (http:// বা https:// সহ)!", "error");
+        if (fcUrl && !isValidTargetUrl(fcUrl)) return showToast("সঠিক ফুল কালেকশন লিঙ্ক দিন (http://, https:// বা tg:// সহ)!", "error");
+
         db.ref('videos/' + id).update({
-            title: document.getElementById('edit-title').value.trim(),
-            category: document.getElementById('edit-category').value || "Others",
-            thumb: document.getElementById('edit-thumb').value.trim(),
-            url: document.getElementById('edit-url').value.trim(),
-            watchAds: parseInt(document.getElementById('edit-watch-ads').value) || 1,
-            fullCollectionUrl: document.getElementById('edit-fc-url').value.trim(),
-            fullCollectionAds: parseInt(document.getElementById('edit-fc-ads').value) || 0
+            title: t,
+            category: c,
+            thumb: th,
+            url: u,
+            watchAds: watchAds,
+            fullCollectionUrl: fcUrl,
+            fullCollectionAds: fcAds
         }).then(() => {
             showToast("ভিডিও লিঙ্ক সফলভাবে আপডেট হয়েছে!", "success");
             document.getElementById('editModal').style.display = 'none';
-        });
+        }).catch(err => showToast("আপডেট ব্যর্থ হয়েছে: " + (err.message || err), "error"));
     }
 
     let activeVideoForComment = null;
+    let activeCommentRef = null;
     let commentCache = {};   // কমেন্টের টেক্সট onclick-এ না বসিয়ে এখান থেকে পড়া হয় (ইনজেকশন বন্ধ)
+
+    function closeCommentModal() {
+        if (activeCommentRef) {
+            activeCommentRef.off();
+            activeCommentRef = null;
+        }
+        activeVideoForComment = null;
+        document.getElementById('commentModal').style.display = 'none';
+    }
+
     function manageComments(vidId) {
+        if (!vidId) return;
+        if (activeCommentRef) {
+            activeCommentRef.off();
+            activeCommentRef = null;
+        }
         activeVideoForComment = vidId;
         document.getElementById('commentModal').style.display = 'flex';
-        db.ref('videos/' + vidId + '/comments').on('value', snap => {
+        activeCommentRef = db.ref('videos/' + vidId + '/comments');
+        activeCommentRef.on('value', snap => {
             if (activeVideoForComment !== vidId) return;
             const list = document.getElementById('admin-comment-list');
             const comments = snap.val();
 
-            if (!comments) {
+            if (!comments || typeof comments !== 'object') {
+                commentCache = {};
                 list.innerHTML = `<div class="empty-state"><i class="fa-solid fa-comment-slash"></i><p>এই ভিডিওতে কোনো কমেন্ট নেই।</p></div>`;
                 return;
             }
@@ -1099,43 +1189,53 @@
             commentCache = comments;
             let rows = '';
             Object.keys(comments).reverse().forEach(cid => {
-                let c = comments[cid] || {};
+                let c = comments[cid];
+                if (!c || typeof c !== 'object') return;
                 rows += `
                     <div class="adm-comment">
                         <div class="adm-comment-head"><i class="fa-solid fa-user"></i> ${esc(c.userName || 'Anonymous')}</div>
                         <p class="adm-comment-text">${esc(c.text)}</p>
                         ${c.adminReply ? `<div class="admin-reply-box"><strong>Reply:</strong> ${esc(c.adminReply)}</div>` : ''}
                         <div class="adm-comment-actions">
-                            <button onclick="editComment('${esc(vidId)}', '${esc(cid)}')"><i class="fa-solid fa-pen"></i> এডিট</button>
-                            <button onclick="replyComment('${esc(vidId)}', '${esc(cid)}')"><i class="fa-solid fa-reply"></i> রিপ্লাই</button>
-                            <button class="danger" onclick="deleteComment('${esc(vidId)}', '${esc(cid)}')"><i class="fa-solid fa-trash"></i> ডিলিট</button>
+                            <button onclick="editComment(${escJsAttr(vidId)}, ${escJsAttr(cid)})"><i class="fa-solid fa-pen"></i> এডিট</button>
+                            <button onclick="replyComment(${escJsAttr(vidId)}, ${escJsAttr(cid)})"><i class="fa-solid fa-reply"></i> রিপ্লাই</button>
+                            <button class="danger" onclick="deleteComment(${escJsAttr(vidId)}, ${escJsAttr(cid)})"><i class="fa-solid fa-trash"></i> ডিলিট</button>
                         </div>
                     </div>
                 `;
             });
-            list.innerHTML = rows;
-        });
+            list.innerHTML = rows || `<div class="empty-state"><i class="fa-solid fa-comment-slash"></i><p>এই ভিডিওতে কোনো কমেন্ট নেই।</p></div>`;
+        }, err => showLoadError('admin-comment-list', 'কমেন্টস', err));
     }
 
     function editComment(vidId, cid) {
+        if (!vidId || !cid) return;
         const oldText = (commentCache[cid] && commentCache[cid].text) || '';
         let newText = prompt("কমেন্ট এডিট করুন:", oldText);
         if (newText !== null && newText.trim() !== "") {
-            db.ref(`videos/${vidId}/comments/${cid}`).update({ text: newText.trim() }).then(() => showToast("কমেন্ট আপডেট করা হয়েছে!", "success"));
+            db.ref(`videos/${vidId}/comments/${cid}`).update({ text: newText.trim() })
+                .then(() => showToast("কমেন্ট আপডেট করা হয়েছে!", "success"))
+                .catch(err => showToast("কমেন্ট আপডেট ব্যর্থ হয়েছে: " + (err.message || err), "error"));
         }
     }
 
     function replyComment(vidId, cid) {
+        if (!vidId || !cid) return;
         const oldReply = (commentCache[cid] && commentCache[cid].adminReply) || '';
         let reply = prompt("অ্যাডমিন রিপ্লাই দিন:", oldReply);
         if (reply !== null) {
-            db.ref(`videos/${vidId}/comments/${cid}`).update({ adminReply: reply.trim() }).then(() => showToast("রিপ্লাই পোস্ট করা হয়েছে!", "success"));
+            db.ref(`videos/${vidId}/comments/${cid}`).update({ adminReply: reply.trim() })
+                .then(() => showToast("রিপ্লাই পোস্ট করা হয়েছে!", "success"))
+                .catch(err => showToast("রিপ্লাই পোস্ট ব্যর্থ হয়েছে: " + (err.message || err), "error"));
         }
     }
 
     function deleteComment(vidId, cid) {
+        if (!vidId || !cid) return;
         if (confirm("এই কমেন্টটি ডিলিট করতে চান?")) {
-            db.ref(`videos/${vidId}/comments/${cid}`).remove().then(() => showToast("কমেন্টটি মুছে ফেলা হয়েছে!", "success"));
+            db.ref(`videos/${vidId}/comments/${cid}`).remove()
+                .then(() => showToast("কমেন্টটি মুছে ফেলা হয়েছে!", "success"))
+                .catch(err => showToast("কমেন্ট ডিলিট ব্যর্থ হয়েছে: " + (err.message || err), "error"));
         }
     }
 </script>

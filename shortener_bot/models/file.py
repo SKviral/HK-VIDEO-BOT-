@@ -1,3 +1,4 @@
+import re
 from typing import List, Dict, Any, Optional
 from shortener_bot.models.database import db
 
@@ -28,29 +29,42 @@ class FileModel:
 
     @staticmethod
     def get_by_key(file_key: str) -> List[Dict[str, Any]]:
+        if not file_key:
+            return []
         return list(db.files.find({"$or": [{"file_key": file_key}, {"batch_id": file_key}]}))
 
     @staticmethod
     def get_by_batch(batch_id: str) -> List[Dict[str, Any]]:
+        if not batch_id:
+            return []
         return list(db.files.find({"batch_id": batch_id}))
 
     @staticmethod
     def count_by_batch(batch_id: str) -> int:
+        if not batch_id:
+            return 0
         return db.files.count_documents({"batch_id": batch_id})
 
     @staticmethod
     def count_by_key(file_key: str) -> int:
+        if not file_key:
+            return 0
         return db.files.count_documents({"$or": [{"file_key": file_key}, {"batch_id": file_key}]})
 
     @staticmethod
     def search(query: str, limit: int = 50) -> List[Dict[str, Any]]:
+        if limit <= 0:
+            return []
+        escaped_query = re.escape(str(query)) if query else ""
         return list(db.files.find({
             "$or": [
-                {"file_key": {"$regex": query, "$options": "i"}},
-                {"batch_id": {"$regex": query, "$options": "i"}},
+                {"file_key": {"$regex": escaped_query, "$options": "i"}},
+                {"batch_id": {"$regex": escaped_query, "$options": "i"}},
             ]
         }).limit(limit))
 
     @staticmethod
     def get_recent(limit: int = 50) -> List[Dict[str, Any]]:
+        if limit <= 0:
+            return []
         return list(db.files.find().sort("uploaded_at", -1).limit(limit))

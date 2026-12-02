@@ -18,7 +18,11 @@ callback_data বা বাটন টেক্সট পরিবর্তন �
 """
 
 import os
+import re
+import inspect
 import logging
+from collections.abc import Mapping
+from functools import wraps
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +32,9 @@ VALID_STYLES = ("primary", "success", "danger")
 _NAV_PREFIX = ("🔙", "⬅️", "↩️")
 _NAV_EXACT = {"◀️", "▶️", "⬅️", "➡️", "«", "»", "‹", "›"}
 _NAV_WORDS = ("ব্যাক", "ফিরুন", "Back")
+_NAV_WORD_RE = re.compile(
+    r"(?:^|[^\w\u0980-\u09FF])(?:" + "|".join(re.escape(w) for w in _NAV_WORDS) + r")(?:$|[^\w\u0980-\u09FF])"
+)
 
 # ── স্ট্যাটাস আইকন (সবচেয়ে বেশি অগ্রাধিকার) ──
 _STATUS_OFF = ("🔴",)
@@ -62,7 +69,7 @@ def detect_style(text):
     if all(c.isdigit() or c in "/ " for c in t):
         return None
     # নেভিগেশন
-    if t in _NAV_EXACT or t.startswith(_NAV_PREFIX) or any(w in t for w in _NAV_WORDS):
+    if t in _NAV_EXACT or t.startswith(_NAV_PREFIX) or _NAV_WORD_RE.search(t):
         return None
     # স্ট্যাটাস টগল (🟢/🔴)
     if any(m in t for m in _STATUS_OFF):
@@ -82,17 +89,28 @@ def _apply_style(btn, data):
     try:
         if not isinstance(data, dict):
             return data
-        manual = getattr(btn, "style", None)
-        if "style" in data:
+        if "style" in data and data["style"] is not None:
             if data["style"] not in VALID_STYLES:
+                data = dict(data)
                 data.pop("style", None)
             return data
+        api_kw = getattr(btn, "api_kwargs", None)
+        if isinstance(api_kw, Mapping) and "style" in api_kw and api_kw["style"] is not None:
+            if api_kw["style"] in VALID_STYLES:
+                data = dict(data)
+                data["style"] = api_kw["style"]
+            return data
+        manual = getattr(btn, "style", None)
         if manual is not None:
             if manual in VALID_STYLES:
+                data = dict(data)
                 data["style"] = manual
+            return data
+        if os.environ.get("BUTTON_COLORS", "on").strip().lower() in ("0", "off", "false", "no"):
             return data
         style = detect_style(data.get("text"))
         if style:
+            data = dict(data)
             data["style"] = style
     except Exception as e:  # কখনোই বাটন পাঠানো আটকাবে না
         logger.debug(f"button_colors: style apply failed: {e}")
@@ -100,16 +118,57 @@ def _apply_style(btn, data):
 
 
 def _wrap(cls):
-    if cls is None or getattr(cls, "_hk_colored", False):
+    if cls is None or cls.__dict__.get("_hk_colored", False):
         return False
     original = getattr(cls, "to_dict", None)
     if original is None:
         return False
 
+    orig_init = getattr(cls, "__init__", None)
+    if callable(orig_init):
+        try:
+            params = inspect.signature(orig_init).parameters
+            has_style = "style" in params
+            has_api_kwargs = "api_kwargs" in params
+            has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        except (ValueError, TypeError):
+            has_style = has_api_kwargs = has_var_kw = True
+
+        @wraps(orig_init)
+        def __init__(self, *args, **kwargs):
+            if has_api_kwargs:
+                if has_style:
+                    ak = kwargs.get("api_kwargs")
+                    if isinstance(ak, Mapping) and "style" in ak:
+                        new_ak = dict(ak)
+                        ak_style = new_ak.pop("style")
+                        kwargs["api_kwargs"] = new_ak or None
+                        if "style" not in kwargs and ak_style is not None:
+                            kwargs["style"] = ak_style
+                elif "style" in kwargs:
+                    style_val = kwargs.pop("style")
+                    if style_val is not None:
+                        new_ak = dict(kwargs.get("api_kwargs") or {})
+                        new_ak.setdefault("style", style_val)
+                        kwargs["api_kwargs"] = new_ak
+                orig_init(self, *args, **kwargs)
+            elif not has_style and not has_var_kw and "style" in kwargs:
+                style_val = kwargs.pop("style")
+                orig_init(self, *args, **kwargs)
+                if style_val is not None:
+                    try:
+                        self.style = style_val
+                    except Exception:
+                        pass
+            else:
+                orig_init(self, *args, **kwargs)
+
+        cls.__init__ = __init__
+
+    @wraps(original)
     def to_dict(self, *args, **kwargs):
         return _apply_style(self, original(self, *args, **kwargs))
 
-    to_dict.__doc__ = original.__doc__
     cls.to_dict = to_dict
     try:
         cls._hk_colored = True
@@ -119,37 +178,43 @@ def _wrap(cls):
 
 
 _applied = False
+_patched_libs = set()
 
 
 def apply():
     """সব লাইব্রেরিতে রঙিন বাটন চালু করে। একাধিকবার কল করলেও সমস্যা নেই।"""
     global _applied
-    if _applied:
-        return
     if os.environ.get("BUTTON_COLORS", "on").strip().lower() in ("0", "off", "false", "no"):
-        logger.info("🎨 Colorful buttons disabled via BUTTON_COLORS env")
-        _applied = True
+        if not _applied:
+            logger.info("🎨 Colorful buttons disabled via BUTTON_COLORS env")
+            _applied = True
+        return
+    if "telebot" in _patched_libs and "ptb" in _patched_libs:
         return
 
     patched = []
     # pyTelegramBotAPI (Shortener bot, Web bot)
-    try:
-        from telebot import types as tb_types
-        for name in ("InlineKeyboardButton", "KeyboardButton"):
-            if _wrap(getattr(tb_types, name, None)):
-                patched.append(f"telebot.{name}")
-    except Exception as e:
-        logger.debug(f"button_colors: telebot not patched: {e}")
+    if "telebot" not in _patched_libs:
+        try:
+            from telebot import types as tb_types
+            for name in ("InlineKeyboardButton", "KeyboardButton"):
+                if _wrap(getattr(tb_types, name, None)):
+                    patched.append(f"telebot.{name}")
+            _patched_libs.add("telebot")
+        except Exception as e:
+            logger.debug(f"button_colors: telebot not patched: {e}")
 
     # python-telegram-bot (Approve bot)
-    try:
-        import telegram as ptb
-        for name in ("InlineKeyboardButton", "KeyboardButton"):
-            if _wrap(getattr(ptb, name, None)):
-                patched.append(f"ptb.{name}")
-    except Exception as e:
-        logger.debug(f"button_colors: python-telegram-bot not patched: {e}")
+    if "ptb" not in _patched_libs:
+        try:
+            import telegram as ptb
+            for name in ("InlineKeyboardButton", "KeyboardButton"):
+                if _wrap(getattr(ptb, name, None)):
+                    patched.append(f"ptb.{name}")
+            _patched_libs.add("ptb")
+        except Exception as e:
+            logger.debug(f"button_colors: python-telegram-bot not patched: {e}")
 
-    _applied = True
+    _applied = bool(_patched_libs)
     if patched:
         logger.info(f"🎨 Colorful buttons enabled: {', '.join(patched)}")

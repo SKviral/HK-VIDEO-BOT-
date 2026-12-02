@@ -13,6 +13,7 @@
   --border:rgba(120,120,180,.12);--border2:rgba(120,120,180,.28);
   --accent:#6c63ff;--accent2:#8b85ff;--glow:rgba(108,99,255,.18);
   --green:#22c55e;--red:#ef4444;--yellow:#f59e0b;--cyan:#06b6d4;--pink:#ec4899;
+  --warn:#f59e0b;--success:#22c55e;
   --text:#e8e8f0;--text2:#9090a8;--text3:#5a5a72;
   --mono:'JetBrains Mono',monospace;--sans:'Noto Sans Bengali',sans-serif;
   --r:14px;--rs:10px;
@@ -1053,7 +1054,10 @@ async function doSetup(){
       return;
     }
     if(!r2.ok){
-      showSS(ico('x-circle','ico-xs') + ' সার্ভার এরর: HTTP '+r2.status+'. কিছুক্ষণ পরে চেষ্টা করুন।','s-err');
+      var errJ = null;
+      try{ errJ = await r2.json(); }catch(_e){}
+      var srvMsg = (errJ && errJ.error) ? esc(errJ.error) : ('সার্ভার এরর: HTTP '+r2.status+'. কিছুক্ষণ পরে চেষ্টা করুন।');
+      showSS(ico('x-circle','ico-xs') + ' ' + srvMsg,'s-err');
       if(btn){ btn.disabled=false; btn.innerHTML=ico('zap','ico-xs') + ' সংযোগ করুন ও প্যানেল খুলুন'; }
       return;
     }
@@ -1078,7 +1082,7 @@ async function doSetup(){
     } else {
       msg = e.message || 'অজানা সমস্যা। কনসোল চেক করুন।';
     }
-    showSS(ico('x-circle','ico-xs') + ' ' + msg, 's-err');
+    showSS(ico('x-circle','ico-xs') + ' ' + esc(msg), 's-err');
     if(btn){ btn.disabled=false; btn.innerHTML=ico('zap','ico-xs') + ' সংযোগ করুন ও প্যানেল খুলুন'; }
   }
 }
@@ -1116,7 +1120,12 @@ async function api(path, method, body){
 
     var r = await safeFetch(baseUrl + path, opts, 20000);
     if(r.status === 401){ toast('Auth Error — Secret Key ভুল?','danger'); return null; }
-    if(!r.ok){ toast('API Error: '+r.status,'warn'); return null; }
+    if(!r.ok){
+      var errData = null;
+      try{ errData = await r.json(); }catch(_e){}
+      toast((errData && errData.error) ? errData.error : ('API Error: '+r.status),'warn');
+      return null;
+    }
     return await r.json();
   }catch(e){
     console.error('API error ['+path+']:', e);
@@ -1131,19 +1140,21 @@ async function api(path, method, body){
 const TITLES={dashboard:'ড্যাশবোর্ড',scheduled:'সিডিউল পোস্ট',categories:'ক্যাটাগরি',channels:'চ্যানেল',admins:'এডমিন',users:'ইউজার',files:'ফাইল',settings:'সেটিংস',forcesub:'Force Subscribe'};
 
 function go(id,el){
+  const pg = document.getElementById('page-'+id);
+  if(!pg) return;
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
   // drawer nav + desktop nav
-  document.querySelectorAll('.ni').forEach(n=>n.classList.remove('active'));
+  document.querySelectorAll('.ni').forEach(n=>{
+    const oc = n.getAttribute('onclick') || '';
+    n.classList.toggle('active', oc.indexOf("go('"+id+"'") !== -1);
+  });
   // bottom nav
   document.querySelectorAll('.bn-item').forEach(n=>n.classList.remove('active'));
-  document.getElementById('page-'+id).classList.add('active');
-  if(el){
-    el.classList.add('active');
-    // sync bottom nav
-    const bn=document.getElementById('bn-'+id);
-    if(bn) bn.classList.add('active');
-  }
-  $('pg-title').textContent=TITLES[id]||id;
+  pg.classList.add('active');
+  if(el) el.classList.add('active');
+  const bn=document.getElementById('bn-'+id);
+  if(bn) bn.classList.add('active');
+  set('pg-title', TITLES[id]||id);
   loadPage(id);
   window.scrollTo(0,0);
 }
@@ -1182,13 +1193,13 @@ async function loadDash(){
     set('sv-ul',n(stats.ul_today)+' আপলোড');
   }else toast('স্ট্যাটস লোড হয়নি','warn');
 
-  if(scheds){
+  if(Array.isArray(scheds)){
     D.scheduled=scheds;
     const pend=scheds.filter(x=>x.status==='pending');
     set('sv-sched',n(pend.length));
     set('sb-badge',pend.length); set('sb-badge-d',pend.length);
     const bnb=$('bn-badge');
-    if(pend.length>0){bnb.textContent=pend.length;bnb.style.display='block'}else{bnb.style.display='none'}
+    if(bnb){if(pend.length>0){bnb.textContent=pend.length;bnb.style.display='block'}else{bnb.style.display='none'}}
     const ul=$('d-upcoming');
     if(!pend.length){ul.innerHTML='<div class="empty"><span class="eico">'+ico('inbox','ico-xl')+'</span><p>কোনো পেন্ডিং পোস্ট নেই</p></div>';}
     else ul.innerHTML=pend.slice(0,4).map(s=>`
@@ -1200,13 +1211,13 @@ async function loadDash(){
           </div>
           <div style="font-size:12px;color:var(--text3);font-family:var(--mono);margin-top:2px">${ft(s.scheduled_at)}</div>
         </div>
-        <button class="btn btn-g btn-sm" onclick="editSchedTime('${s.sched_id}')" title="সময় সেট">${ico('edit', 'ico-xs')}</button>
-        <button class="btn btn-p btn-sm" onclick="postNowSched('${s.sched_id}')" title="এখনই পোস্ট">${ico('rocket', 'ico-xs')}</button>
-        <button class="btn btn-d btn-sm" onclick="delSched('${s.sched_id}')" title="ডিলিট">${ico('trash', 'ico-xs')}</button>
+        <button class="btn btn-g btn-sm" onclick="editSchedTime('${escJs(s.sched_id)}')" title="সময় সেট">${ico('edit', 'ico-xs')}</button>
+        <button class="btn btn-p btn-sm" onclick="postNowSched('${escJs(s.sched_id)}')" title="এখনই পোস্ট">${ico('rocket', 'ico-xs')}</button>
+        <button class="btn btn-d btn-sm" onclick="delSched('${escJs(s.sched_id)}')" title="ডিলিট">${ico('trash', 'ico-xs')}</button>
       </div>`).join('');
   }
 
-  if(chans){
+  if(Array.isArray(chans)){
     D.channels=chans;
     const el=$('d-channels');
     if(!chans.length){el.innerHTML='<div class="empty"><span class="eico">'+ico('channel','ico-xl')+'</span><p>কোনো চ্যানেল নেই</p></div>';}
@@ -1214,7 +1225,7 @@ async function loadDash(){
       chans.slice(0,5).map(c=>`
         <div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)">
           <span class="badge ${c.type==='premium'?'b-c':c.type==='log'?'b-p':'b-y'}">${c.type==='premium'?ico('diamond','ico-xs'):c.type==='log'?ico('clipboard','ico-xs'):ico('megaphone','ico-xs')}</span>
-          <span style="font-size:14px;flex:1;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${c.name}</span>
+          <span style="font-size:14px;flex:1;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.name)}</span>
           <span class="badge ${c.status==='on'?'b-g':'b-r'}">${c.status==='on'?'চালু':'বন্ধ'}</span>
         </div>`).join('');
   }
@@ -1230,8 +1241,16 @@ function filterSchedByTab(tabKey){
 }
 
 async function loadSched(){
-  const res=await api('/api/scheduled');
-  if(res) D.scheduled=res;
+  const [res, cats] = await Promise.all([
+    api('/api/scheduled'),
+    D.categories.length ? Promise.resolve(null) : api('/api/categories')
+  ]);
+  if(Array.isArray(cats)) D.categories = cats;
+  if(Array.isArray(res)){
+    D.scheduled=res;
+    const validPending = new Set(res.filter(x => x.status === 'pending').map(x => x.sched_id));
+    Array.from(selectedSchedIds).forEach(id => { if(!validPending.has(id)) selectedSchedIds.delete(id); });
+  }
   filterSched(currentFilter);
 }
 
@@ -1278,6 +1297,7 @@ function filterSched(f,el){
     if(currentFilter === 'unscheduled') emptyMsg = 'চমৎকার! কোনো পোস্টের টাইম সেট বাকি নেই';
     else if(currentFilter === 'timed') emptyMsg = 'কোনো টাইম সেট করা সিডিউল পোস্ট নেই';
     cont.innerHTML=`<div class="empty"><span class="eico">${ico('clock','ico-xl')}</span><p>${emptyMsg}</p></div>`;
+    updateBulkCountLabel();
     return;
   }
   
@@ -1285,19 +1305,20 @@ function filterSched(f,el){
     const isUnscheduled = !s.is_time_set || (s.scheduled_at && s.scheduled_at.startsWith('203'));
     const isPending = s.status === 'pending';
     const catObj = s.category_id ? D.categories.find(c => c.cat_id === s.category_id) : null;
-    const catName = catObj ? `${ico('folder','ico-xs')} ${catObj.name}` : (s.category_id ? `${ico('folder','ico-xs')} ক্যাটাগরি পোস্ট` : `${ico('globe','ico-xs')} সব চ্যানেল`);
-    const title = s.web_title || catName;
+    const catName = catObj ? `${ico('folder','ico-xs')} ${esc(catObj.name)}` : (s.category_id ? `${ico('folder','ico-xs')} ক্যাটাগরি পোস্ট` : `${ico('globe','ico-xs')} সব চ্যানেল`);
+    const titleHtml = s.web_title ? esc(s.web_title) : catName;
+    const sidJs = escJs(s.sched_id);
 
     return `
     <div class="si" style="${isUnscheduled ? 'border-left:4px solid var(--warn);' : (isPending ? 'border-left:4px solid var(--accent);' : '')}">
       <div class="si-row" style="align-items:center">
         ${isPending ? `
-          <input type="checkbox" class="sched-chk" value="${s.sched_id}" ${selectedSchedIds.has(s.sched_id)?'checked':''} onchange="onSchedChkChange('${s.sched_id}',this.checked)" style="width:18px;height:18px;margin-right:8px;cursor:pointer">
+          <input type="checkbox" class="sched-chk" value="${esc(s.sched_id)}" ${selectedSchedIds.has(s.sched_id)?'checked':''} onchange="onSchedChkChange('${sidJs}',this.checked)" style="width:18px;height:18px;margin-right:8px;cursor:pointer">
         `:''}
         <div class="si-thumb">${mico(s.media_type)}</div>
         <div class="si-info">
           <div class="si-title" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-            <span>${title}</span>
+            <span>${titleHtml}</span>
             ${isPending ? (isUnscheduled ? `<span class="badge b-y" style="font-size:10px;">${ico('hourglass','ico-xs')} টাইম সেট বাকি</span>` : `<span class="badge b-g" style="font-size:10px;">${ico('clock','ico-xs')} রেডি সিডিউল</span>`) : ''}
           </div>
           <div class="si-time" style="${isUnscheduled ? 'color:var(--warn);font-weight:600;' : ''}">
@@ -1306,14 +1327,14 @@ function filterSched(f,el){
         </div>
       </div>
       <div class="si-footer">
-        <span class="si-id">${ico('tag','ico-xs')} ${s.sched_id||'—'}</span>
+        <span class="si-id">${ico('tag','ico-xs')} ${esc(s.sched_id||'—')}</span>
         <span class="badge ${sbadge(s.status)}">${slbl(s.status)}</span>
         ${isPending ? `
-          <button class="btn ${isUnscheduled ? 'btn-p' : 'btn-g'} btn-sm" style="margin-left:auto" onclick="editSchedTime('${s.sched_id}')">
+          <button class="btn ${isUnscheduled ? 'btn-p' : 'btn-g'} btn-sm" style="margin-left:auto" onclick="editSchedTime('${sidJs}')">
             ${isUnscheduled ? ico('calendar','ico-xs') + ' টাইম সেট করুন' : ico('edit','ico-xs') + ' সময় পরিবর্তন'}
           </button>
-          <button class="btn btn-g btn-sm" onclick="postNowSched('${s.sched_id}')">${ico('rocket','ico-xs')} এখনই পোস্ট</button>
-          <button class="btn btn-d btn-sm" onclick="delSched('${s.sched_id}')">${ico('trash','ico-xs')} ডিলিট</button>
+          <button class="btn btn-g btn-sm" onclick="postNowSched('${sidJs}')">${ico('rocket','ico-xs')} এখনই পোস্ট</button>
+          <button class="btn btn-d btn-sm" onclick="delSched('${sidJs}')">${ico('trash','ico-xs')} ডিলিট</button>
         `:''}
       </div>
     </div>`;
@@ -1385,7 +1406,8 @@ function updateBulkPreview() {
   const unscheduled = allPending.filter(x => !x.is_time_set || (x.scheduled_at && x.scheduled_at.startsWith('203')));
   const targetCount = selectedSchedIds.size > 0 ? selectedSchedIds.size : (currentFilter === 'unscheduled' ? unscheduled.length : allPending.length);
   
-  const val = parseInt(document.getElementById('bulk-interval-val')?.value || 6);
+  const rawVal = parseInt(document.getElementById('bulk-interval-val')?.value, 10);
+  const val = (!isNaN(rawVal) && rawVal > 0) ? rawVal : 6;
   const unit = document.getElementById('bulk-interval-unit')?.value || 'hours';
   const unitText = unit === 'hours' ? 'ঘণ্টা' : 'মিনিট';
   
@@ -1412,7 +1434,11 @@ async function applyBulkInterval() {
     startTimeStr = customVal.replace('T', ' ');
   }
   
-  const val = parseInt(document.getElementById('bulk-interval-val').value || 6);
+  const val = parseInt(document.getElementById('bulk-interval-val').value, 10);
+  if(isNaN(val) || val < 1) {
+    toast('সঠিক সময় বিরতি দিন (কমপক্ষে ১)', 'warn');
+    return;
+  }
   const unit = document.getElementById('bulk-interval-unit').value;
   const intervalMinutes = unit === 'hours' ? val * 60 : val;
   
@@ -1460,19 +1486,22 @@ async function bulkDeleteSched() {
 }
 async function delSched(id){
   if(!confirm('এই সিডিউল পোস্ট ডিলিট করবেন?'))return;
-  const r=await api('/api/scheduled/delete/'+id,'DELETE');
-  if(r){D.scheduled=D.scheduled.filter(x=>x.sched_id!==id);filterSched(currentFilter);
+  const r=await api('/api/scheduled/delete/'+encodeURIComponent(id),'DELETE');
+  if(r){
+    selectedSchedIds.delete(id);
+    D.scheduled=D.scheduled.filter(x=>x.sched_id!==id);filterSched(currentFilter);
     const p=D.scheduled.filter(x=>x.status==='pending').length;
     set('sb-badge',p);set('sb-badge-d',p);
-    const bnb=$('bn-badge');if(p>0){bnb.textContent=p;bnb.style.display='block'}else bnb.style.display='none';
+    const bnb=$('bn-badge');if(bnb){if(p>0){bnb.textContent=p;bnb.style.display='block'}else bnb.style.display='none';}
     toast('সিডিউল ডিলিট হয়েছে','danger');
   }else toast('ডিলিট ব্যর্থ','danger');
 }
 async function postNowSched(id){
   if(!confirm('এই সিডিউল পোস্টটি এখনই পোস্ট করতে চান?'))return;
   toast('পোস্ট পাঠানো হচ্ছে…','info');
-  const r=await api('/api/scheduled/post_now/'+id,'POST');
+  const r=await api('/api/scheduled/post_now/'+encodeURIComponent(id),'POST');
   if(r?.ok){
+    selectedSchedIds.delete(id);
     toast('সফলভাবে পোস্ট পাঠানো হয়েছে!','success');
     loadSched();
   }else toast(r?.error||'পোস্ট পাঠাতে ব্যর্থ','danger');
@@ -1483,7 +1512,7 @@ function editSchedTime(id){
   $('edit-sched-id').value = id;
   if(s.scheduled_at && !s.scheduled_at.startsWith("203")){
     try {
-      const dt = new Date(s.scheduled_at);
+      const dt = _toUtcDate(s.scheduled_at);
       const offsetDt = new Date(dt.getTime() + (6 * 60 * 60 * 1000));
       const isoStr = offsetDt.toISOString().slice(0, 16);
       $('new-sched-time').value = isoStr;
@@ -1500,7 +1529,7 @@ async function saveSchedTime(){
   const localTime = $('new-sched-time').value;
   if(!localTime){toast('সময় নির্বাচন করুন','warn');return}
   const formatted = localTime.replace('T', ' ');
-  const r = await api('/api/scheduled/update_time/'+id, 'POST', {scheduled_at: formatted});
+  const r = await api('/api/scheduled/update_time/'+encodeURIComponent(id), 'POST', {scheduled_at: formatted});
   if(r?.ok){
     closeM('m-edit-sched');
     filterSchedByTab('timed');
@@ -1514,7 +1543,7 @@ async function saveSchedTime(){
 // ══════════ CATEGORIES ══════════
 async function loadCats(){
   const res=await api('/api/categories');
-  if(res) D.categories=res;
+  if(Array.isArray(res)) D.categories=res;
   const el=$('cat-list');
   if(!D.categories.length){el.innerHTML='<div class="empty"><span class="eico">'+ico('folder','ico-xl')+'</span><p>কোনো ক্যাটাগরি নেই<br>বটে /addcat দিয়ে তৈরি করুন</p></div>';return}
   el.innerHTML=D.categories.map(c=>{
@@ -1522,12 +1551,13 @@ async function loadCats(){
     const bnCount = chs.filter(x => (x.lang||'en')==='bn').length;
     const hiCount = chs.filter(x => (x.lang||'en')==='hi').length;
     const enCount = chs.filter(x => (x.lang||'en')==='en').length;
+    const cidJs = escJs(c.cat_id);
     return `
     <div class="list-card">
       <div class="list-card-row">
         <div class="list-card-ico">${ico('folder','ico-md')}</div>
         <div class="list-card-info">
-          <div class="list-card-title">${c.name}</div>
+          <div class="list-card-title">${esc(c.name)}</div>
           <div class="list-card-sub">মোট ${chs.length}টি চ্যানেল যুক্ত</div>
         </div>
       </div>
@@ -1539,13 +1569,13 @@ async function loadCats(){
       <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px;">
         ${chs.map(ch=>{
           const lIco = ch.lang==='bn'?'🇧🇩':(ch.lang==='hi'?'🇮🇳':'🇬🇧');
-          return `<span class="tag">${lIco} ${ch.name||ch.channel_id} (${ch.type||'ad'})</span>`;
+          return `<span class="tag">${lIco} ${esc(ch.name||ch.channel_id)} (${esc(ch.type||'ad')})</span>`;
         }).join('')}
       </div>
       <div class="list-card-actions">
-        <button class="btn btn-g btn-sm" onclick="openEditCat('${c.cat_id}')">${ico('settings','ico-xs')} দেখার নিয়ম টিউটোরিয়াল</button>
-        <button class="btn btn-g btn-sm" onclick="manageCatChannels('${c.cat_id}')">${ico('link','ico-xs')} চ্যানেল লিংক ও ভাষা</button>
-        <button class="btn btn-d btn-sm" style="margin-left:auto" onclick="delCat('${c.cat_id}')">${ico('trash','ico-xs')} মুছুন</button>
+        <button class="btn btn-g btn-sm" onclick="openEditCat('${cidJs}')">${ico('settings','ico-xs')} দেখার নিয়ম টিউটোরিয়াল</button>
+        <button class="btn btn-g btn-sm" onclick="manageCatChannels('${cidJs}')">${ico('link','ico-xs')} চ্যানেল লিংক ও ভাষা</button>
+        <button class="btn btn-d btn-sm" style="margin-left:auto" onclick="delCat('${cidJs}')">${ico('trash','ico-xs')} মুছুন</button>
       </div>
     </div>`;
   }).join('');
@@ -1554,36 +1584,39 @@ async function loadCats(){
 // ══════════ CHANNELS ══════════
 async function loadChs(){
   const res=await api('/api/channels');
-  if(res) D.channels=res;
+  if(Array.isArray(res)) D.channels=res;
   const el=$('ch-list');
   if(!D.channels.length){el.innerHTML='<div class="empty"><span class="eico">'+ico('channel','ico-xl')+'</span><p>কোনো চ্যানেল নেই</p></div>';return}
-  el.innerHTML=D.channels.map(c=>`
+  el.innerHTML=D.channels.map(c=>{
+    const chidJs = escJs(c.ch_id);
+    return `
     <div class="list-card">
       <div class="list-card-row">
         <div class="list-card-ico">${c.type==='premium'?ico('diamond','ico-md'):c.type==='log'?ico('clipboard','ico-md'):ico('megaphone','ico-md')}</div>
         <div class="list-card-info">
-          <div class="list-card-title">${c.name}</div>
-          <div class="list-card-sub">${c.channel_id}</div>
+          <div class="list-card-title">${esc(c.name)}</div>
+          <div class="list-card-sub">${esc(c.channel_id)}</div>
         </div>
         <span class="badge ${c.status==='on'?'b-g':'b-r'}">${c.status==='on'?'চালু':'বন্ধ'}</span>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;">
         <span class="badge b-p">${c.lang==='bn'?'🇧🇩 বাংলা':c.lang==='hi'?'🇮🇳 हिंदी':'🇬🇧 English'}</span>
-        ${c.tutorial_url_1?`<span class="badge b-c" title="${c.tutorial_url_1}">${ico('video','ico-xs')} Tut 1 ✓</span>`:''}
-        ${c.tutorial_url_2?`<span class="badge b-c" title="${c.tutorial_url_2}">${ico('video','ico-xs')} Tut 2 ✓</span>`:''}
+        ${c.tutorial_url_1?`<span class="badge b-c" title="${esc(c.tutorial_url_1)}">${ico('video','ico-xs')} Tut 1 ✓</span>`:''}
+        ${c.tutorial_url_2?`<span class="badge b-c" title="${esc(c.tutorial_url_2)}">${ico('video','ico-xs')} Tut 2 ✓</span>`:''}
       </div>
       <div class="list-card-actions">
         <span class="badge ${c.type==='premium'?'b-c':c.type==='log'?'b-p':'b-y'}">${c.type==='premium'?ico('diamond','ico-xs')+' Premium':c.type==='log'?ico('clipboard','ico-xs')+' Log':ico('megaphone','ico-xs')+' Ad'}</span>
         <div style="margin-left:auto;display:flex;gap:6px;">
-          <button class="btn btn-g btn-sm" onclick="openEditCh('${c.ch_id}')">${ico('settings','ico-xs')} সেটিংস</button>
-          <button class="btn btn-d btn-sm" onclick="delCh('${c.ch_id}')">${ico('trash','ico-xs')} সরান</button>
+          <button class="btn btn-g btn-sm" onclick="openEditCh('${chidJs}')">${ico('settings','ico-xs')} সেটিংস</button>
+          <button class="btn btn-d btn-sm" onclick="delCh('${chidJs}')">${ico('trash','ico-xs')} সরান</button>
         </div>
       </div>
-    </div>`).join('');
+    </div>`;
+  }).join('');
 }
 async function delCh(id){
   if(!confirm('চ্যানেলটি সরাবেন?'))return;
-  const r=await api('/api/channels/delete/'+id,'DELETE');
+  const r=await api('/api/channels/delete/'+encodeURIComponent(id),'DELETE');
   if(r?.ok){D.channels=D.channels.filter(x=>x.ch_id!==id);loadChs();toast('চ্যানেল সরানো হয়েছে','success')}
   else toast('ব্যর্থ','danger');
 }
@@ -1591,7 +1624,7 @@ async function delCh(id){
 // ══════════ ADMINS ══════════
 async function loadAdms(){
   const res=await api('/api/admins');
-  if(res) D.admins=res;
+  if(Array.isArray(res)) D.admins=res;
   const el=$('adm-list');
   if(!D.admins.length){el.innerHTML='<div class="empty"><span class="eico">'+ico('crown','ico-xl')+'</span><p>কোনো এডমিন নেই</p></div>';return}
   el.innerHTML=D.admins.map(a=>`
@@ -1599,12 +1632,12 @@ async function loadAdms(){
       <div class="list-card-row">
         <div class="list-card-ico">${a.role==='super_admin'?ico('star','ico-md'):ico('crown','ico-md')}</div>
         <div class="list-card-info">
-          <div class="list-card-title"><span class="code">${a.chat_id}</span></div>
+          <div class="list-card-title"><span class="code">${esc(a.chat_id)}</span></div>
           <div class="list-card-sub">${fd(a.added_at)}</div>
         </div>
         <span class="badge ${a.role==='super_admin'?'b-c':'b-p'}">${a.role==='super_admin'?'Super':'Admin'}</span>
       </div>
-      ${a.role==='super_admin'?'':'<button class="btn btn-d btn-sm" onclick="delAdm(\''+a.chat_id+'\')">'+ico('trash','ico-xs')+' এডমিন থেকে সরান</button>'}
+      ${a.role==='super_admin'?'':'<button class="btn btn-d btn-sm" onclick="delAdm(\''+escJs(a.chat_id)+'\')">'+ico('trash','ico-xs')+' এডমিন থেকে সরান</button>'}
     </div>`).join('');
 }
 async function addAdmin(){
@@ -1616,7 +1649,7 @@ async function addAdmin(){
 }
 async function delAdm(id){
   if(!confirm('এই এডমিনকে সরাবেন?'))return;
-  const r=await api('/api/admins/delete/'+id,'DELETE');
+  const r=await api('/api/admins/delete/'+encodeURIComponent(id),'DELETE');
   if(r?.ok){loadAdms();toast('এডমিন সরানো হয়েছে','success')}
   else toast('ব্যর্থ','danger');
 }
@@ -1624,7 +1657,7 @@ async function delAdm(id){
 // ══════════ USERS ══════════
 async function loadUsers(q=''){
   const res=await api('/api/users?limit=50&q='+encodeURIComponent(q));
-  if(res) D.users=res;
+  if(Array.isArray(res)) D.users=res;
   const el=$('usr-list');
   if(!D.users.length){el.innerHTML='<div class="empty"><span class="eico">'+ico('users','ico-xl')+'</span><p>কোনো ইউজার পাওয়া যায়নি</p></div>';return}
   el.innerHTML=D.users.map(u=>`
@@ -1632,14 +1665,14 @@ async function loadUsers(q=''){
       <div class="list-card-row">
         <div class="list-card-ico">${ico('user','ico-md')}</div>
         <div class="list-card-info">
-          <div class="list-card-title"><span class="code">${u.chat_id}</span></div>
+          <div class="list-card-title"><span class="code">${esc(u.chat_id)}</span></div>
           <div class="list-card-sub">যোগ: ${fd(u.joined_at)} • শেষ: ${fd(u.last_active)}</div>
         </div>
       </div>
       <div class="list-card-actions">
-        <span class="badge b-p">${ico('upload','ico-xs')} ${u.total_uploads||0}</span>
-        <span class="badge b-c">${ico('download','ico-xs')} ${u.total_downloads||0}</span>
-        <button class="btn btn-d btn-sm" style="margin-left:auto" onclick="banU('${u.chat_id}')">${ico('ban','ico-xs')} ব্যান</button>
+        <span class="badge b-p">${ico('upload','ico-xs')} ${n(u.total_uploads||0)}</span>
+        <span class="badge b-c">${ico('download','ico-xs')} ${n(u.total_downloads||0)}</span>
+        <button class="btn btn-d btn-sm" style="margin-left:auto" onclick="banU('${escJs(u.chat_id)}')">${ico('ban','ico-xs')} ব্যান</button>
       </div>
     </div>`).join('');
 }
@@ -1655,21 +1688,22 @@ async function banU(id){
 // ══════════ FILES ══════════
 async function loadFiles(q=''){
   const res=await api('/api/files?limit=50&q='+encodeURIComponent(q));
-  if(res) D.files=res;
+  if(Array.isArray(res)) D.files=res;
   const el=$('file-list');
   if(!D.files.length){el.innerHTML='<div class="empty"><span class="eico">'+ico('files','ico-xl')+'</span><p>কোনো ফাইল নেই</p></div>';return}
+  const botUser = encodeURIComponent((CFG.user || 'Bot').replace(/^@/, ''));
   el.innerHTML=D.files.map(f=>`
     <div class="list-card">
       <div class="list-card-row">
         <div class="list-card-ico">${mico(f.type)}</div>
         <div class="list-card-info">
-          <div class="list-card-title"><span class="code">${f.file_key}</span></div>
-          <div class="list-card-sub">আপলোডার: ${f.uploader||'—'} • ${fd(f.uploaded_at)}</div>
+          <div class="list-card-title"><span class="code">${esc(f.file_key)}</span></div>
+          <div class="list-card-sub">আপলোডার: ${esc(f.uploader||'—')} • ${fd(f.uploaded_at)}</div>
         </div>
       </div>
       <div class="list-card-actions">
-        <a href="https://t.me/${CFG.user||'Bot'}?start=${f.file_key}" target="_blank" class="btn btn-g btn-sm">${ico('link','ico-xs')} লিংক খুলুন</a>
-        <button class="btn btn-d btn-sm" style="margin-left:auto" onclick="delFile('${f.file_key}')">${ico('trash','ico-xs')} ডিলিট</button>
+        <a href="https://t.me/${botUser}?start=${encodeURIComponent(f.file_key||'')}" target="_blank" rel="noopener noreferrer" class="btn btn-g btn-sm">${ico('link','ico-xs')} লিংক খুলুন</a>
+        <button class="btn btn-d btn-sm" style="margin-left:auto" onclick="delFile('${escJs(f.file_key)}')">${ico('trash','ico-xs')} ডিলিট</button>
       </div>
     </div>`).join('');
 }
@@ -1692,26 +1726,29 @@ async function saveSetting(key,val){
 async function loadFS(){
   const res=await api('/api/forcesub');
   const el=$('fs-list');
-  if(!res||!res.length){el.innerHTML='<div class="empty"><span class="eico">'+ico('lock','ico-xl')+'</span><p>কোনো Force Subscribe চ্যানেল নেই</p></div>';return}
-  el.innerHTML=res.map(f=>`
+  if(!Array.isArray(res)||!res.length){el.innerHTML='<div class="empty"><span class="eico">'+ico('lock','ico-xl')+'</span><p>কোনো Force Subscribe চ্যানেল নেই</p></div>';return}
+  el.innerHTML=res.map(f=>{
+    const fsidJs = escJs(f.fs_id);
+    return `
     <div class="list-card">
       <div class="list-card-row">
         <div class="list-card-ico">${ico('lock','ico-md')}</div>
         <div class="list-card-info">
-          <div class="list-card-title">${f.name}</div>
-          <div class="list-card-sub">${f.channel_id}</div>
+          <div class="list-card-title">${esc(f.name)}</div>
+          <div class="list-card-sub">${esc(f.channel_id)}</div>
         </div>
         <span class="badge ${f.status==='on'?'b-g':'b-r'}">${f.status==='on'?'চালু':'বন্ধ'}</span>
       </div>
       <div class="list-card-actions">
-        <a href="${f.url}" target="_blank" class="btn btn-g btn-sm">${ico('link','ico-xs')} লিংক</a>
-        <button class="btn ${f.status==='on'?'btn-g':'btn-s'} btn-sm" onclick="toggleFS('${f.fs_id}')">${f.status==='on'?ico('pause','ico-xs')+' বন্ধ':ico('play','ico-xs')+' চালু'}</button>
-        <button class="btn btn-d btn-sm" onclick="deleteFS('${f.fs_id}')">${ico('trash','ico-xs')}</button>
+        <a href="${safeUrl(f.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-g btn-sm">${ico('link','ico-xs')} লিংক</a>
+        <button class="btn ${f.status==='on'?'btn-g':'btn-s'} btn-sm" onclick="toggleFS('${fsidJs}')">${f.status==='on'?ico('pause','ico-xs')+' বন্ধ':ico('play','ico-xs')+' চালু'}</button>
+        <button class="btn btn-d btn-sm" onclick="deleteFS('${fsidJs}')">${ico('trash','ico-xs')}</button>
       </div>
-    </div>`).join('');
+    </div>`;
+  }).join('');
 }
-async function toggleFS(id){const r=await api('/api/forcesub/toggle/'+id,'POST');if(r?.ok){loadFS();toast('পরিবর্তন হয়েছে','success')}}
-async function deleteFS(id){if(!confirm('মুছবেন?'))return;const r=await api('/api/forcesub/delete/'+id,'DELETE');if(r?.ok){loadFS();toast('মুছে গেছে','danger')}}
+async function toggleFS(id){const r=await api('/api/forcesub/toggle/'+encodeURIComponent(id),'POST');if(r?.ok){loadFS();toast('পরিবর্তন হয়েছে','success')}}
+async function deleteFS(id){if(!confirm('মুছবেন?'))return;const r=await api('/api/forcesub/delete/'+encodeURIComponent(id),'DELETE');if(r?.ok){loadFS();toast('মুছে গেছে','danger')}}
 
 async function addFS(){
   const name=$('fs-nm').value.trim();
@@ -1763,7 +1800,7 @@ async function saveEditCh(){
   const tutorial_url_1 = $('ech-tut1').value.trim();
   const tutorial_url_2 = $('ech-tut2').value.trim();
   if(!name || !channel_id){toast('নাম ও আইডি দিন','warn');return}
-  const r = await api('/api/channels/update/'+id,'POST',{name,channel_id,type,lang,tutorial_url_1,tutorial_url_2});
+  const r = await api('/api/channels/update/'+encodeURIComponent(id),'POST',{name,channel_id,type,lang,tutorial_url_1,tutorial_url_2});
   if(r?.ok){
     closeM('m-edit-ch'); loadChs(); toast('চ্যানেল সেটিংস সেভ হয়েছে','success');
   } else toast(r?.error||'ব্যর্থ','danger');
@@ -1807,7 +1844,7 @@ async function saveEditCat(){
   const tutorial_url_1_en = $('ecat-tut1-en').value.trim();
   const tutorial_url_2_en = $('ecat-tut2-en').value.trim();
   if(!name){toast('ক্যাটাগরির নাম দিন','warn');return}
-  const r = await api('/api/categories/update/'+id,'POST',{
+  const r = await api('/api/categories/update/'+encodeURIComponent(id),'POST',{
     name,
     tutorial_url_1_bn, tutorial_url_2_bn,
     tutorial_url_1_hi, tutorial_url_2_hi,
@@ -1821,39 +1858,48 @@ async function saveEditCat(){
 // Delete Category
 async function delCat(id){
   if(!confirm('এই ক্যাটাগরি মুছবেন?'))return;
-  const r = await api('/api/categories/delete/'+id,'DELETE');
+  const r = await api('/api/categories/delete/'+encodeURIComponent(id),'DELETE');
   if(r?.ok){ loadCats(); toast('ক্যাটাগরি মুছে গেছে','danger') }
   else toast('ব্যর্থ','danger');
 }
 
 // Manage Category Channels Modal opener
-function manageCatChannels(cat_id){
+async function manageCatChannels(cat_id){
   const cat = D.categories.find(c => c.cat_id === cat_id);
   if(!cat) return;
+  if(!D.channels.length){
+    const chRes = await api('/api/channels');
+    if(Array.isArray(chRes)) D.channels = chRes;
+  }
   $('active-cat-id').value = cat_id;
   const container = $('cat-ch-checkboxes');
   
-  if(!D.channels.length){
+  const existingMap = {};
+  (cat.channels || []).forEach(ch => {
+    existingMap[String(ch.channel_id)] = ch;
+  });
+
+  const seenIds = new Set(D.channels.map(ch => String(ch.channel_id)));
+  const extraCatChs = (cat.channels || []).filter(ch => !seenIds.has(String(ch.channel_id)));
+  const allChs = D.channels.concat(extraCatChs);
+
+  if(!allChs.length){
     container.innerHTML = '<p style="color:var(--text3);text-align:center;">কোনো চ্যানেল নেই। প্রথমে চ্যানেল যোগ করুন।</p>';
   } else {
-    const existingMap = {};
-    (cat.channels || []).forEach(ch => {
-      existingMap[String(ch.channel_id)] = ch;
-    });
-    
-    container.innerHTML = D.channels.map(ch => {
-      const isLinked = !!existingMap[String(ch.channel_id)];
-      const curLang = (isLinked ? existingMap[String(ch.channel_id)].lang : ch.lang) || 'en';
-      const curType = (isLinked ? existingMap[String(ch.channel_id)].type : ch.type) || 'ad';
+    container.innerHTML = allChs.map((ch, idx) => {
+      const chKey = String(ch.channel_id);
+      const isLinked = !!existingMap[chKey];
+      const curLang = (isLinked ? existingMap[chKey].lang : ch.lang) || 'en';
+      const curType = (isLinked ? existingMap[chKey].type : ch.type) || 'ad';
       return `
       <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:var(--bg4);border-radius:6px;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
         <label style="display:flex;align-items:center;gap:10px;cursor:pointer;flex:1;min-width:200px;">
-          <input type="checkbox" name="cat-channel" value="${ch.channel_id}" data-name="${ch.name}" ${isLinked?'checked':''}>
-          <span style="font-size:14px;color:var(--text);">${ch.name} (${curType})</span>
+          <input type="checkbox" name="cat-channel" value="${esc(chKey)}" data-idx="${idx}" data-name="${esc(ch.name||chKey)}" ${isLinked?'checked':''}>
+          <span style="font-size:14px;color:var(--text);">${esc(ch.name||chKey)} (${esc(curType)})</span>
         </label>
         <div style="display:flex;align-items:center;gap:6px;">
           <label style="font-size:12px;color:var(--text3);">ভাষা:</label>
-          <select class="fc" id="catch-lang-${ch.channel_id}" style="width:110px;padding:3px 6px;font-size:12px;">
+          <select class="fc cat-ch-lang" data-chid="${esc(chKey)}" style="width:110px;padding:3px 6px;font-size:12px;">
             <option value="bn" ${curLang==='bn'?'selected':''}>🇧🇩 বাংলা</option>
             <option value="hi" ${curLang==='hi'?'selected':''}>🇮🇳 हिंदी</option>
             <option value="en" ${curLang==='en'?'selected':''}>🇬🇧 English</option>
@@ -1868,23 +1914,32 @@ function manageCatChannels(cat_id){
 // Save Category Channels
 async function saveCatChannels(){
   const cat_id = $('active-cat-id').value;
+  const cat = D.categories.find(c => c.cat_id === cat_id);
+  const existingMap = {};
+  (cat?.channels || []).forEach(ch => { existingMap[String(ch.channel_id)] = ch; });
+
+  const langByCh = {};
+  document.querySelectorAll('#cat-ch-checkboxes .cat-ch-lang').forEach(sel => {
+    langByCh[sel.getAttribute('data-chid')] = sel.value;
+  });
+
   const checkboxes = document.querySelectorAll('input[name="cat-channel"]:checked');
   const channels = Array.from(checkboxes).map(cb => {
     const chId = cb.value;
-    const langSelect = document.getElementById('catch-lang-' + chId);
+    const existingCh = existingMap[String(chId)] || {};
     const originalCh = D.channels.find(x => String(x.channel_id) === String(chId)) || {};
     return {
-      name: cb.getAttribute('data-name'),
+      name: cb.getAttribute('data-name') || existingCh.name || originalCh.name || chId,
       channel_id: chId,
-      type: originalCh.type || 'ad',
-      lang: langSelect ? langSelect.value : (originalCh.lang || 'en'),
-      tutorial_url_1: originalCh.tutorial_url_1 || '',
-      tutorial_url_2: originalCh.tutorial_url_2 || '',
-      status: originalCh.status || 'on'
+      type: existingCh.type || originalCh.type || 'ad',
+      lang: langByCh[chId] || existingCh.lang || originalCh.lang || 'en',
+      tutorial_url_1: existingCh.tutorial_url_1 || originalCh.tutorial_url_1 || '',
+      tutorial_url_2: existingCh.tutorial_url_2 || originalCh.tutorial_url_2 || '',
+      status: existingCh.status || originalCh.status || 'on'
     };
   });
   
-  const r = await api('/api/categories/update/'+cat_id,'POST',{channels});
+  const r = await api('/api/categories/update/'+encodeURIComponent(cat_id),'POST',{channels});
   if(r?.ok){
     closeM('m-cat-channels'); loadCats(); toast('চ্যানেল ও ভাষা লিংক আপডেট হয়েছে','success');
   } else toast(r?.error||'ব্যর্থ','danger');
@@ -1893,18 +1948,20 @@ async function saveCatChannels(){
 // Delete File
 async function delFile(key){
   if(!confirm('ফাইলটি ডিলিট করবেন?'))return;
-  const r = await api('/api/files/delete/'+key,'DELETE');
+  const r = await api('/api/files/delete/'+encodeURIComponent(key),'DELETE');
   if(r?.ok){ loadFiles(); toast('ফাইল ডিলিট হয়েছে','danger') }
   else toast('ব্যর্থ','danger');
 }
 
 // ══════════ MODAL ══════════
-function openM(id){document.getElementById(id).classList.add('open');document.body.style.overflow='hidden'}
-function closeM(id){document.getElementById(id).classList.remove('open');document.body.style.overflow=''}
+function openM(id){const m=document.getElementById(id);if(!m)return;m.classList.add('open');document.body.style.overflow='hidden'}
+function closeM(id){const m=document.getElementById(id);if(!m)return;m.classList.remove('open');document.body.style.overflow=''}
 document.querySelectorAll('.mbg').forEach(m=>m.addEventListener('click',e=>{if(e.target===m){m.classList.remove('open');document.body.style.overflow=''}}));
 
 // ══════════ TOAST ══════════
 function toast(msg,type='info'){
+  const wrap=$('toast');
+  if(!wrap) return;
   const C={info:'var(--cyan)',success:'var(--green)',warn:'var(--yellow)',danger:'var(--red)'};
   const I={
     info: ico('info', 'ico-sm'),
@@ -1914,14 +1971,18 @@ function toast(msg,type='info'){
   };
   const el=document.createElement('div');el.className='tm';
   el.style.borderLeft='3px solid '+(C[type]||C.info);
-  el.innerHTML='<span style="display:inline-flex;align-items:center;color:'+(C[type]||C.info)+'">'+(I[type]||I.info)+'</span><span>'+msg+'</span>';
-  $('toast').appendChild(el);
+  el.innerHTML='<span style="display:inline-flex;align-items:center;color:'+(C[type]||C.info)+'">'+(I[type]||I.info)+'</span><span>'+esc(msg)+'</span>';
+  wrap.appendChild(el);
   setTimeout(()=>el.remove(),3500);
 }
 
 // ══════════ HELPERS ══════════
 function $(id){return document.getElementById(id)}
 function set(id,v){const e=$(id);if(e)e.textContent=v}
+function esc(s){return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')}
+function escJs(s){return esc(String(s??'').replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/\r/g,'\\r').replace(/\n/g,'\\n'))}
+function safeUrl(u){const s=String(u??'').trim();if(s.startsWith('@')&&s.length>1&&!/\s/.test(s))return 'https://t.me/'+esc(s.slice(1));if(s.startsWith('t.me/')&&s.length>5&&!/\s/.test(s))return 'https://'+esc(s);return /^(https?:\/\/\S+|tg:\/\/\S+)/i.test(s)?esc(s):'#'}
+function _toUtcDate(iso){const s=String(iso||'').trim().replace(' ','T');const utc=/[zZ]|[+\-]\d{2}:?\d{2}$/.test(s)?s:s+'Z';return new Date(utc)}
 function n(v){return (v||0).toLocaleString('bn-BD')}
 function mico(t){
   const map = {
@@ -1938,10 +1999,10 @@ function slbl(s){
     pending: `${ico('clock', 'ico-xs')} পেন্ডিং`,
     done: `${ico('check', 'ico-xs')} সম্পন্ন`,
     error: `${ico('x-circle', 'ico-xs')} ব্যর্থ`
-  }[s] || s;
+  }[s] || esc(s);
 }
-function ft(iso){if(!iso)return'—';if(iso.startsWith('203'))return'অনির্ধারিত (ক্লিক করে সেট করুন)';try{return new Date(iso).toLocaleString('bn-BD',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}catch{return iso.slice(0,16).replace('T',' ')}}
-function fd(iso){if(!iso)return'—';try{return new Date(iso).toLocaleDateString('bn-BD')}catch{return iso.slice(0,10)}}
+function ft(iso){if(!iso)return'—';if(String(iso).startsWith('203'))return'অনির্ধারিত (ক্লিক করে সেট করুন)';try{const d=_toUtcDate(iso);if(isNaN(d.getTime()))throw 0;return d.toLocaleString('bn-BD',{timeZone:'Asia/Dhaka',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}catch{return String(iso).slice(0,16).replace('T',' ')}}
+function fd(iso){if(!iso)return'—';try{const d=new Date(String(iso).trim().replace(' ','T'));if(isNaN(d.getTime()))throw 0;return d.toLocaleDateString('bn-BD')}catch{return String(iso).slice(0,10)}}
 </script>
 </body>
 </html>

@@ -6,23 +6,36 @@
 ╚══════════════════════════════════════════════════════════════╝
 """
 
-import os, re, time, json, uuid, threading, requests, telebot, logging, base64, hmac, hashlib, secrets
+import os, io, re, time, json, uuid, threading, requests, telebot, logging, base64, hmac, hashlib, secrets
 import html as _html
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton
 from pymongo import MongoClient, ReturnDocument
+from pymongo.errors import DuplicateKeyError
 from flask import Blueprint, request, jsonify
-from urllib.parse import quote, parse_qsl
+from urllib.parse import quote, quote_plus, parse_qsl, urlsplit
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+_BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # ══════════════════════════════════════════════════
 #  লগিং
 # ══════════════════════════════════════════════════
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s [%(levelname)s] %(message)s',
-    handlers=[logging.FileHandler("bot.log"), logging.StreamHandler()]
-)
+if not logging.getLogger().handlers:
+    _log_handlers = [logging.StreamHandler()]
+    if __name__ == "__main__":
+        _log_handlers.insert(0, logging.FileHandler(os.path.join(_BASE_DIR, "bot.log"), encoding="utf-8", delay=True))
+    logging.basicConfig(
+        level=logging.INFO,
+        format='%(asctime)s [%(levelname)s] %(message)s',
+        handlers=_log_handlers
+    )
 logger = logging.getLogger(__name__)
 
 # ══════════════════════════════════════════════════
@@ -32,17 +45,20 @@ BOT_TOKEN     = os.environ.get("SHORTENER_BOT_TOKEN") or os.environ.get("BOT_TOK
 BOT_USERNAME  = os.environ.get("BOT_USERNAME",  "YourBotUsername")
 WEBBOT_USERNAME = os.environ.get("WEBBOT_USERNAME", "StreamXVideoBot")
 MAIN_ADMIN_ID = os.environ.get("MAIN_ADMIN_ID", "5991854507")
-TERABOX_TOKEN = os.environ.get("TERABOX_TOKEN", "71b16be6b48d01937bfe7d2c3043cbc0b6363c82")
+TERABOX_TOKEN = os.environ.get("TERABOX_TOKEN", "").strip()
 IMGBB_API_KEY = (os.environ.get("IMGBB_API_KEY") or os.environ.get("IMGBB_KEY") or os.environ.get("IMG_BB_API_KEY") or "").strip().strip('"').strip("'")
 FIREBASE_DB_URL = os.environ.get("FIREBASE_DB_URL", "https://telegram-bot-ca2a6-default-rtdb.firebaseio.com/")
-MONGO_URL     = os.environ.get("MONGO_URL")
+MONGO_URL     = (os.environ.get("MONGO_URL") or "").strip()
 BOT_VERSION   = "6.0.0"
 
 # ── অ্যাড/আনলক সিকিউরিটি কনফিগ ──
 # Mini App (Web bot) যে বটের মাধ্যমে খোলা হয়, তার টোকেন দিয়েই initData সাইন হয়
-WEBBOT_TOKEN = os.environ.get("WEBBOT_TOKEN", "")
+WEBBOT_TOKEN = os.environ.get("WEBBOT_TOKEN", "").strip()
 # অ্যাড শুরুর পর কমপক্ষে এত সেকেন্ড না গেলে আনলক টোকেন দেওয়া হবে না
-UNLOCK_MIN_AD_SECONDS = int(os.environ.get("UNLOCK_MIN_AD_SECONDS", "8"))
+try:
+    UNLOCK_MIN_AD_SECONDS = int(os.environ.get("UNLOCK_MIN_AD_SECONDS") or "8")
+except ValueError:
+    UNLOCK_MIN_AD_SECONDS = 8
 UNLOCK_TOKEN_TTL      = 300    # টোকেন ব্যবহারের সময়সীমা (সেকেন্ড)
 AD_SESSION_TTL        = 600    # অ্যাড সেশনের সময়সীমা (সেকেন্ড)
 INITDATA_MAX_AGE      = 3600   # initData কতক্ষণ পর্যন্ত বৈধ (সেকেন্ড)
@@ -50,12 +66,29 @@ UNLOCK_MAX_PER_HOUR   = 20     # প্রতি ইউজারের ঘণ্
 _KEY_RE = re.compile(r"^[A-Za-z0-9]{1,32}$")   # file_key / batch_id ফরম্যাট (uuid hex)
 _TOKEN_RE = re.compile(r"^[0-9a-f]{32}$")
 
-bot = telebot.TeleBot(BOT_TOKEN or "DUMMY_TOKEN", parse_mode="HTML")
+bot = telebot.TeleBot(BOT_TOKEN or "DUMMY_TOKEN", parse_mode="HTML", threaded=True, num_threads=8)
 
 # ══════════════════════════════════════════════════
 #  MongoDB
 # ══════════════════════════════════════════════════
-client            = MongoClient(MONGO_URL)
+def _scrub_mongo_err(err):
+    return re.sub(r"://([^:/@\s]+):([^\s/'\"]+)@", r"://\1:***@", str(err))
+
+_MONGO_VALID = bool(
+    MONGO_URL
+    and MONGO_URL != "আপনার_MongoDB_URL"
+    and MONGO_URL.startswith(("mongodb://", "mongodb+srv://"))
+)
+try:
+    if _MONGO_VALID:
+        client = MongoClient(MONGO_URL, serverSelectionTimeoutMS=5000, connectTimeoutMS=5000, connect=False)
+    else:
+        client = MongoClient("mongodb://127.0.0.1:27017", serverSelectionTimeoutMS=2000, connectTimeoutMS=2000, connect=False)
+except Exception as _mc_err:
+    logger.error(f"⚠️ Invalid MONGO_URL or DNS failure during MongoClient init: {_scrub_mongo_err(_mc_err)}")
+    _MONGO_VALID = False
+    client = MongoClient("mongodb://127.0.0.1:27017", serverSelectionTimeoutMS=2000, connectTimeoutMS=2000, connect=False)
+
 db                = client['telegram_bot_db']
 users_col         = db['users']
 files_col         = db['files']
@@ -76,8 +109,8 @@ temp_posts_col    = db['temp_posts']
 detected_ch_col   = db['detected_channels']   # বট অ্যাডমিন হলে অটো-ডিটেক্ট হওয়া চ্যানেল
 post_archive_col  = db['post_archive']        # কোন পোস্ট কোন চ্যানেলে গেছে (অটো-ডিলিটের জন্য)
 
-try:
-    if MONGO_URL and MONGO_URL != "আপনার_MongoDB_URL":
+def _init_db_indexes():
+    try:
         users_col.create_index("chat_id", unique=True, background=True)
         files_col.create_index("file_key", background=True)
         files_col.create_index("batch_id", background=True)
@@ -92,20 +125,23 @@ try:
         ad_sessions_col.create_index("sid", background=True)
         temp_posts_col.create_index("delete_at", background=True)
         temp_posts_col.create_index("group_id", background=True)
-        
+
         if not admins_col.find_one({"chat_id": str(MAIN_ADMIN_ID)}):
             admins_col.insert_one({"chat_id": str(MAIN_ADMIN_ID), "role": "super_admin", "added_at": datetime.now().isoformat()})
-    else:
-        logger.warning("⚠️ MONGO_URL is not set. Database initialization skipped.")
-except Exception as e:
-    logger.error(f"⚠️ Failed to connect to MongoDB or create indexes: {e}")
+    except Exception as e:
+        logger.error(f"⚠️ Failed to connect to MongoDB or create indexes: {_scrub_mongo_err(e)}")
+
+if _MONGO_VALID:
+    threading.Thread(target=_init_db_indexes, daemon=True).start()
+else:
+    logger.warning("⚠️ MONGO_URL is not set or invalid. Database initialization skipped.")
 
 # ══════════════════════════════════════════════════
 #  গ্লোবাল সেটিংস
 # ══════════════════════════════════════════════════
 def get_setting(key, default=0):
     doc = settings_col.find_one({"key": key})
-    return doc["value"] if doc else default
+    return doc.get("value", default) if doc else default
 
 def set_setting(key, value):
     settings_col.update_one({"key": key}, {"$set": {"value": value}}, upsert=True)
@@ -117,6 +153,23 @@ def toggle_setting(key):
 
 def _ico(val):
     return "🟢" if val else "🔴"
+
+def _valid_btn_url(u):
+    if not u:
+        return ""
+    s = str(u).strip()
+    if not s or any(c.isspace() for c in s):
+        return ""
+    if s.startswith("@") and len(s) > 1:
+        return f"https://t.me/{s[1:]}"
+    if s.startswith("t.me/") and len(s) > 5:
+        return f"https://{s}"
+    if s.startswith(("http://", "https://")):
+        p = urlsplit(s)
+        return s if p.netloc else ""
+    if s.startswith("tg://") and len(s) > 5:
+        return s
+    return ""
 
 # ══════════════════════════════════════════════════
 #  ফিল্টার ইউটিলিটি
@@ -168,11 +221,15 @@ def get_user(chat_id):
     now = datetime.now().isoformat()
     user = users_col.find_one({"chat_id": chat_id})
     if not user:
-        user = {**_DEFAULTS, "chat_id": chat_id, "joined_at": now, "last_active": now}
-        users_col.insert_one(user)
-        _inc_stat("new_users")
+        defaults_copy = {k: (v.copy() if isinstance(v, list) else v) for k, v in _DEFAULTS.items()}
+        user = {**defaults_copy, "chat_id": chat_id, "joined_at": now, "last_active": now}
+        try:
+            users_col.insert_one(user)
+            _inc_stat("new_users")
+        except DuplicateKeyError:
+            user = users_col.find_one({"chat_id": chat_id}) or user
     else:
-        upd = {k: v for k, v in _DEFAULTS.items() if k not in user}
+        upd = {k: (v.copy() if isinstance(v, list) else v) for k, v in _DEFAULTS.items() if k not in user}
         upd["last_active"] = now
         users_col.update_one({"chat_id": chat_id}, {"$set": upd})
         user.update(upd)
@@ -231,7 +288,9 @@ def check_force_sub(chat_id):
 def send_force_sub_msg(chat_id, not_joined, file_key=None):
     mk = InlineKeyboardMarkup()
     for ch in not_joined:
-        mk.add(InlineKeyboardButton(f"📢 {ch['name']} — Join করুন", url=ch['url']))
+        u = _valid_btn_url(ch.get('url'))
+        if u:
+            mk.add(InlineKeyboardButton(f"📢 {ch.get('name', 'Channel')} — Join করুন", url=u))
     mk.add(InlineKeyboardButton("✅ Join করেছি — যাচাই করুন", callback_data=f"check_sub_{file_key or 'none'}"))
     bot.send_message(chat_id, "🔒 <b>ফাইল পেতে নিচের চ্যানেলগুলোতে Join করুন!</b>\n\nJoin করার পর ✅ বাটনে ক্লিক করুন।", reply_markup=mk)
 
@@ -240,6 +299,9 @@ def send_force_sub_msg(chat_id, not_joined, file_key=None):
 # ══════════════════════════════════════════════════
 def _auto_delete_worker():
     while True:
+        if not _MONGO_VALID:
+            time.sleep(60)
+            continue
         try:
             now = int(time.time())
             for item in list(queue_col.find({"delete_at": {"$lte": now}})):
@@ -247,7 +309,9 @@ def _auto_delete_worker():
                     bot.delete_message(item['chat_id'], item['message_id'])
                     mk = InlineKeyboardMarkup()
                     for ch in channels_col.find():
-                        mk.add(InlineKeyboardButton(f"📢 {ch['name']}", url=ch['url']))
+                        u = _valid_btn_url(ch.get('url'))
+                        if u:
+                            mk.add(InlineKeyboardButton(f"📢 {ch.get('name', 'Channel')}", url=u))
                     bot.send_message(item['chat_id'], "⚠️ <b>সময় শেষ! ফাইলটি মুছে গেছে।</b>\n🔁 আবার পেতে লিংকে ক্লিক করুন।", reply_markup=mk if mk.keyboard else None)
                 except Exception as e:
                     logger.warning(f"AutoDelete: {e}")
@@ -440,7 +504,7 @@ def _post_to_category(cat_id, mtype, mid, user, d_link, s_link):
     file_count = _get_file_count_from_link(d_link)
 
     count = 0
-    channels_list = cat.get("channels", [])
+    channels_list = cat.get("channels") or []
     if not channels_list:
         logger.warning(f"Category post [{cat.get('name')}]: has no channels linked!")
         return 0
@@ -506,13 +570,28 @@ def _post_to_category(cat_id, mtype, mid, user, d_link, s_link):
 # ══════════════════════════════════════════════════
 def _scheduled_post_worker():
     while True:
+        if not _MONGO_VALID:
+            time.sleep(60)
+            continue
         try:
-            now = datetime.now()
+            now_ts = time.time()
+            scheduled_col.update_many(
+                {"status": "posting", "claimed_at": {"$lt": now_ts - 600}},
+                {"$set": {"status": "pending"}}
+            )
+            now = datetime.utcnow()
             due = list(scheduled_col.find({"status": "pending", "scheduled_at": {"$lte": now.isoformat()}}))
             for item in due:
+                claimed = scheduled_col.find_one_and_update(
+                    {"_id": item["_id"], "status": "pending"},
+                    {"$set": {"status": "posting", "claimed_at": now_ts}},
+                    return_document=ReturnDocument.BEFORE
+                )
+                if not claimed:
+                    continue
                 try:
                     admin_id = item['admin_id']
-                    user = get_user(admin_id)
+                    user = dict(get_user(admin_id))
                     cat_id = item.get("category_id", "")
                     mtype  = item['media_type']
                     mid_   = item['media_id']
@@ -529,14 +608,14 @@ def _scheduled_post_worker():
                     if cat_id:
                         cat = get_category(cat_id)
                         if not user.get("pending_web_post_link"):
-                            user["pending_web_post_link"] = create_web_video_entry(user, cat.get("name", "Others") if cat else "Others")
+                            user["pending_web_post_link"] = create_web_video_entry(user, cat.get("name", "Others") if cat else "Others", persist_to_user=False)
                         count = _post_to_category(cat_id, mtype, mid_, user, d_link, s_link)
-                        cat_name = cat['name'] if cat else "Unknown"
+                        cat_name = _html.escape(str(cat['name'])) if cat else "Unknown"
                         try: bot.send_message(admin_id, f"⏰ <b>সিডিউল পোস্ট সম্পন্ন!</b>\n📂 ক্যাটাগরি: <b>{cat_name}</b>\n📤 {count}টি চ্যানেলে পোস্ট হয়েছে।")
                         except: pass
                     else:
                         if not user.get("pending_web_post_link"):
-                            user["pending_web_post_link"] = create_web_video_entry(user, "Others")
+                            user["pending_web_post_link"] = create_web_video_entry(user, "Others", persist_to_user=False)
                         ph = apply_filters(user.get('post_header',''), admin_id)
                         pf = apply_filters(user.get('post_footer',''), admin_id)
                         ph_t = f"{ph}\n\n" if ph else ""
@@ -553,7 +632,7 @@ def _scheduled_post_worker():
                         ad_mk = _build_post_markup(user, s_link, ad_share)
                         
                         pr_links = "\n".join([d_link]*rpt)
-                        pr_cap = f"{ph_t}{fc_txt}🔗 <b>Direct Download:</b>\n{pr_links}\n\n<i>🕐 {now_str}</i>{pf_t}".strip() if user.get("btn_link_in_caption",1) else f"{fc_txt}".strip()
+                        pr_cap = f"{ph_t}{fc_txt}🔗 <b>Direct Download:</b>\n{pr_links}\n\n<i>🕐 {now_str}</i>{pf_t}".strip() if user.get("btn_link_in_caption",1) else f"{ph_t}{fc_txt}{pf_t}".strip()
                         pr_share = clean_html(pr_cap)
                         pr_mk = _build_post_markup(user, d_link, pr_share, is_premium=True)
                         _set_post_ctx(user, d_link)
@@ -567,7 +646,15 @@ def _scheduled_post_worker():
                         try: bot.send_message(admin_id, f"⏰ <b>সিডিউল পোস্ট সম্পন্ন!</b>\n📤 {count}টি চ্যানেলে পোস্ট হয়েছে।")
                         except: pass
 
-                    scheduled_col.update_one({"_id": item["_id"]}, {"$set": {"status": "done", "posted_at": datetime.now().isoformat()}})
+                    scheduled_col.update_one(
+                        {"_id": item["_id"]},
+                        {"$set": {
+                            "status": "done",
+                            "posted_at": datetime.now().isoformat(),
+                            "web_video_id": user.get("pending_web_video_id", ""),
+                            "web_post_link": user.get("pending_web_post_link", ""),
+                        }}
+                    )
                 except Exception as e:
                     logger.error(f"Scheduled post exec: {e}")
                     scheduled_col.update_one({"_id": item["_id"]}, {"$set": {"status": "error", "error": str(e)}})
@@ -589,12 +676,26 @@ def _get_file_count_from_link(link):
     except:
         return 0
 
+def _redact_secret(text, secret):
+    s = str(text)
+    tok = (secret or "").strip()
+    if not tok:
+        return s
+    for v in (tok, quote(tok, safe=""), quote_plus(tok)):
+        if v:
+            s = s.replace(v, "***")
+    return s
+
 def get_short_link(url):
+    token = (TERABOX_TOKEN or "").strip()
+    if not url or not token:
+        return url
     try:
-        r = requests.get(f"https://teraboxlinks.com/api?api={TERABOX_TOKEN}&url={quote(url)}", timeout=8).json()
-        if r and r.get("status") != "error" and r.get("shortenedUrl"):
+        r = requests.get("https://teraboxlinks.com/api", params={"api": token, "url": url}, timeout=8).json()
+        if isinstance(r, dict) and r.get("status") != "error" and r.get("shortenedUrl"):
             return r["shortenedUrl"]
-    except Exception as e: logger.warning(f"ShortLink: {e}")
+    except Exception as e:
+        logger.warning(f"ShortLink: {_redact_secret(e, token)}")
     return url
 
 def upload_photo_to_imgbb(file_id):
@@ -651,7 +752,7 @@ def upload_photo_to_imgbb(file_id):
                 err_msg = r.get("error", {}).get("message") or resp.text[:200]
                 logger.warning(f"⚠️ ImgBB multipart rejected (HTTP {resp.status_code}): {err_msg}")
         except Exception as e:
-            logger.warning(f"⚠️ ImgBB multipart attempt failed: {e}")
+            logger.warning(f"⚠️ ImgBB multipart attempt failed: {_redact_secret(e, api_key)}")
 
         # 2. Secondary fallback: Base64 POST to ImgBB
         try:
@@ -676,7 +777,7 @@ def upload_photo_to_imgbb(file_id):
                 err_msg = r.get("error", {}).get("message") or resp.text[:200]
                 logger.warning(f"⚠️ ImgBB base64 rejected (HTTP {resp.status_code}): {err_msg}")
         except Exception as e:
-            logger.warning(f"⚠️ ImgBB base64 attempt failed: {e}")
+            logger.warning(f"⚠️ ImgBB base64 attempt failed: {_redact_secret(e, api_key)}")
     else:
         logger.warning("IMGBB_API_KEY not configured in environment variables!")
 
@@ -721,7 +822,7 @@ def upload_photo_to_imgbb(file_id):
 def _web_app_post_link(video_id):
     return f"https://t.me/{WEBBOT_USERNAME}/app?startapp={video_id}"
 
-def create_web_video_entry(user, category_name="Others"):
+def create_web_video_entry(user, category_name="Others", persist_to_user=True):
     existing_id = user.get("pending_web_video_id", "")
     existing_link = user.get("pending_web_post_link", "")
     if existing_id and existing_link:
@@ -751,10 +852,13 @@ def create_web_video_entry(user, category_name="Others"):
     try:
         clean_url = FIREBASE_DB_URL.rstrip("/")
         r = requests.post(f"{clean_url}/videos.json", json=data, timeout=15).json()
-        video_id = r.get("name")
+        video_id = r.get("name") if isinstance(r, dict) else None
         if video_id:
             post_link = _web_app_post_link(video_id)
-            update_user(user["chat_id"], {"pending_web_video_id": video_id, "pending_web_post_link": post_link})
+            user["pending_web_video_id"] = video_id
+            user["pending_web_post_link"] = post_link
+            if persist_to_user:
+                update_user(user["chat_id"], {"pending_web_video_id": video_id, "pending_web_post_link": post_link})
             return post_link
         logger.warning(f"Firebase video create failed: {r}")
     except Exception as e:
@@ -773,12 +877,14 @@ def _build_post_markup(user, dl_link, share_text, is_premium=False, ch=None):
 
     if user.get("btn_tutorial", 1):
         for tut in tutorials_col.find():
-            if tut.get("url") and str(tut["url"]).strip():
-                mk.add(InlineKeyboardButton(f"📽️ {tut['name']}", url=str(tut['url']).strip()))
+            t_url = _valid_btn_url(tut.get("url"))
+            if t_url:
+                mk.add(InlineKeyboardButton(f"📽️ {tut.get('name', 'Tutorial')}", url=t_url))
 
-    for btn in user.get("custom_buttons", []):
-        if btn.get("status") == "on" and btn.get("url") and str(btn["url"]).strip():
-            mk.add(InlineKeyboardButton(btn['name'], url=str(btn['url']).strip()))
+    for btn in (user.get("custom_buttons") or []):
+        b_url = _valid_btn_url(btn.get("url"))
+        if btn.get("status") == "on" and b_url:
+            mk.add(InlineKeyboardButton(btn.get('name', 'Link'), url=b_url))
 
     if user.get("btn_download", 1):
         if is_premium:
@@ -792,14 +898,14 @@ def _build_post_markup(user, dl_link, share_text, is_premium=False, ch=None):
         if user.get("btn_download_1", 1):
             row1 = []
             btn_dl1_label = L["btn_dl_1"]
-            target_dl1 = web_post_link or second_link or dl_link
-            if target_dl1 and str(target_dl1).strip():
-                row1.append(InlineKeyboardButton(btn_dl1_label, url=str(target_dl1).strip()))
+            target_dl1 = _valid_btn_url(web_post_link or second_link or dl_link)
+            if target_dl1:
+                row1.append(InlineKeyboardButton(btn_dl1_label, url=target_dl1))
                 
-            ct1_url = ch.get("tutorial_url_1") or user.get("custom_link_1")
+            ct1_url = _valid_btn_url(ch.get("tutorial_url_1") or user.get("custom_link_1"))
             ct1_text = user.get("custom_text_1") if (not ch.get("tutorial_url_1") and user.get("custom_text_1")) else L["btn_tut_1"]
-            if ct1_url and str(ct1_url).strip().startswith("http"):
-                row1.append(InlineKeyboardButton(ct1_text, url=str(ct1_url).strip()))
+            if ct1_url:
+                row1.append(InlineKeyboardButton(ct1_text, url=ct1_url))
             
             if row1:
                 mk.row(*row1)
@@ -808,20 +914,20 @@ def _build_post_markup(user, dl_link, share_text, is_premium=False, ch=None):
         if user.get("btn_download_2", 1):
             row2 = []
             btn_dl2_label = L["btn_dl_2"]
-            target_dl2 = second_link or web_post_link or dl_link
-            if target_dl2 and str(target_dl2).strip():
-                row2.append(InlineKeyboardButton(btn_dl2_label, url=str(target_dl2).strip()))
+            target_dl2 = _valid_btn_url(second_link or web_post_link or dl_link)
+            if target_dl2:
+                row2.append(InlineKeyboardButton(btn_dl2_label, url=target_dl2))
                 
-            ct2_url = ch.get("tutorial_url_2") or user.get("custom_link_2")
+            ct2_url = _valid_btn_url(ch.get("tutorial_url_2") or user.get("custom_link_2"))
             ct2_text = user.get("custom_text_2") if (not ch.get("tutorial_url_2") and user.get("custom_text_2")) else L["btn_tut_2"]
-            if ct2_url and str(ct2_url).strip().startswith("http"):
-                row2.append(InlineKeyboardButton(ct2_text, url=str(ct2_url).strip()))
+            if ct2_url:
+                row2.append(InlineKeyboardButton(ct2_text, url=ct2_url))
                 
             if row2:
                 mk.row(*row2)
 
-    if user.get("btn_share", 1) and share_text:
-        encoded = quote(share_text, safe='')
+    if user.get("btn_share", 1) and share_text and str(share_text).strip():
+        encoded = quote(str(share_text), safe='')
         share_url = f"https://t.me/share/url?url=&text={encoded}"
         mk.row(InlineKeyboardButton(L["btn_share"], url=share_url))
 
@@ -853,7 +959,7 @@ def _ask_post_options(chat_id, user, mtype, mid):
 def _ask_web_title(chat_id, user, mtype, mid):
     update_user(chat_id, {"temp_media_id": mid, "temp_media_type": mtype, "step": "wait_web_title"})
     default_title = (user.get("post_header") or "").strip()
-    hint = f"\n\nবর্তমান caption/title: <b>{default_title[:80]}</b>" if default_title else ""
+    hint = f"\n\nবর্তমান caption/title: <b>{_html.escape(default_title[:80])}</b>" if default_title else ""
     m = InlineKeyboardMarkup()
     m.row(
         InlineKeyboardButton("📝 Use Post Title", callback_data="use_post_title"),
@@ -991,17 +1097,18 @@ def execute_channel_post(chat_id, user, mtype, mid, scheduled_at=None):
 
     if scheduled_at:
         sched_id = str(uuid.uuid4().hex)[:10]
+        is_draft = str(scheduled_at).startswith("203")
         scheduled_col.insert_one({
             "sched_id": sched_id, "admin_id": chat_id, "media_type": mtype, "media_id": mid,
             "d_link": d_link, "s_link": s_link, "category_id": user.get("pending_category",""),
             "web_title": user.get("pending_web_title", ""), "thumb_url": user.get("pending_thumb_url", ""),
             "web_video_id": "", "web_post_link": "",
             "web_ads": user.get("pending_web_ads", 1),
-            "scheduled_at": scheduled_at, "status": "pending", "created_at": datetime.now().isoformat()
+            "scheduled_at": scheduled_at, "time_set": not is_draft, "status": "pending", "created_at": datetime.now().isoformat()
         })
         cat = get_category(user.get("pending_category","")) if user.get("pending_category") else None
-        cat_name = f"📂 {cat['name']}" if cat else "🌐 সব চ্যানেল"
-        time_txt = "অনির্ধারিত (প্যানেল থেকে সেট করুন)" if "203" in scheduled_at else scheduled_at[:16].replace('T',' ')
+        cat_name = f"📂 {_html.escape(str(cat['name']))}" if cat else "🌐 সব চ্যানেল"
+        time_txt = "অনির্ধারিত (প্যানেল থেকে সেট করুন)" if is_draft else scheduled_at[:16].replace('T',' ')
         bot.send_message(chat_id, f"⏰ <b>সিডিউল পোস্ট সেভ হয়েছে!</b>\n📅 সময়: <b>{time_txt}</b>\n📌 ক্যাটাগরি: {cat_name}\n🆔 ID: <code>{sched_id}</code>\n\n💡 <i>নির্ধারিত সময়ে পোস্ট হওয়ার সময় স্বয়ংক্রিয়ভাবে ওয়েবসাইট ও ওয়েব বটে ভিডিওটি যোগ হবে।</i>")
         update_user(chat_id, {"step":"none","pending_link":"","pending_short_link":"","pending_category":"","pending_schedule":"","temp_media_id":"","temp_media_type":"","pending_thumb_url":"","pending_web_title":"","pending_web_video_id":"","pending_web_post_link":""})
         return
@@ -1012,7 +1119,7 @@ def execute_channel_post(chat_id, user, mtype, mid, scheduled_at=None):
         count = _post_to_category(cat_id, mtype, mid, user, d_link, s_link)
         protect = bool(get_setting("protect_content", 0))
         _inc_stat("uploads")
-        bot.send_message(chat_id, f"✅ <b>পোস্ট সম্পন্ন!</b>\n📂 ক্যাটাগরি: <b>{cat['name'] if cat else 'Unknown'}</b>\n📤 <b>{count}</b>টি চ্যানেলে পোস্ট হয়েছে।\n🔒 Protect: {_ico(protect)} | 🔗 LF: {_ico(user.get('link_filter'))} | 📝 TF: {_ico(user.get('text_filter'))}")
+        bot.send_message(chat_id, f"✅ <b>পোস্ট সম্পন্ন!</b>\n📂 ক্যাটাগরি: <b>{_html.escape(str(cat['name'])) if cat else 'Unknown'}</b>\n📤 <b>{count}</b>টি চ্যানেলে পোস্ট হয়েছে।\n🔒 Protect: {_ico(protect)} | 🔗 LF: {_ico(user.get('link_filter'))} | 📝 TF: {_ico(user.get('text_filter'))}")
         update_user(chat_id, {"step":"none","pending_link":"","pending_short_link":"","pending_category":"","temp_media_id":"","temp_media_type":"","pending_thumb_url":"","pending_web_title":"","pending_web_video_id":"","pending_web_post_link":""})
         return
 
@@ -1028,7 +1135,7 @@ def execute_channel_post(chat_id, user, mtype, mid, scheduled_at=None):
 
     _do_post_all_channels(chat_id, user, mtype, mid, d_link, s_link)
 
-def _do_post_all_channels(chat_id, user, mtype, mid, d_link, s_link):
+def _do_post_all_channels(chat_id, user, mtype, mid, d_link, s_link, reset_state=True):
     _set_post_ctx(user, d_link)
     ph = apply_filters(user.get('post_header',''), chat_id)
     pf = apply_filters(user.get('post_footer',''), chat_id)
@@ -1085,8 +1192,10 @@ def _do_post_all_channels(chat_id, user, mtype, mid, d_link, s_link):
                 logger.warning(f"Ad post {ch.get('name')}: {e}")
 
     _inc_stat("uploads")
-    bot.send_message(chat_id, f"✅ <b>পোস্ট সম্পন্ন!</b>\n📤 <b>{post_count}</b>টি চ্যানেলে পোস্ট হয়েছে।\n🔒 Protect: {_ico(protect)} | 🔗 LF: {_ico(user.get('link_filter'))} | 📝 TF: {_ico(user.get('text_filter'))}")
-    update_user(chat_id, {"step":"none","pending_link":"","pending_short_link":"","pending_category":"","temp_media_id":"","temp_media_type":"","post_header":"","post_footer":"","pending_thumb_url":"","pending_web_title":"","pending_web_video_id":"","pending_web_post_link":""})
+    if reset_state:
+        bot.send_message(chat_id, f"✅ <b>পোস্ট সম্পন্ন!</b>\n📤 <b>{post_count}</b>টি চ্যানেলে পোস্ট হয়েছে।\n🔒 Protect: {_ico(protect)} | 🔗 LF: {_ico(user.get('link_filter'))} | 📝 TF: {_ico(user.get('text_filter'))}")
+        update_user(chat_id, {"step":"none","pending_link":"","pending_short_link":"","pending_category":"","temp_media_id":"","temp_media_type":"","post_header":"","post_footer":"","pending_thumb_url":"","pending_web_title":"","pending_web_video_id":"","pending_web_post_link":""})
+    return post_count
 
 # ══════════════════════════════════════════════════
 #  ফাইল ডেলিভারি
@@ -1141,9 +1250,13 @@ def _deliver_files(chat_id, file_key, user, is_unlocked=False):
     mk = InlineKeyboardMarkup()
     if uploader.get("btn_tutorial", 1):
         for tut in tutorials_col.find():
-            mk.add(InlineKeyboardButton(f"📽️ {tut['name']}", url=tut['url']))
+            t_url = _valid_btn_url(tut.get('url'))
+            if t_url:
+                mk.add(InlineKeyboardButton(f"📽️ {tut.get('name', 'Tutorial')}", url=t_url))
     for ch in channels_col.find():
-        mk.add(InlineKeyboardButton(f"📢 {ch['name']}", url=ch['url']))
+        c_url = _valid_btn_url(ch.get('url'))
+        if c_url:
+            mk.add(InlineKeyboardButton(f"📢 {ch.get('name', 'Channel')}", url=c_url))
 
     protect  = bool(get_setting("protect_content", 0))
 
@@ -1288,6 +1401,8 @@ def _tp_local_time(ts):
         from zoneinfo import ZoneInfo
         return datetime.fromtimestamp(ts, ZoneInfo(BOT_TZ_NAME)).strftime("%d %b, %I:%M %p")
     except Exception:
+        if BOT_TZ_NAME == "Asia/Dhaka":
+            return datetime.fromtimestamp(ts, timezone(timedelta(hours=6))).strftime("%d %b, %I:%M %p")
         return datetime.fromtimestamp(ts).strftime("%d %b, %I:%M %p")
 
 
@@ -1605,6 +1720,9 @@ def _temp_post_tick():
 
 def _temp_post_worker():
     while True:
+        if not _MONGO_VALID:
+            time.sleep(60)
+            continue
         try:
             _temp_post_tick()
         except Exception as e:
@@ -1619,7 +1737,6 @@ threading.Thread(target=_temp_post_worker, daemon=True).start()
 #  কনফার্ম করলে এক ক্লিকে চ্যানেল সেভ হয় (Ad / Premium / Log / Force Sub
 #  এবং চাইলে ক্যাটাগরিতেও)। পোলিং মোডেই কাজ করে — Render ফ্রি টায়ারে সমস্যা নেই।
 # ══════════════════════════════════════════════════
-# my_chat_member আপডেট নিশ্চিতভাবে পেতে স্পষ্টভাবে allowed_updates দেওয়া হলো
 ALLOWED_UPDATES = [
     "message", "edited_message", "channel_post", "edited_channel_post",
     "inline_query", "chosen_inline_result", "callback_query",
@@ -1727,7 +1844,6 @@ def on_bot_chat_member_update(upd):
             if rec:
                 detected_ch_col.update_one({"_id": rec["_id"]}, {"$set": {"status": "removed"}})
             else:
-                # আগে ম্যানুয়ালি সেভ করা চ্যানেলের জন্যও রেকর্ড তৈরি (যাতে মুছুন বাটন কাজ করে)
                 detected_ch_col.insert_one({
                     "dc_id": uuid.uuid4().hex[:8], "channel_id": ch_id, "name": chat.title or "Unknown",
                     "username": chat.username or "", "added_by": "", "status": "removed",
@@ -1860,7 +1976,6 @@ def _handle_detected_channel_cb(call, cid, mid, data):
         bot.answer_callback_query(call.id, "🗑 সব লিস্ট থেকে মুছে ফেলা হয়েছে")
         _dc_edit(f"🗑 <b>{_html.escape(name)}</b> (<code>{ch_id}</code>) সব লিস্ট থেকে মুছে ফেলা হয়েছে।", cid, mid)
         return
-
 
 # ══════════════════════════════════════════════════
 #  🩺 চ্যানেল হেলথ চেক + 👥 মেম্বার সংখ্যা
@@ -2143,6 +2258,9 @@ def _handle_extra_cb(call, cid, mid, data):
 def _maintenance_worker():
     time.sleep(90)
     while True:
+        if not _MONGO_VALID:
+            time.sleep(60)
+            continue
         try:
             now = time.time()
             if int(get_setting("expire_days", 0) or 0) > 0 and now - float(get_setting("last_expiry_sweep", 0) or 0) > 6 * 3600:
@@ -2161,19 +2279,31 @@ def _maintenance_worker():
 threading.Thread(target=_maintenance_worker, daemon=True).start()
 
 
+
+
 @bot.callback_query_handler(func=lambda call: True)
 def cb(call):
+    if not call or not call.message or not call.data:
+        return
+    try:
+        _cb_inner(call)
+    except Exception as e:
+        if "message is not modified" not in str(e).lower():
+            logger.error(f"Callback handler error [{call.data}]: {e}")
+
+def _cb_inner(call):
     cid  = str(call.message.chat.id)
+    actor_id = str(call.from_user.id) if getattr(call, "from_user", None) else cid
     mid  = call.message.message_id
     data = call.data
     user = get_user(cid)
 
-    if is_banned(cid):
+    if is_banned(actor_id):
         bot.answer_callback_query(call.id, "🚫 আপনি ব্যান করা হয়েছেন!", show_alert=True); return
 
     if data.startswith("check_sub_"):
         fk = data[10:]
-        joined, nj = check_force_sub(cid)
+        joined, nj = check_force_sub(actor_id)
         if joined:
             bot.answer_callback_query(call.id, "✅ Join নিশ্চিত হয়েছে!", show_alert=True)
             try: bot.delete_message(cid, mid)
@@ -2183,7 +2313,7 @@ def cb(call):
             bot.answer_callback_query(call.id, "❌ এখনো সব চ্যানেলে Join করেননি!", show_alert=True)
         return
 
-    if not is_admin(cid):
+    if not is_admin(actor_id):
         bot.answer_callback_query(call.id, "⛔ এডমিন অ্যাক্সেস প্রয়োজন!", show_alert=True); return
 
     if data.startswith("dc_"):
@@ -2441,7 +2571,13 @@ def cb(call):
             update_step(cid, "wait_custom_ads")
             bot.send_message(cid, "✏️ কাস্টম অ্যাড সংখ্যা লিখুন (যেমন: 7):")
         else:
-            update_user(cid, {"pending_web_ads": int(val)})
+            try:
+                ads_n = int(val)
+                if ads_n < 1:
+                    raise ValueError
+            except ValueError:
+                return
+            update_user(cid, {"pending_web_ads": ads_n})
             user = get_user(cid)
             try: bot.delete_message(cid, mid)
             except: pass
@@ -2497,7 +2633,7 @@ def cb(call):
             InlineKeyboardButton("⏩ Skip", callback_data="skip_thumb")
         )
         bot.edit_message_text(
-            f"✅ <b>{cnt}টি ফাইল সেভ হয়েছে!</b>\n\n💎 Direct Link:\n<code>{dl}</code>\n\n📺 Short Link:\n<code>{sl}</code>\n\n🖼️ থাম্বনেইল (ছবি/ভিডিও) পাঠান অথবা নিচের বাটন ব্যবহার করুন।",
+            f"✅ <b>{cnt}টি ফাইল সেভ হয়েছে!</b>\n\n💎 Direct Link:\n<code>{_html.escape(dl)}</code>\n\n📺 Short Link:\n<code>{_html.escape(sl)}</code>\n\n🖼️ থাম্বনেইল (ছবি/ভিডিও) পাঠান অথবা নিচের বাটন ব্যবহার করুন।",
             cid, mid, disable_web_page_preview=True,
             reply_markup=m
         )
@@ -2526,10 +2662,11 @@ def cb(call):
                 count = _post_to_category(cat_target, mtype, mmid, user2, user2.get("pending_link",""), user2.get("pending_short_link",""))
                 protect = bool(get_setting("protect_content", 0))
                 _inc_stat("uploads")
+                safe_cat_name = _html.escape(str(cat['name']))
                 try:
-                    bot.edit_message_text(f"✅ <b>পোস্ট সম্পন্ন!</b>\n📂 ক্যাটাগরি: <b>{cat['name']}</b>\n📤 <b>{count}</b>টি চ্যানেলে পোস্ট হয়েছে।\n🔒 Protect: {_ico(protect)}", cid, mid)
+                    bot.edit_message_text(f"✅ <b>পোস্ট সম্পন্ন!</b>\n📂 ক্যাটাগরি: <b>{safe_cat_name}</b>\n📤 <b>{count}</b>টি চ্যানেলে পোস্ট হয়েছে।\n🔒 Protect: {_ico(protect)}", cid, mid)
                 except:
-                    bot.send_message(cid, f"✅ <b>পোস্ট সম্পন্ন!</b>\n📂 ক্যাটাগরি: <b>{cat['name']}</b>\n📤 <b>{count}</b>টি চ্যানেলে পোস্ট হয়েছে।")
+                    bot.send_message(cid, f"✅ <b>পোস্ট সম্পন্ন!</b>\n📂 ক্যাটাগরি: <b>{safe_cat_name}</b>\n📤 <b>{count}</b>টি চ্যানেলে পোস্ট হয়েছে।")
                 update_user(cid,{"step":"none","pending_link":"","pending_short_link":"","pending_category":"","temp_media_id":"","temp_media_type":"","post_header":"","post_footer":"","pending_thumb_url":"","pending_web_title":"","pending_web_video_id":"","pending_web_post_link":""})
             else:
                 bot.answer_callback_query(call.id,"⚠️ ক্যাটাগরি পাওয়া যায়নি!", show_alert=True)
@@ -2627,11 +2764,11 @@ def cb(call):
         txt = (
             f"📌 <b>সিডিউল পোস্ট ডিটেইলস</b>\n"
             f"{'─'*26}\n"
-            f"🆔 <b>আইডি:</b> <code>{s['sched_id']}</code>\n"
-            f"📂 <b>ক্যাটাগরি:</b> <b>{cat_txt}</b>\n"
-            f"🎬 <b>টাইটেল:</b> {s.get('web_title') or 'ডিফল্ট'}\n"
-            f"📅 <b>সিডিউল সময়:</b> <b>{time_display}</b>\n"
-            f"📊 <b>স্ট্যাটাস:</b> {s.get('status')}\n"
+            f"🆔 <b>আইডি:</b> <code>{_html.escape(str(s['sched_id']))}</code>\n"
+            f"📂 <b>ক্যাটাগরি:</b> <b>{_html.escape(str(cat_txt))}</b>\n"
+            f"🎬 <b>টাইটেল:</b> {_html.escape(str(s.get('web_title') or 'ডিফল্ট'))}\n"
+            f"📅 <b>সিডিউল সময়:</b> <b>{_html.escape(str(time_display))}</b>\n"
+            f"📊 <b>স্ট্যাটাস:</b> {_html.escape(str(s.get('status')))}\n"
         )
         m = _mk()
         m.row(_btn("✏️ সময় সেট / পরিবর্তন", f"sched_settime_{sid}"), _btn("🚀 এখনই পোস্ট করুন", f"sched_postnow_{sid}"))
@@ -2646,38 +2783,56 @@ def cb(call):
 
     elif data.startswith("sched_postnow_"):
         sid = data[14:]
-        item = scheduled_col.find_one({"sched_id": sid, "status": "pending"})
+        item = scheduled_col.find_one_and_update(
+            {"sched_id": sid, "status": "pending"},
+            {"$set": {"status": "posting", "claimed_at": time.time()}},
+            return_document=ReturnDocument.BEFORE
+        )
         if not item:
             bot.answer_callback_query(call.id, "⚠️ পোস্ট পাওয়া যায়নি!", show_alert=True); return
-        admin_id = item['admin_id']
-        user = get_user(admin_id)
-        cat_id = item.get("category_id", "")
-        mtype  = item['media_type']
-        mid_   = item['media_id']
-        d_link = item.get('d_link','')
-        s_link = item.get('s_link','')
-        user["pending_link"] = d_link
-        user["pending_short_link"] = s_link
-        user["pending_web_title"] = item.get("web_title", "")
-        user["pending_thumb_url"] = item.get("thumb_url", "")
-        user["pending_web_video_id"] = item.get("web_video_id", "")
-        user["pending_web_post_link"] = item.get("web_post_link", "")
-        user["pending_web_ads"] = item.get("web_ads", 1)
+        try:
+            admin_id = item['admin_id']
+            user = dict(get_user(admin_id))
+            cat_id = item.get("category_id", "")
+            mtype  = item['media_type']
+            mid_   = item['media_id']
+            d_link = item.get('d_link','')
+            s_link = item.get('s_link','')
+            user["pending_link"] = d_link
+            user["pending_short_link"] = s_link
+            user["pending_web_title"] = item.get("web_title", "")
+            user["pending_thumb_url"] = item.get("thumb_url", "")
+            user["pending_web_video_id"] = item.get("web_video_id", "")
+            user["pending_web_post_link"] = item.get("web_post_link", "")
+            user["pending_web_ads"] = item.get("web_ads", 1)
 
-        count = 0
-        if cat_id:
-            cat = get_category(cat_id)
-            if not user.get("pending_web_post_link"):
-                user["pending_web_post_link"] = create_web_video_entry(user, cat.get("name", "Others") if cat else "Others")
-            count = _post_to_category(cat_id, mtype, mid_, user, d_link, s_link)
-        else:
-            if not user.get("pending_web_post_link"):
-                user["pending_web_post_link"] = create_web_video_entry(user, "Others")
-            _do_post_all_channels(admin_id, user, mtype, mid_, d_link, s_link)
-            count = 1
+            count = 0
+            if cat_id:
+                cat = get_category(cat_id)
+                if not user.get("pending_web_post_link"):
+                    user["pending_web_post_link"] = create_web_video_entry(user, cat.get("name", "Others") if cat else "Others", persist_to_user=False)
+                count = _post_to_category(cat_id, mtype, mid_, user, d_link, s_link)
+            else:
+                if not user.get("pending_web_post_link"):
+                    user["pending_web_post_link"] = create_web_video_entry(user, "Others", persist_to_user=False)
+                count = _do_post_all_channels(admin_id, user, mtype, mid_, d_link, s_link, reset_state=False)
 
-        scheduled_col.update_one({"sched_id": sid}, {"$set": {"status": "done", "posted_at": datetime.now().isoformat()}})
-        bot.answer_callback_query(call.id, f"✅ পোস্ট সম্পন্ন! ({count}টি চ্যানেলে)", show_alert=True)
+            scheduled_col.update_one(
+                {"sched_id": sid},
+                {"$set": {
+                    "status": "done",
+                    "posted_at": datetime.now().isoformat(),
+                    "web_video_id": user.get("pending_web_video_id", ""),
+                    "web_post_link": user.get("pending_web_post_link", ""),
+                }}
+            )
+        except Exception as e:
+            scheduled_col.update_one({"sched_id": sid}, {"$set": {"status": "error", "error": str(e)}})
+            raise
+        try:
+            bot.answer_callback_query(call.id, f"✅ পোস্ট সম্পন্ন! ({count}টি চ্যানেলে)", show_alert=True)
+        except Exception:
+            pass
         call.data = "menu_schedule"; cb(call)
 
     elif data.startswith("del_sched_"):
@@ -2726,7 +2881,7 @@ def cb(call):
         cat = get_category(cat_id2)
         if not cat:
             bot.answer_callback_query(call.id,"⚠️ পাওয়া যায়নি!", show_alert=True); return
-        channels = cat.get("channels",[])
+        channels = cat.get("channels") or []
         bn_chs  = [c for c in channels if (c.get("lang") or "en") == "bn"]
         hi_chs  = [c for c in channels if (c.get("lang") or "en") == "hi"]
         en_chs  = [c for c in channels if (c.get("lang") or "en") == "en"]
@@ -2736,7 +2891,7 @@ def cb(call):
         log_chs = [c for c in channels if c.get("type")=="log"]
         
         txt = (
-            f"📂 <b>ক্যাটাগরি: {cat['name']}</b>\n"
+            f"📂 <b>ক্যাটাগরি: {_html.escape(str(cat['name']))}</b>\n"
             f"{'─'*26}\n"
             f"🇧🇩 <b>বাংলা চ্যানেল:</b> <b>{len(bn_chs)}</b>টি\n"
             f"🇮🇳 <b>Hindi চ্যানেল:</b> <b>{len(hi_chs)}</b>টি\n"
@@ -2763,7 +2918,7 @@ def cb(call):
         m.add(_btn("🇮🇳 Hindi চ্যানেল হিসেবে যোগ করুন", f"cataddch_form_{cat_id2}_hi"))
         m.add(_btn("🇬🇧 English চ্যানেল হিসেবে যোগ করুন", f"cataddch_form_{cat_id2}_en"))
         m.add(_back(f"view_cat_{cat_id2}"))
-        bot.edit_message_text(f"🌐 <b>কোন ভাষার চ্যানেল যোগ করবেন?</b>\n\n📂 ক্যাটাগরি: <b>{cat.get('name')}</b>", cid, mid, reply_markup=m)
+        bot.edit_message_text(f"🌐 <b>কোন ভাষার চ্যানেল যোগ করবেন?</b>\n\n📂 ক্যাটাগরি: <b>{_html.escape(str(cat.get('name')))}</b>", cid, mid, reply_markup=m)
 
     elif data.startswith("cataddch_form_"):
         parts = data[14:].split("_", 1)
@@ -2777,7 +2932,7 @@ def cb(call):
         m.add(_btn("💎 Premium চ্যানেল", f"cataddch_type_{cat_id2}_{lang}_premium"))
         m.add(_btn("💾 Log চ্যানেল", f"cataddch_type_{cat_id2}_{lang}_log"))
         m.add(_back(f"catadd_sellang_{cat_id2}"))
-        bot.edit_message_text(f"📡 <b>চ্যানেল টাইপ নির্বাচন করুন</b>\n\n📂 ক্যাটাগরি: <b>{cat.get('name')}</b>\n🌐 ভাষা: <b>{lang_name}</b>", cid, mid, reply_markup=m)
+        bot.edit_message_text(f"📡 <b>চ্যানেল টাইপ নির্বাচন করুন</b>\n\n📂 ক্যাটাগরি: <b>{_html.escape(str(cat.get('name')))}</b>\n🌐 ভাষা: <b>{lang_name}</b>", cid, mid, reply_markup=m)
 
     elif data.startswith("cataddch_type_"):
         parts = data[14:].split("_", 2)
@@ -2790,7 +2945,7 @@ def cb(call):
         
         # সেভ করা অটো চ্যানেলগুলোর মধ্য থেকে সহজে যোগ করার অপশন
         existing = list(auto_channels_col.find({"type": ch_type, "status": "on"}))
-        already_ids = [c.get("channel_id") for c in cat.get("channels",[])]
+        already_ids = [c.get("channel_id") for c in (cat.get("channels") or [])]
         available = [ch for ch in existing if ch.get("channel_id") not in already_ids]
         
         m = _mk()
@@ -2799,7 +2954,7 @@ def cb(call):
                 m.add(_btn(f"📡 {ch.get('name','?')} ({ch.get('channel_id','')})", f"catpickch_{cat_id2}_{lang}_{ch_type}_{ch.get('ch_id','')}"))
         m.add(_btn("✏️ নতুন চ্যানেল (নাম ও আইডি লিখে)", f"cataddch_man_{cat_id2}_{lang}_{ch_type}"))
         m.add(_back(f"cataddch_form_{cat_id2}_{lang}"))
-        bot.edit_message_text(f"📡 <b>{type_names.get(ch_type,'?')} চ্যানেল যোগ — {lang_name}</b>\n\n📂 ক্যাটাগরি: <b>{cat.get('name')}</b>", cid, mid, reply_markup=m)
+        bot.edit_message_text(f"📡 <b>{type_names.get(ch_type,'?')} চ্যানেল যোগ — {lang_name}</b>\n\n📂 ক্যাটাগরি: <b>{_html.escape(str(cat.get('name')))}</b>", cid, mid, reply_markup=m)
 
     elif data.startswith("catpickch_"):
         parts = data[10:].split("_", 3)
@@ -2808,7 +2963,7 @@ def cb(call):
         cat = get_category(cat_id2)
         ch = auto_channels_col.find_one({"ch_id": ch_id})
         if not cat or not ch: return
-        channels = cat.get("channels", [])
+        channels = list(cat.get("channels") or [])
         channels.append({
             "name": ch.get("name", "?"),
             "channel_id": str(ch.get("channel_id", "")),
@@ -2836,7 +2991,7 @@ def cb(call):
         cat_id2, lang = parts
         cat = get_category(cat_id2)
         if not cat: return
-        channels = cat.get("channels", [])
+        channels = cat.get("channels") or []
         lang_name = LANG_TEXTS.get(lang, {}).get("name", lang)
         
         m = _mk()
@@ -2848,17 +3003,18 @@ def cb(call):
         
         m.add(_btn(f"➕ নতুন {lang_name} চ্যানেল যোগ করুন", f"cataddch_form_{cat_id2}_{lang}"))
         m.add(_back(f"view_cat_{cat_id2}"))
-        bot.edit_message_text(f"📂 <b>{cat.get('name')} — {lang_name} চ্যানেল তালিকা</b>\n{'─'*26}\nচ্যানেল সেটিংস ও দেখার নিয়ম লিংক এডিট করতে চ্যানেলের নামের ওপর ক্লিক করুন।", cid, mid, reply_markup=m)
+        bot.edit_message_text(f"📂 <b>{_html.escape(str(cat.get('name')))} — {lang_name} চ্যানেল তালিকা</b>\n{'─'*26}\nচ্যানেল সেটিংস ও দেখার নিয়ম লিংক এডিট করতে চ্যানেলের নামের ওপর ক্লিক করুন।", cid, mid, reply_markup=m)
 
     elif data.startswith("chdetail_"):
-        parts = data[9:].split("_", 1)
+        parts = data[9:].rsplit("_", 1)
         if len(parts) < 2: return
         cat_id2, idx_s = parts
-        idx = int(idx_s)
+        try: idx = int(idx_s)
+        except ValueError: return
         cat = get_category(cat_id2)
         if not cat: return
-        channels = cat.get("channels", [])
-        if idx >= len(channels): return
+        channels = cat.get("channels") or []
+        if idx < 0 or idx >= len(channels): return
         ch = channels[idx]
         ch_lang = ch.get("lang") or "en"
         lang_name = LANG_TEXTS.get(ch_lang, {}).get("name", ch_lang)
@@ -2868,14 +3024,14 @@ def cb(call):
         tut2 = ch.get("tutorial_url_2") or cat.get(f"tutorial_url_2_{ch_lang}") or get_lang_tutorial(ch_lang, 2) or "সেট নেই ❌"
         
         txt = (
-            f"📡 <b>চ্যানেল সেটিংস: {ch.get('name','?')}</b>\n"
+            f"📡 <b>চ্যানেল সেটিংস: {_html.escape(str(ch.get('name','?')))}</b>\n"
             f"{'─'*26}\n"
-            f"🆔 <b>আইডি:</b> <code>{ch.get('channel_id','')}</code>\n"
+            f"🆔 <b>আইডি:</b> <code>{_html.escape(str(ch.get('channel_id','')))}</code>\n"
             f"🌐 <b>ভাষা:</b> <b>{lang_name}</b>\n"
             f"📺 <b>টাইপ:</b> <b>{type_names.get(ch.get('type','ad'),'?')}</b>\n"
             f"🔛 <b>স্ট্যাটাস:</b> <b>{_ico(ch.get('status','on')=='on')}</b>\n\n"
-            f"🎬 <b>দেখার নিয়ম ১ লিংক:</b>\n<code>{tut1}</code>\n"
-            f"🎬 <b>দেখার নিয়ম ২ লিংক:</b>\n<code>{tut2}</code>\n"
+            f"🎬 <b>দেখার নিয়ম ১ লিংক:</b>\n<code>{_html.escape(str(tut1))}</code>\n"
+            f"🎬 <b>দেখার নিয়ম ২ লিংক:</b>\n<code>{_html.escape(str(tut2))}</code>\n"
         )
         m = _mk()
         m.add(_btn(f"🌐 ভাষা পরিবর্তন ({lang_name})", f"ch_changelang_{cat_id2}_{idx}"))
@@ -2886,7 +3042,7 @@ def cb(call):
         bot.edit_message_text(txt, cid, mid, reply_markup=m)
 
     elif data.startswith("ch_changelang_"):
-        parts = data[14:].split("_", 1)
+        parts = data[14:].rsplit("_", 1)
         if len(parts) < 2: return
         cat_id2, idx_s = parts
         m = _mk()
@@ -2897,21 +3053,22 @@ def cb(call):
         bot.edit_message_text("🌐 <b>চ্যানেলের ভাষা সিলেক্ট করুন:</b>", cid, mid, reply_markup=m)
 
     elif data.startswith("ch_setlang_"):
-        parts = data[11:].split("_", 2)
+        parts = data[11:].rsplit("_", 2)
         if len(parts) < 3: return
         cat_id2, idx_s, new_lang = parts
         cat = get_category(cat_id2)
         if cat:
-            channels = cat.get("channels", [])
-            idx = int(idx_s)
-            if idx < len(channels):
+            channels = list(cat.get("channels") or [])
+            try: idx = int(idx_s)
+            except ValueError: return
+            if 0 <= idx < len(channels):
                 channels[idx]["lang"] = new_lang
                 categories_col.update_one({"_id": cat["_id"]}, {"$set": {"channels": channels}})
                 bot.answer_callback_query(call.id, f"✅ ভাষা সেট হয়েছে: {LANG_TEXTS.get(new_lang,{}).get('name',new_lang)}", show_alert=True)
                 call.data = f"chdetail_{cat_id2}_{idx_s}"; cb(call)
 
     elif data.startswith("ch_changetype_"):
-        parts = data[14:].split("_", 1)
+        parts = data[14:].rsplit("_", 1)
         if len(parts) < 2: return
         cat_id2, idx_s = parts
         m = _mk()
@@ -2922,55 +3079,58 @@ def cb(call):
         bot.edit_message_text("📺 <b>চ্যানেল টাইপ নির্বাচন করুন:</b>", cid, mid, reply_markup=m)
 
     elif data.startswith("ch_settype_"):
-        parts = data[11:].split("_", 2)
+        parts = data[11:].rsplit("_", 2)
         if len(parts) < 3: return
         cat_id2, idx_s, new_type = parts
         cat = get_category(cat_id2)
         if cat:
-            channels = cat.get("channels", [])
-            idx = int(idx_s)
-            if idx < len(channels):
+            channels = list(cat.get("channels") or [])
+            try: idx = int(idx_s)
+            except ValueError: return
+            if 0 <= idx < len(channels):
                 channels[idx]["type"] = new_type
                 categories_col.update_one({"_id": cat["_id"]}, {"$set": {"channels": channels}})
                 bot.answer_callback_query(call.id, "✅ চ্যানেল টাইপ পরিবর্তন হয়েছে!", show_alert=True)
                 call.data = f"chdetail_{cat_id2}_{idx_s}"; cb(call)
 
     elif data.startswith("ch_togstatus_"):
-        parts = data[13:].split("_", 1)
+        parts = data[13:].rsplit("_", 1)
         if len(parts) < 2: return
         cat_id2, idx_s = parts
         cat = get_category(cat_id2)
         if cat:
-            channels = cat.get("channels", [])
-            idx = int(idx_s)
-            if idx < len(channels):
+            channels = list(cat.get("channels") or [])
+            try: idx = int(idx_s)
+            except ValueError: return
+            if 0 <= idx < len(channels):
                 channels[idx]["status"] = "off" if channels[idx].get("status","on") == "on" else "on"
                 categories_col.update_one({"_id": cat["_id"]}, {"$set": {"channels": channels}})
                 call.data = f"chdetail_{cat_id2}_{idx_s}"; cb(call)
 
     elif data.startswith("chdel_"):
-        parts = data[6:].split("_", 1)
+        parts = data[6:].rsplit("_", 1)
         if len(parts) < 2: return
         cat_id2, idx_s = parts
         cat = get_category(cat_id2)
         if cat:
-            channels = cat.get("channels", [])
-            idx = int(idx_s)
-            if idx < len(channels):
+            channels = list(cat.get("channels") or [])
+            try: idx = int(idx_s)
+            except ValueError: return
+            if 0 <= idx < len(channels):
                 channels.pop(idx)
                 categories_col.update_one({"_id": cat["_id"]}, {"$set": {"channels": channels}})
                 bot.answer_callback_query(call.id, "✅ চ্যানেল মুছে ফেলা হয়েছে!", show_alert=True)
                 call.data = f"view_cat_{cat_id2}"; cb(call)
 
     elif data.startswith("ch_settut1_"):
-        parts = data[11:].split("_", 1)
+        parts = data[11:].rsplit("_", 1)
         if len(parts) < 2: return
         cat_id2, idx_s = parts
         update_step(cid, f"wait_chtut_1_{cat_id2}_{idx_s}")
         bot.send_message(cid, "🎬 <b>এই চ্যানেলের জন্য দেখার নিয়ম ১ (Tutorial 1) লিংক দিন:</b>\n\nভিডিওর URL লিখে পাঠান (যেমন: <code>https://t.me/tutorial/123</code>)\nমুছে ফেলতে চাইলে <code>/none</code> লিখুন।")
 
     elif data.startswith("ch_settut2_"):
-        parts = data[11:].split("_", 1)
+        parts = data[11:].rsplit("_", 1)
         if len(parts) < 2: return
         cat_id2, idx_s = parts
         update_step(cid, f"wait_chtut_2_{cat_id2}_{idx_s}")
@@ -2981,15 +3141,15 @@ def cb(call):
         cat = get_category(cat_id2)
         if not cat: return
         
-        bn1 = cat.get("tutorial_url_1_bn") or get_lang_tutorial("bn", 1) or "সেট নেই ❌"
-        bn2 = cat.get("tutorial_url_2_bn") or get_lang_tutorial("bn", 2) or "সেট নেই ❌"
-        hi1 = cat.get("tutorial_url_1_hi") or get_lang_tutorial("hi", 1) or "সেট নেই ❌"
-        hi2 = cat.get("tutorial_url_2_hi") or get_lang_tutorial("hi", 2) or "সেট নেই ❌"
-        en1 = cat.get("tutorial_url_1_en") or get_lang_tutorial("en", 1) or "সেট নেই ❌"
-        en2 = cat.get("tutorial_url_2_en") or get_lang_tutorial("en", 2) or "সেট নেই ❌"
+        bn1 = _html.escape(str(cat.get("tutorial_url_1_bn") or get_lang_tutorial("bn", 1) or "সেট নেই ❌"))
+        bn2 = _html.escape(str(cat.get("tutorial_url_2_bn") or get_lang_tutorial("bn", 2) or "সেট নেই ❌"))
+        hi1 = _html.escape(str(cat.get("tutorial_url_1_hi") or get_lang_tutorial("hi", 1) or "সেট নেই ❌"))
+        hi2 = _html.escape(str(cat.get("tutorial_url_2_hi") or get_lang_tutorial("hi", 2) or "সেট নেই ❌"))
+        en1 = _html.escape(str(cat.get("tutorial_url_1_en") or get_lang_tutorial("en", 1) or "সেট নেই ❌"))
+        en2 = _html.escape(str(cat.get("tutorial_url_2_en") or get_lang_tutorial("en", 2) or "সেট নেই ❌"))
         
         txt = (
-            f"🎬 <b>ভাষা অনুযায়ী দেখার নিয়ম লিংক — {cat.get('name')}</b>\n"
+            f"🎬 <b>ভাষা অনুযায়ী দেখার নিয়ম লিংক — {_html.escape(str(cat.get('name')))}</b>\n"
             f"{'─'*26}\n"
             f"🇧🇩 <b>বাংলা ১:</b> <code>{bn1}</code>\n"
             f"🇧🇩 <b>বাংলা ২:</b> <code>{bn2}</code>\n\n"
@@ -3008,22 +3168,22 @@ def cb(call):
         bot.edit_message_text(txt, cid, mid, reply_markup=m)
 
     elif data.startswith("set_cattut_"):
-        parts = data[11:].split("_", 2)
+        parts = data[11:].rsplit("_", 2)
         if len(parts) < 3: return
         cat_id2, lang, num = parts
         cat = get_category(cat_id2)
         if not cat: return
         update_step(cid, f"wait_cattutlang_{cat_id2}_{lang}_{num}")
         lang_name = LANG_TEXTS.get(lang, {}).get("name", lang)
-        bot.send_message(cid, f"🎬 <b>'{cat.get('name')}' ক্যাটাগরির {lang_name} দেখার নিয়ম {num} লিংক দিন:</b>\n\nভিডিওর URL লিখে পাঠান (যেমন: <code>https://t.me/tutorial/123</code>)\nমুছে ফেলতে চাইলে <code>/none</code> লিখুন।")
+        bot.send_message(cid, f"🎬 <b>'{_html.escape(str(cat.get('name')))}' ক্যাটাগরির {lang_name} দেখার নিয়ম {num} লিংক দিন:</b>\n\nভিডিওর URL লিখে পাঠান (যেমন: <code>https://t.me/tutorial/123</code>)\nমুছে ফেলতে চাইলে <code>/none</code> লিখুন।")
 
     elif data == "menu_global_langtuts":
-        bn1 = get_lang_tutorial("bn", 1) or "সেট নেই ❌"
-        bn2 = get_lang_tutorial("bn", 2) or "সেট নেই ❌"
-        hi1 = get_lang_tutorial("hi", 1) or "সেট নেই ❌"
-        hi2 = get_lang_tutorial("hi", 2) or "সেট নেই ❌"
-        en1 = get_lang_tutorial("en", 1) or "সেট নেই ❌"
-        en2 = get_lang_tutorial("en", 2) or "সেট নেই ❌"
+        bn1 = _html.escape(str(get_lang_tutorial("bn", 1) or "সেট নেই ❌"))
+        bn2 = _html.escape(str(get_lang_tutorial("bn", 2) or "সেট নেই ❌"))
+        hi1 = _html.escape(str(get_lang_tutorial("hi", 1) or "সেট নেই ❌"))
+        hi2 = _html.escape(str(get_lang_tutorial("hi", 2) or "সেট নেই ❌"))
+        en1 = _html.escape(str(get_lang_tutorial("en", 1) or "সেট নেই ❌"))
+        en2 = _html.escape(str(get_lang_tutorial("en", 2) or "সেট নেই ❌"))
         
         txt = (
             f"🌐 <b>গ্লোবাল ভাষা ভিত্তিক দেখার নিয়ম লিংক</b>\n"
@@ -3069,7 +3229,7 @@ def cb(call):
             m.row(_btn(f"{_ico(ch.get('status','on')=='on')} [{l_badge}] {ch.get('name','?')}", f"chdetail_{cat_id3}_{idx}"), _btn("🗑️", f"chdel_{cat_id3}_{idx}"))
         m.add(_btn(f"➕ {type_names.get(ch_type2,'?')} চ্যানেল যোগ করুন", f"catadd_sellang_{cat_id3}"))
         m.add(_back(f"view_cat_{cat_id3}"))
-        bot.edit_message_text(f"<b>{type_names.get(ch_type2,'?')} চ্যানেল — {cat['name']}</b>\nমোট: {len(type_chs)}টি", cid, mid, reply_markup=m)
+        bot.edit_message_text(f"<b>{type_names.get(ch_type2,'?')} চ্যানেল — {_html.escape(str(cat['name']))}</b>\nমোট: {len(type_chs)}টি", cid, mid, reply_markup=m)
 
     elif data == "settings":
         update_step(cid, "none")
@@ -3099,7 +3259,7 @@ def cb(call):
         m.add(_btn("🔘 পোস্ট বাটন অন/অফ ও কনফিগ", "menu_post_buttons"))
         m.add(_btn("🌐 ভাষা ভিত্তিক গ্লোবাল টিউটোরিয়াল", "menu_global_langtuts"))
         m.add(_back("settings"))
-        bot.edit_message_text(f"📝 <b>পোস্ট সেটিংস</b>\n{'─'*26}\n📌 <b>Header:</b>\n<i>{ph[:80]}</i>\n\n📌 <b>Footer:</b>\n<i>{pf[:80]}</i>\n\n📌 <b>Save Title:</b>\n<i>{st[:80]}</i>", cid, mid, reply_markup=m)
+        bot.edit_message_text(f"📝 <b>পোস্ট সেটিংস</b>\n{'─'*26}\n📌 <b>Header:</b>\n<i>{_html.escape(str(ph)[:80])}</i>\n\n📌 <b>Footer:</b>\n<i>{_html.escape(str(pf)[:80])}</i>\n\n📌 <b>Save Title:</b>\n<i>{_html.escape(str(st)[:80])}</i>", cid, mid, reply_markup=m)
 
     elif data == "del_post_header":
         update_user(cid, {"post_header":""}); bot.answer_callback_query(call.id,"✅ Header মুছে ফেলা হয়েছে!", show_alert=True)
@@ -3153,10 +3313,10 @@ def cb(call):
 
     elif data == "menu_custom_dl":
         u = get_user(cid)
-        ct1 = u.get("custom_text_1", "None")
-        cl1 = u.get("custom_link_1", "None")
-        ct2 = u.get("custom_text_2", "None")
-        cl2 = u.get("custom_link_2", "None")
+        ct1 = _html.escape(str(u.get("custom_text_1", "None")))
+        cl1 = _html.escape(str(u.get("custom_link_1", "None")))
+        ct2 = _html.escape(str(u.get("custom_text_2", "None")))
+        cl2 = _html.escape(str(u.get("custom_link_2", "None")))
         m = _mk()
         m.add(_btn("✏️ টেক্সট ১ সেট করুন", "set_ct1"))
         m.add(_btn("🔗 লিংক ১ সেট করুন", "set_cl1"))
@@ -3188,7 +3348,7 @@ def cb(call):
         m.row(_btn("✏️ Footer সেট",   "set_file_footer"), _btn("🗑️ Footer মুছুন", "del_file_footer"))
         m.add(_btn(f"⏳ Auto-Delete: {al}", "set_autodelete"))
         m.add(_back("settings"))
-        bot.edit_message_text(f"📁 <b>ফাইল সেটিংস</b>\n{'─'*26}\n📌 <b>Header:</b>\n<i>{fh[:80]}</i>\n\n📌 <b>Footer:</b>\n<i>{ff[:80]}</i>\n{'─'*26}\n⏳ Auto-Delete: <b>{al}</b>", cid, mid, reply_markup=m)
+        bot.edit_message_text(f"📁 <b>ফাইল সেটিংস</b>\n{'─'*26}\n📌 <b>Header:</b>\n<i>{_html.escape(str(fh)[:80])}</i>\n\n📌 <b>Footer:</b>\n<i>{_html.escape(str(ff)[:80])}</i>\n{'─'*26}\n⏳ Auto-Delete: <b>{al}</b>", cid, mid, reply_markup=m)
 
     elif data == "del_file_header":
         update_user(cid, {"header":""}); bot.answer_callback_query(call.id,"✅ File Header মুছে ফেলা হয়েছে!", show_alert=True)
@@ -3266,14 +3426,14 @@ def cb(call):
             bot.answer_callback_query(call.id, "⚠️ চ্যানেল পাওয়া যায়নি!", show_alert=True); return
         lang_code = ch.get("lang", "en")
         lang_name = LANG_TEXTS.get(lang_code, {}).get("name", "English 🇬🇧")
-        tut1 = ch.get("tutorial_url_1") or "সেট করা নেই ❌"
-        tut2 = ch.get("tutorial_url_2") or "সেট করা নেই ❌"
+        tut1 = _html.escape(str(ch.get("tutorial_url_1") or "সেট করা নেই ❌"))
+        tut2 = _html.escape(str(ch.get("tutorial_url_2") or "সেট করা নেই ❌"))
         
         txt = (
-            f"⚙️ <b>চ্যানেল সেটিংস: {ch.get('name')}</b>\n"
+            f"⚙️ <b>চ্যানেল সেটিংস: {_html.escape(str(ch.get('name')))}</b>\n"
             f"{'─'*26}\n"
-            f"🆔 <b>Channel ID:</b> <code>{ch.get('channel_id')}</code>\n"
-            f"🏷️ <b>টাইপ:</b> <b>{ch.get('type')}</b>\n"
+            f"🆔 <b>Channel ID:</b> <code>{_html.escape(str(ch.get('channel_id')))}</code>\n"
+            f"🏷️ <b>টাইপ:</b> <b>{_html.escape(str(ch.get('type')))}</b>\n"
             f"🌐 <b>ভাষা (Language):</b> <b>{lang_name}</b>\n"
             f"🎬 <b>দেখার নিয়ম ১ লিংক:</b>\n<code>{tut1}</code>\n"
             f"🎬 <b>দেখার নিয়ম ২ লিংক:</b>\n<code>{tut2}</code>\n"
@@ -3296,7 +3456,7 @@ def cb(call):
         m.add(_btn("🇧🇩 বাংলা (Bengali)", f"setlang_{chid}_bn"))
         m.add(_btn("🇮🇳 हिंदी (Hindi)", f"setlang_{chid}_hi"))
         m.add(_back(f"chset_{chid}"))
-        bot.edit_message_text(f"🌐 <b>চ্যানেলের ভাষা সিলেক্ট করুন</b>\n\n📌 চ্যানেল: <b>{ch.get('name')}</b>\n\nযে ভাষা সিলেক্ট করবেন, ওই চ্যানেলে পোস্ট এবং বাটন সেই ভাষায় তৈরি হবে।", cid, mid, reply_markup=m)
+        bot.edit_message_text(f"🌐 <b>চ্যানেলের ভাষা সিলেক্ট করুন</b>\n\n📌 চ্যানেল: <b>{_html.escape(str(ch.get('name')))}</b>\n\nযে ভাষা সিলেক্ট করবেন, ওই চ্যানেলে পোস্ট এবং বাটন সেই ভাষায় তৈরি হবে।", cid, mid, reply_markup=m)
 
     elif data.startswith("setlang_"):
         parts = data[8:].rsplit("_", 1)
@@ -3307,7 +3467,7 @@ def cb(call):
                 ch = auto_channels_col.find_one({"ch_id": chid})
                 if ch:
                     for cat in categories_col.find():
-                        chs = cat.get("channels", [])
+                        chs = cat.get("channels") or []
                         changed = False
                         for c in chs:
                             if c.get("channel_id") == ch.get("channel_id"):
@@ -3323,14 +3483,14 @@ def cb(call):
         ch = auto_channels_col.find_one({"ch_id": chid})
         if not ch: return
         update_step(cid, f"wait_chtut1_{chid}")
-        bot.send_message(cid, f"🎬 <b>'{ch.get('name')}' এর জন্য দেখার নিয়ম ১ (Tutorial 1) লিংক দিন:</b>\n\nভিডিওর URL লিখে পাঠান (যেমন: <code>https://t.me/tutorial/123</code>)\nমুছে ফেলতে চাইলে <code>/none</code> লিখুন।")
+        bot.send_message(cid, f"🎬 <b>'{_html.escape(str(ch.get('name')))}' এর জন্য দেখার নিয়ম ১ (Tutorial 1) লিংক দিন:</b>\n\nভিডিওর URL লিখে পাঠান (যেমন: <code>https://t.me/tutorial/123</code>)\nমুছে ফেলতে চাইলে <code>/none</code> লিখুন।")
 
     elif data.startswith("chtut2_"):
         chid = data[7:]
         ch = auto_channels_col.find_one({"ch_id": chid})
         if not ch: return
         update_step(cid, f"wait_chtut2_{chid}")
-        bot.send_message(cid, f"🎬 <b>'{ch.get('name')}' এর জন্য দেখার নিয়ম ২ (Tutorial 2) লিংক দিন:</b>\n\nভিডিওর URL লিখে পাঠান (যেমন: <code>https://t.me/tutorial/456</code>)\nমুছে ফেলতে চাইলে <code>/none</code> লিখুন।")
+        bot.send_message(cid, f"🎬 <b>'{_html.escape(str(ch.get('name')))}' এর জন্য দেখার নিয়ম ২ (Tutorial 2) লিংক দিন:</b>\n\nভিডিওর URL লিখে পাঠান (যেমন: <code>https://t.me/tutorial/456</code>)\nমুছে ফেলতে চাইলে <code>/none</code> লিখুন।")
 
     elif data.startswith("togch_"):
         ch = auto_channels_col.find_one({"ch_id": data[6:]})
@@ -3387,15 +3547,19 @@ def cb(call):
         bot.edit_message_text(f"🔘 <b>কাস্টম বাটন ({len(btns)}টি)</b>", cid, mid, reply_markup=m)
 
     elif data.startswith("togbtn_cb_"):
-        idx = int(data[10:]); btns = user.get("custom_buttons",[])
-        if idx < len(btns):
+        try: idx = int(data[10:])
+        except ValueError: return
+        btns = list(user.get("custom_buttons") or [])
+        if 0 <= idx < len(btns):
             btns[idx]["status"] = "off" if btns[idx].get("status")=="on" else "on"
             update_user(cid,{"custom_buttons":btns})
             call.data="menu_custom_buttons"; cb(call)
 
     elif data.startswith("delbtn_"):
-        idx = int(data[7:]); btns = user.get("custom_buttons",[])
-        if idx < len(btns):
+        try: idx = int(data[7:])
+        except ValueError: return
+        btns = list(user.get("custom_buttons") or [])
+        if 0 <= idx < len(btns):
             btns.pop(idx); update_user(cid,{"custom_buttons":btns})
             bot.answer_callback_query(call.id,"✅ বাটন মুছে ফেলা হয়েছে!")
             call.data="menu_custom_buttons"; cb(call)
@@ -3464,12 +3628,12 @@ def cb(call):
             "settings":list(settings_col.find({},{"_id":0})),
         }
         try:
-            with open("backup.json","w",encoding="utf-8") as f: json.dump(bk,f,ensure_ascii=False,indent=2,default=str)
-            with open("backup.json","rb") as f:
-                bot.send_document(cid,f,caption=f"✅ <b>ব্যাকআপ সম্পন্ন!</b>\n📅 {datetime.now().strftime('%d %b %Y, %H:%M')}\n👥 ইউজার: {len(bk['users'])} | 📁 ফাইল: {len(bk['files'])}\n🔖 v{BOT_VERSION}")
-        except Exception as e: bot.send_message(cid,f"❌ ব্যাকআপ ব্যর্থ:\n<code>{e}</code>")
-        finally:
-            if os.path.exists("backup.json"): os.remove("backup.json")
+            raw_bytes = json.dumps(bk, ensure_ascii=False, indent=2, default=str).encode("utf-8")
+            bio = io.BytesIO(raw_bytes)
+            bio.name = "backup.json"
+            bot.send_document(cid, bio, caption=f"✅ <b>ব্যাকআপ সম্পন্ন!</b>\n📅 {datetime.now().strftime('%d %b %Y, %H:%M')}\n👥 ইউজার: {len(bk['users'])} | 📁 ফাইল: {len(bk['files'])}\n🔖 v{BOT_VERSION}")
+        except Exception as e:
+            bot.send_message(cid, f"❌ ব্যাকআপ ব্যর্থ:\n<code>{_html.escape(str(e))}</code>")
 
     elif data == "cmd_restore":
         update_step(cid,"wait_restore"); bot.send_message(cid,"🔄 <code>backup.json</code> ফাইলটি দিন।")
@@ -3499,8 +3663,60 @@ def cb(call):
 # ══════════════════════════════════════════════════
 #  মেসেজ হ্যান্ডলার
 # ══════════════════════════════════════════════════
+# ── আপলোড হেল্পার: লগ ব্যাকআপ ও ব্যাকগ্রাউন্ড প্রসেস ──
+from concurrent.futures import ThreadPoolExecutor
+_bg_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="upl-bg")
+
+
+def _do_log_backups(cid, uid, fid, ftype):
+    """সব চালু লগ চ্যানেলে ব্যাকআপ পাঠায়। (log_copies, first_chat_id, first_msg_id) ফেরত দেয়; ব্যর্থ হলে আপলোডারকে জানায়।"""
+    lch = ""; lmid = ""
+    log_copies = []; log_fail = []
+    cap_log = f"💾 <b>Backup</b> | 🔑 <code>{uid}</code> | 📅 {datetime.now().strftime('%Y-%m-%d %H:%M')}"
+    for log_ch in auto_channels_col.find({"type": "log", "status": "on"}):
+        raw_lid = str(log_ch.get('channel_id', '')).strip()
+        try: target_lid = int(raw_lid)
+        except ValueError: target_lid = raw_lid
+        try:
+            res = None
+            if ftype == "document": res = bot.send_document(target_lid, fid, caption=cap_log)
+            elif ftype == "video":  res = bot.send_video(target_lid, fid, caption=cap_log)
+            elif ftype == "photo":  res = bot.send_photo(target_lid, fid, caption=cap_log)
+            elif ftype == "audio":  res = bot.send_audio(target_lid, fid, caption=cap_log)
+            if res:
+                log_copies.append({"chat_id": log_ch['channel_id'], "msg_id": res.message_id})
+                if not lch: lch, lmid = log_ch['channel_id'], res.message_id   # ডেলিভারি ফলব্যাকের জন্য প্রথমটি
+        except Exception as e:
+            logger.warning(f"Log backup [{log_ch.get('name')} / {raw_lid}]: {type(e).__name__}: {e}")
+            log_fail.append(f"{log_ch.get('name','?')} ({raw_lid}): {str(e)[:120]}")
+    if log_fail:
+        try:
+            bot.send_message(cid, "⚠️ <b>লগ চ্যানেলে ব্যাকআপ ব্যর্থ:</b>\n" + "\n".join(f"• {_html.escape(x)}" for x in log_fail) +
+                             "\n\n💡 বটকে ওই চ্যানেলে অ্যাডমিন (পোস্ট করার অনুমতিসহ) করুন এবং চ্যানেল আইডি (-100...) ঠিক আছে কিনা দেখুন।")
+        except Exception: pass
+    return log_copies, lch, lmid
+
+
+def _bg_batch_post_process(cid, uid, fid, ftype, thumb_id):
+    try:
+        copies, lch, lmid = _do_log_backups(cid, uid, fid, ftype)
+        upd = {"log_copies": copies, "log_chat_id": lch, "log_msg_id": lmid}
+        if thumb_id:
+            url = upload_photo_to_imgbb(thumb_id)
+            if url: upd["auto_thumb_url"] = url
+        files_col.update_one({"file_key": uid}, {"$set": upd})
+    except Exception as e:
+        logger.error(f"bg batch post-process [{uid}]: {type(e).__name__}: {e}")
+
+
 @bot.message_handler(content_types=['text','photo','document','video','audio'])
 def handle_message(message):
+    try:
+        _handle_message_inner(message)
+    except Exception as e:
+        logger.error(f"Message handler error: {e}")
+
+def _handle_message_inner(message):
     cid   = str(message.chat.id)
     text  = message.text or message.caption or ""
     user  = get_user(cid)
@@ -3528,8 +3744,12 @@ def handle_message(message):
                 bot.send_message(cid, "📌 কুইক অ্যাকশন কিবোর্ড সক্রিয় করা হয়েছে:", reply_markup=_admin_reply_keyboard())
             else:
                 m = InlineKeyboardMarkup()
-                for tut in tutorials_col.find(): m.add(InlineKeyboardButton(f"📽️ {tut['name']}", url=tut['url']))
-                for ch  in channels_col.find():  m.add(InlineKeyboardButton(f"📢 {ch['name']}", url=ch['url']))
+                for tut in tutorials_col.find():
+                    t_url = _valid_btn_url(tut.get('url'))
+                    if t_url: m.add(InlineKeyboardButton(f"📽️ {tut.get('name', 'Tutorial')}", url=t_url))
+                for ch  in channels_col.find():
+                    c_url = _valid_btn_url(ch.get('url'))
+                    if c_url: m.add(InlineKeyboardButton(f"📢 {ch.get('name', 'Channel')}", url=c_url))
                 bot.send_message(cid,"👋 <b>স্বাগতম!</b>", reply_markup=m if m.keyboard else None)
         return
 
@@ -3543,18 +3763,18 @@ def handle_message(message):
         if tid==str(MAIN_ADMIN_ID): bot.send_message(cid,"⛔ সুপার এডমিন ব্যান করা যাবে না!"); return
         if not banned_col.find_one({"chat_id":tid}):
             banned_col.insert_one({"chat_id":tid,"reason":rsn,"banned_at":datetime.now().isoformat()})
-            bot.send_message(cid,f"🚫 <code>{tid}</code> ব্যান হয়েছে।\nকারণ: {rsn}")
-        else: bot.send_message(cid,f"⚠️ <code>{tid}</code> আগেই ব্যান।")
+            bot.send_message(cid,f"🚫 <code>{_html.escape(tid)}</code> ব্যান হয়েছে।\nকারণ: {_html.escape(rsn)}")
+        else: bot.send_message(cid,f"⚠️ <code>{_html.escape(tid)}</code> আগেই ব্যান।")
         return
 
     if text.startswith("/unban ") and adm:
         tid=text.split()[1]; r=banned_col.delete_one({"chat_id":tid})
-        bot.send_message(cid, f"✅ <code>{tid}</code> আনব্যান হয়েছে!" if r.deleted_count else "⚠️ ব্যান লিস্টে নেই।"); return
+        bot.send_message(cid, f"✅ <code>{_html.escape(tid)}</code> আনব্যান হয়েছে!" if r.deleted_count else "⚠️ ব্যান লিস্টে নেই।"); return
 
     if text.startswith("/reply ") and adm:
         pts=text.split(" ",2)
         if len(pts)==3:
-            try: bot.send_message(pts[1],f"👨‍💻 <b>এডমিনের উত্তর:</b>\n\n{pts[2]}"); bot.send_message(cid,"✅ পাঠানো হয়েছে!")
+            try: bot.send_message(pts[1],f"👨‍💻 <b>এডমিনের উত্তর:</b>\n\n{_html.escape(pts[2])}"); bot.send_message(cid,"✅ পাঠানো হয়েছে!")
             except: bot.send_message(cid,"❌ পাঠানো যায়নি।")
         return
 
@@ -3622,7 +3842,7 @@ def handle_message(message):
         ch = auto_channels_col.find_one({"ch_id": chid})
         if ch:
             for cat in categories_col.find():
-                chs = cat.get("channels", [])
+                chs = cat.get("channels") or []
                 changed = False
                 for c in chs:
                     if c.get("channel_id") == ch.get("channel_id"):
@@ -3631,7 +3851,7 @@ def handle_message(message):
                 if changed:
                     categories_col.update_one({"_id": cat["_id"]}, {"$set": {"channels": chs}})
         update_step(cid, "none")
-        ch_name = ch.get("name") if ch else chid
+        ch_name = _html.escape(str(ch.get("name") if ch else chid))
         bot.send_message(cid, f"✅ <b>'{ch_name}' চ্যানেলের দেখার নিয়ম ১ লিংক {'আপডেট হয়েছে' if url_val else 'মুছে ফেলা হয়েছে'}!</b>")
         return
 
@@ -3642,7 +3862,7 @@ def handle_message(message):
         ch = auto_channels_col.find_one({"ch_id": chid})
         if ch:
             for cat in categories_col.find():
-                chs = cat.get("channels", [])
+                chs = cat.get("channels") or []
                 changed = False
                 for c in chs:
                     if c.get("channel_id") == ch.get("channel_id"):
@@ -3651,7 +3871,7 @@ def handle_message(message):
                 if changed:
                     categories_col.update_one({"_id": cat["_id"]}, {"$set": {"channels": chs}})
         update_step(cid, "none")
-        ch_name = ch.get("name") if ch else chid
+        ch_name = _html.escape(str(ch.get("name") if ch else chid))
         bot.send_message(cid, f"✅ <b>'{ch_name}' চ্যানেলের দেখার নিয়ম ২ লিংক {'আপডেট হয়েছে' if url_val else 'মুছে ফেলা হয়েছে'}!</b>")
         return
 
@@ -3665,12 +3885,12 @@ def handle_message(message):
             update_step(cid, "none")
             lang_name = LANG_TEXTS.get(lang, {}).get("name", lang)
             m = _mk(); m.add(_btn("🔙 গ্লোবাল ভাষা টিউটোরিয়ালে ফিরুন", "menu_global_langtuts"))
-            bot.send_message(cid, f"✅ <b>{lang_name} এর জন্য গ্লোবাল দেখার নিয়ম {num} লিংক {'সেট হয়েছে' if url_val else 'মুছে ফেলা হয়েছে'}!</b>\n\n🔗 <code>{url_val if url_val else 'মুছে ফেলা হয়েছে'}</code>", reply_markup=m, disable_web_page_preview=True)
+            bot.send_message(cid, f"✅ <b>{lang_name} এর জন্য গ্লোবাল দেখার নিয়ম {num} লিংক {'সেট হয়েছে' if url_val else 'মুছে ফেলা হয়েছে'}!</b>\n\n🔗 <code>{_html.escape(url_val) if url_val else 'মুছে ফেলা হয়েছে'}</code>", reply_markup=m, disable_web_page_preview=True)
             return
 
     # ── Category Language Tutorial Steps ──
     if step.startswith("wait_cattutlang_"):
-        parts = step[16:].split("_", 2)
+        parts = step[16:].rsplit("_", 2)
         if len(parts) == 3:
             cat_id_t, lang, num = parts
             url_val = "" if text.strip().lower() in ["/none", "/clear", "none", "clear", "0"] else text.strip()
@@ -3679,38 +3899,42 @@ def handle_message(message):
                 categories_col.update_one({"_id": cat["_id"]}, {"$set": {f"tutorial_url_{num}_{lang}": url_val}})
             update_step(cid, "none")
             lang_name = LANG_TEXTS.get(lang, {}).get("name", lang)
-            m = _mk(); m.add(_btn(f"📂 '{cat.get('name') if cat else ''}' ভাষা টিউটোরিয়ালে ফিরুন", f"cat_langtuts_{cat_id_t}"))
-            bot.send_message(cid, f"✅ <b>'{cat.get('name') if cat else ''}' ক্যাটাগরির {lang_name} দেখার নিয়ম {num} লিংক {'সেট হয়েছে' if url_val else 'মুছে ফেলা হয়েছে'}!</b>\n\n🔗 <code>{url_val if url_val else 'মুছে ফেলা হয়েছে'}</code>", reply_markup=m, disable_web_page_preview=True)
+            c_nm = cat.get('name') if cat else ''
+            m = _mk(); m.add(_btn(f"📂 '{c_nm}' ভাষা টিউটোরিয়ালে ফিরুন", f"cat_langtuts_{cat_id_t}"))
+            bot.send_message(cid, f"✅ <b>'{_html.escape(str(c_nm))}' ক্যাটাগরির {lang_name} দেখার নিয়ম {num} লিংক {'সেট হয়েছে' if url_val else 'মুছে ফেলা হয়েছে'}!</b>\n\n🔗 <code>{_html.escape(url_val) if url_val else 'মুছে ফেলা হয়েছে'}</code>", reply_markup=m, disable_web_page_preview=True)
             return
 
     # ── Channel Specific Tutorial Steps ──
     if step.startswith("wait_chtut_"):
-        parts = step[11:].split("_", 2)
-        if len(parts) == 3:
-            num_s, cat_id_s, idx_s = parts
-            idx = int(idx_s)
+        rest_s = step[11:]
+        parts_a = rest_s.split("_", 1)
+        if len(parts_a) == 2 and "_" in parts_a[1]:
+            num_s = parts_a[0]
+            cat_id_s, idx_s = parts_a[1].rsplit("_", 1)
+            try: idx = int(idx_s)
+            except ValueError: return
             url_val = "" if text.strip().lower() in ["/none", "/clear", "none", "clear", "0"] else text.strip()
             cat = get_category(cat_id_s)
             if cat:
-                channels = cat.get("channels", [])
-                if idx < len(channels):
+                channels = list(cat.get("channels") or [])
+                if 0 <= idx < len(channels):
                     channels[idx][f"tutorial_url_{num_s}"] = url_val
                     categories_col.update_one({"_id": cat["_id"]}, {"$set": {"channels": channels}})
                     ch_name = channels[idx].get("name", "?")
                     update_step(cid, "none")
                     m = _mk(); m.add(_btn(f"⚙️ '{ch_name}' চ্যানেল সেটিংসে যান", f"chdetail_{cat_id_s}_{idx_s}"))
-                    bot.send_message(cid, f"✅ <b>'{ch_name}' চ্যানেলের দেখার নিয়ম {num_s} লিংক {'সেট হয়েছে' if url_val else 'মুছে ফেলা হয়েছে'}!</b>\n\n🔗 <code>{url_val if url_val else 'মুছে ফেলা হয়েছে'}</code>", reply_markup=m, disable_web_page_preview=True)
+                    bot.send_message(cid, f"✅ <b>'{_html.escape(str(ch_name))}' চ্যানেলের দেখার নিয়ম {num_s} লিংক {'সেট হয়েছে' if url_val else 'মুছে ফেলা হয়েছে'}!</b>\n\n🔗 <code>{_html.escape(url_val) if url_val else 'মুছে ফেলা হয়েছে'}</code>", reply_markup=m, disable_web_page_preview=True)
                     return
 
     # ── Category Add Channel by Language Steps ──
     if step.startswith("wait_cataddch_"):
-        parts = step[14:].split("_", 2)
+        parts = step[14:].rsplit("_", 2)
         if len(parts) == 3 and "|" in text:
             cat_id_n, lang_n, type_n = parts
             cn, ci = [p.strip() for p in text.split("|", 1)]
             cat = get_category(cat_id_n)
             if cat:
-                channels = cat.get("channels", [])
+                channels = list(cat.get("channels") or [])
                 channels.append({
                     "name": cn,
                     "channel_id": ci,
@@ -3726,7 +3950,7 @@ def handle_message(message):
                 type_names = {"ad":"📺 Ad","premium":"💎 Premium","log":"💾 Log"}
                 m = _mk()
                 m.add(_btn(f"📂 {lang_name} চ্যানেল তালিকায় যান", f"catchlist_{cat_id_n}_{lang_n}"))
-                bot.send_message(cid, f"✅ <b>{lang_name} {type_names.get(type_n,'?')} চ্যানেল যোগ হয়েছে:</b> <b>{cn}</b>\n🆔 ID: <code>{ci}</code>", reply_markup=m)
+                bot.send_message(cid, f"✅ <b>{lang_name} {type_names.get(type_n,'?')} চ্যানেল যোগ হয়েছে:</b> <b>{_html.escape(cn)}</b>\n🆔 ID: <code>{_html.escape(ci)}</code>", reply_markup=m)
                 return
         elif step.startswith("wait_cataddch_"):
             bot.send_message(cid, "⚠️ সঠিক ফরম্যাট দিন: <code>নাম | চ্যানেল_আইডি</code>\n(যেমন: <code>বাংলা মুভি | -1001234567890</code>)")
@@ -3749,9 +3973,9 @@ def handle_message(message):
         m = InlineKeyboardMarkup()
         m.add(InlineKeyboardButton(f"📂 '{cat_name}' ক্যাটাগরি সেটিংসে যান", callback_data=f"view_cat_{target_id}"))
         if url_val:
-            bot.send_message(cid, f"✅ <b>'{cat_name}' ক্যাটাগরির দেখার নিয়ম ১ লিংক সেভ হয়েছে!</b>\n\n🔗 <b>লিংক:</b> <code>{url_val}</code>\n\n💡 <i>এই ক্যাটাগরিতে পোস্ট করার সময় ডাউনলোড ১ এর পাশে এই টিউটোরিয়াল বাটনটি কাজ করবে।</i>", reply_markup=m, disable_web_page_preview=True)
+            bot.send_message(cid, f"✅ <b>'{_html.escape(str(cat_name))}' ক্যাটাগরির দেখার নিয়ম ১ লিংক সেভ হয়েছে!</b>\n\n🔗 <b>লিংক:</b> <code>{_html.escape(url_val)}</code>\n\n💡 <i>এই ক্যাটাগরিতে পোস্ট করার সময় ডাউনলোড ১ এর পাশে এই টিউটোরিয়াল বাটনটি কাজ করবে।</i>", reply_markup=m, disable_web_page_preview=True)
         else:
-            bot.send_message(cid, f"🗑️ <b>'{cat_name}' ক্যাটাগরির দেখার নিয়ম ১ লিংক মুছে ফেলা হয়েছে!</b>", reply_markup=m)
+            bot.send_message(cid, f"🗑️ <b>'{_html.escape(str(cat_name))}' ক্যাটাগরির দেখার নিয়ম ১ লিংক মুছে ফেলা হয়েছে!</b>", reply_markup=m)
         return
 
     if step.startswith("wait_cattut2_"):
@@ -3770,9 +3994,9 @@ def handle_message(message):
         m = InlineKeyboardMarkup()
         m.add(InlineKeyboardButton(f"📂 '{cat_name}' ক্যাটাগরি সেটিংসে যান", callback_data=f"view_cat_{target_id}"))
         if url_val:
-            bot.send_message(cid, f"✅ <b>'{cat_name}' ক্যাটাগরির দেখার নিয়ম ২ লিংক সেভ হয়েছে!</b>\n\n🔗 <b>লিংক:</b> <code>{url_val}</code>\n\n💡 <i>এই ক্যাটাগরিতে পোস্ট করার সময় ডাউনলোড ২ এর পাশে এই টিউটোরিয়াল বাটনটি কাজ করবে।</i>", reply_markup=m, disable_web_page_preview=True)
+            bot.send_message(cid, f"✅ <b>'{_html.escape(str(cat_name))}' ক্যাটাগরির দেখার নিয়ম ২ লিংক সেভ হয়েছে!</b>\n\n🔗 <b>লিংক:</b> <code>{_html.escape(url_val)}</code>\n\n💡 <i>এই ক্যাটাগরিতে পোস্ট করার সময় ডাউনলোড ২ এর পাশে এই টিউটোরিয়াল বাটনটি কাজ করবে।</i>", reply_markup=m, disable_web_page_preview=True)
         else:
-            bot.send_message(cid, f"🗑️ <b>'{cat_name}' ক্যাটাগরির দেখার নিয়ম ২ লিংক মুছে ফেলা হয়েছে!</b>", reply_markup=m)
+            bot.send_message(cid, f"🗑️ <b>'{_html.escape(str(cat_name))}' ক্যাটাগরির দেখার নিয়ম ২ লিংক মুছে ফেলা হয়েছে!</b>", reply_markup=m)
         return
         
     # ── Custom Ads Count Step ──
@@ -3798,7 +4022,7 @@ def handle_message(message):
             categories_col.insert_one({"cat_id":cat_id,"name":name,"channels":[],"created_at":datetime.now().isoformat()})
             sync_categories_to_firebase() # ওয়েবসাইটে সিঙ্ক
             update_step(cid,"none")
-            bot.send_message(cid, f"✅ <b>ক্যাটাগরি তৈরি হয়েছে!</b>\n📂 নাম: <b>{name}</b>")
+            bot.send_message(cid, f"✅ <b>ক্যাটাগরি তৈরি হয়েছে!</b>\n📂 নাম: <b>{_html.escape(name)}</b>")
         else: bot.send_message(cid,"⚠️ নাম খালি রাখা যাবে না।")
         return
 
@@ -3810,12 +4034,12 @@ def handle_message(message):
             cn,ci = [p.strip() for p in text.split("|",1)]
             cat = get_category(cat_id_new)
             if cat:
-                channels = cat.get("channels",[])
+                channels = list(cat.get("channels") or [])
                 channels.append({"name":cn,"channel_id":ci,"type":ch_type_new,"status":"on"})
-                categories_col.update_one({"cat_id":cat_id_new},{"$set":{"channels":channels}})
+                categories_col.update_one({"_id":cat["_id"]},{"$set":{"channels":channels}})
                 update_step(cid,"none")
                 type_names = {"ad":"📺 Ad","premium":"💎 Premium","log":"💾 Log"}
-                bot.send_message(cid,f"✅ {type_names.get(ch_type_new,'?')} চ্যানেল যোগ হয়েছে: <b>{cn}</b>")
+                bot.send_message(cid,f"✅ {type_names.get(ch_type_new,'?')} চ্যানেল যোগ হয়েছে: <b>{_html.escape(cn)}</b>")
             else: bot.send_message(cid,"⚠️ ক্যাটাগরি পাওয়া যায়নি।")
         return
     elif step.startswith("wait_catadd_"):
@@ -3857,7 +4081,7 @@ def handle_message(message):
             scheduled_col.update_one({"sched_id": sid}, {"$set": {"scheduled_at": dt_utc.isoformat(), "status": "pending", "time_set": True}})
             update_step(cid, "none")
             m = _mk(); m.add(_btn("⏰ সিডিউল মেনুতে ফিরুন", "menu_schedule"))
-            bot.send_message(cid, f"✅ <b>সিডিউল সময় সফলভাবে সেট হয়েছে!</b>\n📅 সময়: <b>{text.strip()}</b>", reply_markup=m)
+            bot.send_message(cid, f"✅ <b>সিডিউল সময় সফলভাবে সেট হয়েছে!</b>\n📅 সময়: <b>{_html.escape(text.strip())}</b>", reply_markup=m)
         except ValueError:
             bot.send_message(cid,"⚠️ ভুল ফরম্যাট! সঠিক ফরম্যাট:\n<code>YYYY-MM-DD HH:MM</code>")
         return
@@ -3867,7 +4091,7 @@ def handle_message(message):
             pts=[p.strip() for p in text.split("|")]
             if len(pts)>=3:
                 force_sub_col.insert_one({"fs_id":str(uuid.uuid4().hex)[:8],"name":pts[0],"channel_id":pts[1],"url":pts[2],"status":"on"})
-                update_step(cid,"none"); bot.send_message(cid,f"✅ Force Subscribe চ্যানেল যোগ: <b>{pts[0]}</b>")
+                update_step(cid,"none"); bot.send_message(cid,f"✅ Force Subscribe চ্যানেল যোগ: <b>{_html.escape(pts[0])}</b>")
             else: bot.send_message(cid,"⚠️ ফরম্যাট: <code>নাম | চ্যানেল_আইডি | লিংক</code>")
         else: bot.send_message(cid,"⚠️ ফরম্যাট: <code>নাম | চ্যানেল_আইডি | লিংক</code>")
         return
@@ -3876,15 +4100,15 @@ def handle_message(message):
         if "|" in text:
             cn,ci=[p.strip() for p in text.split("|",1)]; ct=step.split("_")[2]
             auto_channels_col.insert_one({"ch_id":str(uuid.uuid4().hex)[:8],"type":ct,"name":cn,"channel_id":ci,"status":"on"})
-            update_step(cid,"none"); bot.send_message(cid,f"✅ চ্যানেল যোগ: <b>{cn}</b>")
+            update_step(cid,"none"); bot.send_message(cid,f"✅ চ্যানেল যোগ: <b>{_html.escape(cn)}</b>")
         else: bot.send_message(cid,"⚠️ ফরম্যাট: <code>নাম | চ্যানেল_আইডি</code>")
         return
 
     if step=="wait_custom_btn":
         if "|" in text:
             bn,bl=[p.strip() for p in text.split("|",1)]
-            btns=user.get("custom_buttons",[]); btns.append({"name":bn,"url":bl,"status":"on"})
-            update_user(cid,{"custom_buttons":btns,"step":"none"}); bot.send_message(cid,f"✅ বাটন যোগ: <b>{bn}</b>")
+            btns=list(user.get("custom_buttons") or []); btns.append({"name":bn,"url":bl,"status":"on"})
+            update_user(cid,{"custom_buttons":btns,"step":"none"}); bot.send_message(cid,f"✅ বাটন যোগ: <b>{_html.escape(bn)}</b>")
         else: bot.send_message(cid,"⚠️ ফরম্যাট: <code>নাম | লিংক</code>")
         return
 
@@ -3893,7 +4117,7 @@ def handle_message(message):
         if tid==str(MAIN_ADMIN_ID): bot.send_message(cid,"⛔ সুপার এডমিন ব্যান করা যাবে না!")
         elif not banned_col.find_one({"chat_id":tid}):
             banned_col.insert_one({"chat_id":tid,"reason":rsn,"banned_at":datetime.now().isoformat()})
-            bot.send_message(cid,f"🚫 <code>{tid}</code> ব্যান হয়েছে!")
+            bot.send_message(cid,f"🚫 <code>{_html.escape(tid)}</code> ব্যান হয়েছে!")
         else: bot.send_message(cid,"⚠️ আগেই ব্যান।")
         update_step(cid,"none"); return
 
@@ -3901,7 +4125,7 @@ def handle_message(message):
         tid=text.strip()
         if not admins_col.find_one({"chat_id":tid}):
             admins_col.insert_one({"chat_id":tid,"role":"admin","added_at":datetime.now().isoformat()})
-            bot.send_message(cid,f"✅ <code>{tid}</code> এডমিন হয়েছে!")
+            bot.send_message(cid,f"✅ <code>{_html.escape(tid)}</code> এডমিন হয়েছে!")
             try: bot.send_message(tid,"🎉 আপনাকে এডমিন করা হয়েছে!")
             except: pass
         else: bot.send_message(cid,"⚠️ এই আইডি আগেই এডমিন।")
@@ -3928,7 +4152,7 @@ def handle_message(message):
             n = "📢 চ্যানেল"
             l = text.strip()
         channels_col.insert_one({"name":n,"url":l})
-        update_step(cid,"none"); bot.send_message(cid,f"✅ <b>চ্যানেল যোগ হয়েছে:</b> <b>{n}</b>\n🔗 <code>{l}</code>", disable_web_page_preview=True); return
+        update_step(cid,"none"); bot.send_message(cid,f"✅ <b>চ্যানেল যোগ হয়েছে:</b> <b>{_html.escape(n)}</b>\n🔗 <code>{_html.escape(l)}</code>", disable_web_page_preview=True); return
 
     if step=="wait_add_tutorial":
         if "|" in text:
@@ -3937,7 +4161,7 @@ def handle_message(message):
             n = "🎥 দেখার নিয়ম"
             l = text.strip()
         tutorials_col.insert_one({"name":n,"url":l})
-        update_step(cid,"none"); bot.send_message(cid,f"✅ <b>টিউটোরিয়াল যোগ হয়েছে:</b> <b>{n}</b>\n🔗 <code>{l}</code>", disable_web_page_preview=True); return
+        update_step(cid,"none"); bot.send_message(cid,f"✅ <b>টিউটোরিয়াল যোগ হয়েছে:</b> <b>{_html.escape(n)}</b>\n🔗 <code>{_html.escape(l)}</code>", disable_web_page_preview=True); return
 
     if step=="wait_restore" and message.document:
         try:
@@ -3945,13 +4169,25 @@ def handle_message(message):
             fi=bot.get_file(message.document.file_id); data=json.loads(bot.download_file(fi.file_path))
             for col_name,col_obj,key in [("users",users_col,"chat_id"),("files",files_col,"file_key")]:
                 for item in data.get(col_name,[]):
-                    if not col_obj.find_one({key:item.get(key)}): col_obj.insert_one(item)
-            for col_name,col_obj in [("auto_channels",auto_channels_col),("force_sub",force_sub_col)]:
-                if data.get(col_name): col_obj.insert_many(data[col_name])
+                    if isinstance(item, dict) and item.get(key):
+                        item = {k: v for k, v in item.items() if k != "_id"}
+                        if not col_obj.find_one({key:item.get(key)}): col_obj.insert_one(item)
+            for item in data.get("auto_channels", []):
+                if isinstance(item, dict):
+                    item = {k: v for k, v in item.items() if k != "_id"}
+                    if not auto_channels_col.find_one({"channel_id": item.get("channel_id"), "type": item.get("type")}):
+                        auto_channels_col.insert_one(item)
+            for item in data.get("force_sub", []):
+                if isinstance(item, dict):
+                    item = {k: v for k, v in item.items() if k != "_id"}
+                    if not force_sub_col.find_one({"channel_id": item.get("channel_id")}):
+                        force_sub_col.insert_one(item)
             for s_ in data.get("settings",[]):
-                settings_col.update_one({"key":s_.get("key")},{"$set":s_},upsert=True)
+                if isinstance(s_, dict) and s_.get("key"):
+                    s_clean = {k: v for k, v in s_.items() if k != "_id"}
+                    settings_col.update_one({"key":s_clean.get("key")},{"$set":s_clean},upsert=True)
             update_step(cid,"none"); bot.send_message(cid,"✅ <b>রিস্টোর সম্পন্ন হয়েছে!</b>")
-        except Exception as e: bot.send_message(cid,f"❌ রিস্টোর ব্যর্থ!\n<code>{e}</code>")
+        except Exception as e: bot.send_message(cid,f"❌ রিস্টোর ব্যর্থ!\n<code>{_html.escape(str(e))}</code>")
         return
 
     if step=="wait_web_title":
@@ -4038,7 +4274,7 @@ def handle_message(message):
                 bot.send_message(cid, "✅ ভিডিও থাম্বেইল ইমেজ তৈরি হয়েছে।")
                 m=InlineKeyboardMarkup()
                 m.row(InlineKeyboardButton("✅ Confirm",callback_data="confirm_vid_thumb"),InlineKeyboardButton("❌ বাতিল",callback_data="cancel_vid_thumb"))
-                preview = (f"📝 ক্যাপশন সেট: <b>{thumb_caption[:50]}</b>\n\n") if thumb_caption else ""
+                preview = (f"📝 ক্যাপশন সেট: <b>{_html.escape(thumb_caption[:50])}</b>\n\n") if thumb_caption else ""
                 bot.send_message(cid, f"{preview}🎥 এই ভিডিওটি পোস্ট করবেন?", reply_markup=m); return
             else:
                 m = InlineKeyboardMarkup()
@@ -4098,34 +4334,13 @@ def handle_message(message):
         if message.caption:
             update_user(cid, {"post_header": message.caption})
         uid=str(uuid.uuid4().hex)[:10]; lch=""; lmid=""
-        # সব চালু লগ চ্যানেলে ব্যাকআপ পাঠানো হবে (আগে শুধু প্রথম একটিতে যেত — তাই নতুন লগ চ্যানেলে ভিডিও যেত না)
-        log_copies=[]; log_fail=[]
-        cap_log=f"💾 <b>Backup</b> | 🔑 <code>{uid}</code> | 📅 {datetime.now().strftime('%Y-%m-%d %H:%M')}"
-        for log_ch in auto_channels_col.find({"type":"log","status":"on"}):
-            raw_lid = str(log_ch.get('channel_id','')).strip()
-            try: target_lid = int(raw_lid)
-            except ValueError: target_lid = raw_lid
-            try:
-                res=None
-                if ftype=="document": res=bot.send_document(target_lid,fid,caption=cap_log)
-                elif ftype=="video":  res=bot.send_video(target_lid,fid,caption=cap_log)
-                elif ftype=="photo":  res=bot.send_photo(target_lid,fid,caption=cap_log)
-                elif ftype=="audio":  res=bot.send_audio(target_lid,fid,caption=cap_log)
-                if res:
-                    log_copies.append({"chat_id": log_ch['channel_id'], "msg_id": res.message_id})
-                    if not lch: lch,lmid=log_ch['channel_id'],res.message_id   # ডেলিভারি ফলব্যাকের জন্য প্রথমটি
-            except Exception as e:
-                logger.warning(f"Log backup [{log_ch.get('name')} / {raw_lid}]: {type(e).__name__}: {e}")
-                log_fail.append(f"{log_ch.get('name','?')} ({raw_lid}): {str(e)[:120]}")
-        if log_fail:
-            try:
-                bot.send_message(cid, "⚠️ <b>লগ চ্যানেলে ব্যাকআপ ব্যর্থ:</b>\n" + "\n".join(f"• {_html.escape(x)}" for x in log_fail) +
-                                 "\n\n💡 বটকে ওই চ্যানেলে অ্যাডমিন (পোস্ট করার অনুমতিসহ) করুন এবং চ্যানেল আইডি (-100...) ঠিক আছে কিনা দেখুন।")
-            except Exception: pass
-
-        auto_thumb_url = ""
-        if thumb_id:
-            auto_thumb_url = upload_photo_to_imgbb(thumb_id)
+        batch_mode = (step == "wait_batch")
+        log_copies = []; auto_thumb_url = ""
+        if not batch_mode:
+            # সিঙ্গেল আপলোড: আগের মতো সিঙ্ক (থাম্বনেইল/লিংক পরের ধাপেই লাগে)
+            log_copies, lch, lmid = _do_log_backups(cid, uid, fid, ftype)
+            if thumb_id:
+                auto_thumb_url = upload_photo_to_imgbb(thumb_id)
 
         doc={"file_key":uid,"file_id":fid,"type":ftype,"uploader":cid,"log_chat_id":lch,"log_msg_id":lmid,"log_copies":log_copies,"uploaded_at":datetime.now().isoformat()}
         if thumb_id:
@@ -4135,6 +4350,8 @@ def handle_message(message):
 
         if step=="wait_batch":
             doc["batch_id"]=user.get("batch_id"); files_col.insert_one(doc)
+            # ব্যাচে স্পিডের জন্য: লগ ব্যাকআপ + ImgBB থাম্বনেইল ব্যাকগ্রাউন্ডে (ইউজারকে অপেক্ষা করতে হয় না)
+            _bg_pool.submit(_bg_batch_post_process, cid, uid, fid, ftype, thumb_id)
             cnt=files_col.count_documents({"batch_id":user.get("batch_id")})
             m=InlineKeyboardMarkup(); m.add(InlineKeyboardButton("✅ আপলোড শেষ — Finish",callback_data="finish_batch"))
             bot.send_message(cid,f"✅ <b>#{cnt} ফাইল ব্যাচে যোগ হয়েছে!</b>",reply_markup=m)
@@ -4152,7 +4369,7 @@ def handle_message(message):
                 InlineKeyboardButton("🔗 ম্যানুয়াল ইমেজ লিংক", callback_data="manual_thumb_url")
             )
             bot.send_message(cid,
-                f"✅ <b>ফাইল সেভ হয়েছে!</b>\n\n💎 Direct Link:\n<code>{dl}</code>\n\n📺 Short Link:\n<code>{sl}</code>\n\n🖼️ থাম্বনেইল (ছবি/ভিডিও) পাঠান অথবা নিচের বাটন ব্যবহার করুন।",
+                f"✅ <b>ফাইল সেভ হয়েছে!</b>\n\n💎 Direct Link:\n<code>{_html.escape(dl)}</code>\n\n📺 Short Link:\n<code>{_html.escape(sl)}</code>\n\n🖼️ থাম্বনেইল (ছবি/ভিডিও) পাঠান অথবা নিচের বাটন ব্যবহার করুন।",
                 disable_web_page_preview=True,
                 reply_markup=m
             )
@@ -4162,13 +4379,19 @@ def handle_message(message):
 # ══════════════════════════════════════════════════
 shortener_bp = Blueprint('shortener', __name__)
 
-PANEL_SECRET = os.environ.get("PANEL_SECRET", "my-secret-key-change-this")
+PANEL_SECRET = os.environ.get("PANEL_SECRET", "").strip()
+
+def _json_dict():
+    d = request.get_json(silent=True)
+    return d if isinstance(d, dict) else {}
 
 def require_auth(f):
     @wraps(f)
     def wrapper(*args, **kwargs):
         if request.method == 'OPTIONS':
             return jsonify({"ok": True}), 200
+        if not PANEL_SECRET:
+            return jsonify({"error": "PANEL_SECRET is not configured on server"}), 503
         # Support X-Admin-Key header, Authorization Bearer, or ?key= query parameter
         key = request.headers.get("X-Admin-Key", "").strip()
         if not key:
@@ -4178,7 +4401,7 @@ def require_auth(f):
         if not key:
             key = request.args.get("key", "").strip()
 
-        if key != PANEL_SECRET:
+        if not key or not hmac.compare_digest(key, PANEL_SECRET):
             return jsonify({"error": "Unauthorized"}), 401
         return f(*args, **kwargs)
     return wrapper
@@ -4192,8 +4415,12 @@ def add_cors(response):
 
 @shortener_bp.route('/shortener/status', methods=['GET','OPTIONS'])
 def home():
-    s = get_stats()
-    return jsonify({"status":"running","version":BOT_VERSION,"users":s['total_users'],"files":s['total_files']})
+    try:
+        s = get_stats()
+        return jsonify({"status":"running","version":BOT_VERSION,"users":s['total_users'],"files":s['total_files']})
+    except Exception as e:
+        logger.error(f"status error: {e}")
+        return jsonify({"status":"degraded","version":BOT_VERSION}), 500
 
 @shortener_bp.route('/health', methods=['GET','OPTIONS'])
 def health():
@@ -4214,7 +4441,9 @@ def verify_webapp_init_data(init_data):
         calc = hmac.new(secret, check_str.encode(), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(calc, recv_hash):
             return None
-        if time.time() - int(pairs.get("auth_date", "0")) > INITDATA_MAX_AGE:
+        auth_date = int(pairs.get("auth_date", "0"))
+        age = time.time() - auth_date
+        if auth_date <= 0 or age > INITDATA_MAX_AGE or age < -300:
             return None
         uid = json.loads(pairs.get("user", "{}")).get("id")
         return str(uid) if uid else None
@@ -4244,7 +4473,8 @@ def api_ad_session():
     if request.method == 'OPTIONS':
         return jsonify({"ok": True}), 200
     try:
-        data = request.get_json(force=True, silent=True) or {}
+        raw_data = request.get_json(force=True, silent=True)
+        data = raw_data if isinstance(raw_data, dict) else {}
         uid, err = _unlock_auth(data)
         if err: return err
 
@@ -4276,7 +4506,8 @@ def gen_unlock_token():
     if request.method == 'OPTIONS':
         return jsonify({"ok": True}), 200
     try:
-        data = request.get_json(force=True, silent=True) or {}
+        raw_data = request.get_json(force=True, silent=True)
+        data = raw_data if isinstance(raw_data, dict) else {}
         uid, err = _unlock_auth(data)
         if err: return err
 
@@ -4328,10 +4559,8 @@ def gen_unlock_token():
 @shortener_bp.route('/admin_panel.html')
 @shortener_bp.route('/shortener_panel')
 def panel():
-    import os
-    current_dir = os.path.dirname(os.path.abspath(__file__))
     candidates = [
-        os.path.join(current_dir, 'admin_panel.html'),
+        os.path.join(_BASE_DIR, 'admin_panel.html'),
         os.path.join(os.getcwd(), 'Shortener bot', 'admin_panel.html'),
         os.path.join(os.getcwd(), 'shortener bot', 'admin_panel.html'),
         os.path.join(os.getcwd(), 'admin_panel.html'),
@@ -4342,8 +4571,6 @@ def panel():
             try:
                 with open(p, encoding='utf-8') as f:
                     content = f.read()
-                    # Inject pre-authenticated config
-                    content = content.replace('let CFG={},', f'let CFG={{key:"{PANEL_SECRET}"}},')
                     return content, 200, {
                         'Content-Type': 'text/html; charset=utf-8',
                         'Cache-Control': 'no-cache, no-store, must-revalidate'
@@ -4351,7 +4578,7 @@ def panel():
             except Exception as e:
                 logger.error(f"Error reading admin_panel.html from {p}: {e}")
 
-    return '<h2>admin_panel.html ফাইল পাওয়া যায়নি।</h2>', 200, {'Content-Type': 'text/html; charset=utf-8'}
+    return '<h2>admin_panel.html ফাইল পাওয়া যায়নি।</h2>', 404, {'Content-Type': 'text/html; charset=utf-8'}
 
 @shortener_bp.route('/api/stats', methods=['GET','OPTIONS'])
 @require_auth
@@ -4392,45 +4619,60 @@ def api_delete_sched(sched_id):
 @shortener_bp.route('/api/scheduled/post_now/<sched_id>', methods=['POST','OPTIONS'])
 @require_auth
 def api_post_now_sched(sched_id):
-    item = scheduled_col.find_one({"sched_id": sched_id, "status": "pending"})
+    item = scheduled_col.find_one_and_update(
+        {"sched_id": sched_id, "status": "pending"},
+        {"$set": {"status": "posting", "claimed_at": time.time()}},
+        return_document=ReturnDocument.BEFORE
+    )
     if not item:
         return jsonify({"ok": False, "error": "সিডিউল পোস্ট পাওয়া যায়নি বা আগেই পোস্ট হয়েছে"}), 404
-    
-    admin_id = item['admin_id']
-    user = get_user(admin_id)
-    cat_id = item.get("category_id", "")
-    mtype  = item['media_type']
-    mid_   = item['media_id']
-    d_link = item.get('d_link','')
-    s_link = item.get('s_link','')
-    user["pending_link"] = d_link
-    user["pending_short_link"] = s_link
-    user["pending_web_title"] = item.get("web_title", "")
-    user["pending_thumb_url"] = item.get("thumb_url", "")
-    user["pending_web_video_id"] = item.get("web_video_id", "")
-    user["pending_web_post_link"] = item.get("web_post_link", "")
-    user["pending_web_ads"] = item.get("web_ads", 1)
+    try:
+        admin_id = item['admin_id']
+        user = dict(get_user(admin_id))
+        cat_id = item.get("category_id", "")
+        mtype  = item['media_type']
+        mid_   = item['media_id']
+        d_link = item.get('d_link','')
+        s_link = item.get('s_link','')
+        user["pending_link"] = d_link
+        user["pending_short_link"] = s_link
+        user["pending_web_title"] = item.get("web_title", "")
+        user["pending_thumb_url"] = item.get("thumb_url", "")
+        user["pending_web_video_id"] = item.get("web_video_id", "")
+        user["pending_web_post_link"] = item.get("web_post_link", "")
+        user["pending_web_ads"] = item.get("web_ads", 1)
 
-    count = 0
-    if cat_id:
-        cat = get_category(cat_id)
-        if not user.get("pending_web_post_link"):
-            user["pending_web_post_link"] = create_web_video_entry(user, cat.get("name", "Others") if cat else "Others")
-        count = _post_to_category(cat_id, mtype, mid_, user, d_link, s_link)
-    else:
-        if not user.get("pending_web_post_link"):
-            user["pending_web_post_link"] = create_web_video_entry(user, "Others")
-        _do_post_all_channels(admin_id, user, mtype, mid_, d_link, s_link)
-        count = 1
+        count = 0
+        if cat_id:
+            cat = get_category(cat_id)
+            if not user.get("pending_web_post_link"):
+                user["pending_web_post_link"] = create_web_video_entry(user, cat.get("name", "Others") if cat else "Others", persist_to_user=False)
+            count = _post_to_category(cat_id, mtype, mid_, user, d_link, s_link)
+        else:
+            if not user.get("pending_web_post_link"):
+                user["pending_web_post_link"] = create_web_video_entry(user, "Others", persist_to_user=False)
+            count = _do_post_all_channels(admin_id, user, mtype, mid_, d_link, s_link, reset_state=False)
 
-    scheduled_col.update_one({"sched_id": sched_id}, {"$set": {"status": "done", "posted_at": datetime.now().isoformat()}})
-    return jsonify({"ok": True, "count": count})
+        scheduled_col.update_one(
+            {"sched_id": sched_id},
+            {"$set": {
+                "status": "done",
+                "posted_at": datetime.now().isoformat(),
+                "web_video_id": user.get("pending_web_video_id", ""),
+                "web_post_link": user.get("pending_web_post_link", ""),
+            }}
+        )
+        return jsonify({"ok": True, "count": count})
+    except Exception as e:
+        logger.error(f"api_post_now_sched error: {e}")
+        scheduled_col.update_one({"sched_id": sched_id}, {"$set": {"status": "error", "error": str(e)}})
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 @shortener_bp.route('/api/scheduled/update_time/<sched_id>', methods=['POST','OPTIONS'])
 @require_auth
 def api_update_sched_time(sched_id):
-    data = request.json or {}
-    new_time = data.get("scheduled_at", "")
+    data = _json_dict()
+    new_time = str(data.get("scheduled_at") or "").strip()
     if not new_time:
         return jsonify({"ok": False, "error": "নতুন সময় দিন"}), 400
     
@@ -4446,10 +4688,19 @@ def api_update_sched_time(sched_id):
 @shortener_bp.route('/api/scheduled/bulk_interval', methods=['POST','OPTIONS'])
 @require_auth
 def api_bulk_interval_sched():
-    data = request.json or {}
-    sched_ids = data.get("sched_ids", [])
-    start_time_str = data.get("start_time", "")
-    interval_minutes = int(data.get("interval_minutes", 360))
+    data = _json_dict()
+    raw_ids = data.get("sched_ids", [])
+    sched_ids = [str(x) for x in raw_ids if isinstance(x, (str, int))] if isinstance(raw_ids, list) else []
+    start_time_str = str(data.get("start_time") or "").strip()
+    raw_im = data.get("interval_minutes")
+    try:
+        if isinstance(raw_im, bool):
+            raise ValueError
+        interval_minutes = 360 if raw_im in (None, "") else int(raw_im)
+        if interval_minutes < 1:
+            raise ValueError
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "সঠিক সময় বিরতি (মিনিট) দিন"}), 400
 
     if not sched_ids:
         pending_items = list(scheduled_col.find({"status": "pending"}).sort("created_at", 1))
@@ -4482,8 +4733,9 @@ def api_bulk_interval_sched():
 @shortener_bp.route('/api/scheduled/bulk_delete', methods=['POST','DELETE','OPTIONS'])
 @require_auth
 def api_bulk_delete_sched():
-    data = request.json or {}
-    sched_ids = data.get("sched_ids", [])
+    data = _json_dict()
+    raw_ids = data.get("sched_ids", [])
+    sched_ids = [str(x) for x in raw_ids if isinstance(x, (str, int))] if isinstance(raw_ids, list) else []
     if not sched_ids:
         return jsonify({"ok": False, "error": "কোনো পোস্ট সিলেক্ট করা হয়নি"}), 400
     res = scheduled_col.delete_many({"sched_id": {"$in": sched_ids}})
@@ -4492,17 +4744,36 @@ def api_bulk_delete_sched():
 @shortener_bp.route('/api/categories', methods=['GET','OPTIONS'])
 @require_auth
 def api_categories():
-    return jsonify(list(categories_col.find({}, {"_id":0})))
+    cats = get_categories()
+    for c in cats:
+        c.pop("_id", None)
+    return jsonify(cats)
 
 @shortener_bp.route('/api/channels', methods=['GET','OPTIONS'])
 @require_auth
 def api_channels():
-    return jsonify(list(auto_channels_col.find({}, {"_id":0})))
+    chs = list(auto_channels_col.find())
+    for ch in chs:
+        if not ch.get("ch_id"):
+            cid2 = str(uuid.uuid4().hex)[:8]
+            auto_channels_col.update_one({"_id": ch["_id"]}, {"$set": {"ch_id": cid2}})
+            ch["ch_id"] = cid2
+        ch.pop("_id", None)
+    return jsonify(chs)
 
 @shortener_bp.route('/api/channels/delete/<ch_id>', methods=['DELETE','OPTIONS'])
 @require_auth
 def api_delete_channel(ch_id):
-    auto_channels_col.delete_one({"ch_id": ch_id})
+    ch = get_auto_channel(ch_id)
+    if ch:
+        auto_channels_col.delete_one({"_id": ch["_id"]})
+        if ch.get("channel_id"):
+            for cat in categories_col.find():
+                chs = [c for c in (cat.get("channels") or []) if c.get("channel_id") != ch.get("channel_id")]
+                if len(chs) != len(cat.get("channels") or []):
+                    categories_col.update_one({"_id": cat["_id"]}, {"$set": {"channels": chs}})
+    else:
+        auto_channels_col.delete_one({"ch_id": ch_id})
     return jsonify({"ok": True})
 
 @shortener_bp.route('/api/admins', methods=['GET','OPTIONS'])
@@ -4513,8 +4784,8 @@ def api_admins():
 @shortener_bp.route('/api/admins/add', methods=['POST','OPTIONS'])
 @require_auth
 def api_add_admin():
-    data = request.json or {}
-    chat_id = str(data.get("chat_id","")).strip()
+    data = _json_dict()
+    chat_id = str(data.get("chat_id") or "").strip()
     if not chat_id:
         return jsonify({"ok": False, "error": "chat_id দিন"}), 400
     if admins_col.find_one({"chat_id": chat_id}):
@@ -4535,20 +4806,23 @@ def api_delete_admin(chat_id):
 @shortener_bp.route('/api/users', methods=['GET','OPTIONS'])
 @require_auth
 def api_users():
-    limit = int(request.args.get("limit", 50))
+    try:
+        limit = max(1, min(int(request.args.get("limit") or 50), 500))
+    except ValueError:
+        limit = 50
     search = request.args.get("q","").strip()
     query = {}
     if search:
-        query = {"chat_id": {"$regex": search}}
+        query = {"chat_id": {"$regex": re.escape(search)}}
     items = list(users_col.find(query, {"_id":0}).sort("last_active",-1).limit(limit))
     return jsonify(items)
 
 @shortener_bp.route('/api/users/ban', methods=['POST','OPTIONS'])
 @require_auth
 def api_ban_user():
-    data = request.json or {}
-    chat_id = str(data.get("chat_id","")).strip()
-    reason = data.get("reason","প্যানেল থেকে ব্যান")
+    data = _json_dict()
+    chat_id = str(data.get("chat_id") or "").strip()
+    reason = str(data.get("reason") or "প্যানেল থেকে ব্যান")
     if not chat_id or chat_id == str(MAIN_ADMIN_ID):
         return jsonify({"ok": False, "error": "অবৈধ অনুরোধ"}), 400
     if not banned_col.find_one({"chat_id": chat_id}):
@@ -4558,11 +4832,14 @@ def api_ban_user():
 @shortener_bp.route('/api/files', methods=['GET','OPTIONS'])
 @require_auth
 def api_files():
-    limit = int(request.args.get("limit", 50))
+    try:
+        limit = max(1, min(int(request.args.get("limit") or 50), 500))
+    except ValueError:
+        limit = 50
     search = request.args.get("q","").strip()
     query = {}
     if search:
-        query = {"file_key": {"$regex": search}}
+        query = {"file_key": {"$regex": re.escape(search)}}
     items = list(files_col.find(query, {"_id":0}).sort("uploaded_at",-1).limit(limit))
     return jsonify(items)
 
@@ -4591,10 +4868,11 @@ def api_delete_forcesub(fs_id):
 @require_auth
 def api_settings():
     if request.method == 'POST':
-        data = request.json or {}
+        data = _json_dict()
         key = data.get("key","")
         value = data.get("value", 0)
-        if key:
+        if isinstance(key, str) and key.strip():
+            key = key.strip()
             set_setting(key, value)
             return jsonify({"ok": True, "key": key, "value": value})
         return jsonify({"ok": False, "error": "key দিন"}), 400
@@ -4610,13 +4888,13 @@ def api_delete_file(file_key):
 @shortener_bp.route('/api/channels/add', methods=['POST','OPTIONS'])
 @require_auth
 def api_add_channel():
-    data = request.json or {}
-    name = data.get("name", "").strip()
-    channel_id = str(data.get("channel_id", "")).strip()
-    type_ = data.get("type", "ad").strip()
-    lang = data.get("lang", "en").strip()
-    tutorial_url_1 = data.get("tutorial_url_1", "").strip()
-    tutorial_url_2 = data.get("tutorial_url_2", "").strip()
+    data = _json_dict()
+    name = str(data.get("name") or "").strip()
+    channel_id = str(data.get("channel_id") or "").strip()
+    type_ = str(data.get("type") or "ad").strip()
+    lang = str(data.get("lang") or "en").strip()
+    tutorial_url_1 = str(data.get("tutorial_url_1") or "").strip()
+    tutorial_url_2 = str(data.get("tutorial_url_2") or "").strip()
     if not name or not channel_id:
         return jsonify({"ok": False, "error": "নাম এবং আইডি দিন"}), 400
     ch_id = str(uuid.uuid4().hex)[:8]
@@ -4635,27 +4913,27 @@ def api_add_channel():
 @shortener_bp.route('/api/channels/update/<ch_id>', methods=['POST','OPTIONS'])
 @require_auth
 def api_update_channel(ch_id):
-    data = request.json or {}
+    data = _json_dict()
     ch = get_auto_channel(ch_id)
     if not ch:
         return jsonify({"ok": False, "error": "চ্যানেল পাওয়া যায়নি"}), 404
     
     update_fields = {}
-    if "name" in data: update_fields["name"] = data["name"].strip()
-    if "channel_id" in data: update_fields["channel_id"] = str(data["channel_id"]).strip()
-    if "type" in data: update_fields["type"] = data["type"].strip()
+    if "name" in data: update_fields["name"] = str(data["name"] or "").strip()
+    if "channel_id" in data: update_fields["channel_id"] = str(data["channel_id"] or "").strip()
+    if "type" in data: update_fields["type"] = str(data["type"] or "").strip()
     if "lang" in data:
-        l_val = data["lang"].strip()
+        l_val = str(data["lang"] or "").strip()
         update_fields["lang"] = l_val if l_val in LANG_TEXTS else "en"
-    if "tutorial_url_1" in data: update_fields["tutorial_url_1"] = data["tutorial_url_1"].strip()
-    if "tutorial_url_2" in data: update_fields["tutorial_url_2"] = data["tutorial_url_2"].strip()
-    if "status" in data: update_fields["status"] = data["status"].strip()
+    if "tutorial_url_1" in data: update_fields["tutorial_url_1"] = str(data["tutorial_url_1"] or "").strip()
+    if "tutorial_url_2" in data: update_fields["tutorial_url_2"] = str(data["tutorial_url_2"] or "").strip()
+    if "status" in data: update_fields["status"] = str(data["status"] or "").strip()
 
     if update_fields:
         auto_channels_col.update_one({"_id": ch["_id"]}, {"$set": update_fields})
         # Sync updates to any category channel lists
         for cat in categories_col.find():
-            chs = cat.get("channels", [])
+            chs = cat.get("channels") or []
             changed = False
             for c in chs:
                 if c.get("channel_id") == ch.get("channel_id"):
@@ -4669,11 +4947,11 @@ def api_update_channel(ch_id):
 @shortener_bp.route('/api/categories/add', methods=['POST','OPTIONS'])
 @require_auth
 def api_add_category():
-    data = request.json or {}
-    name = data.get("name", "").strip()
-    lang = data.get("lang", "en").strip()
-    tutorial_url_1 = data.get("tutorial_url_1", "").strip()
-    tutorial_url_2 = data.get("tutorial_url_2", "").strip()
+    data = _json_dict()
+    name = str(data.get("name") or "").strip()
+    lang = str(data.get("lang") or "en").strip()
+    tutorial_url_1 = str(data.get("tutorial_url_1") or "").strip()
+    tutorial_url_2 = str(data.get("tutorial_url_2") or "").strip()
     if not name:
         return jsonify({"ok": False, "error": "নাম দিন"}), 400
     cat_id = str(uuid.uuid4().hex)[:8]
@@ -4704,38 +4982,38 @@ def api_get_lang_tutorials():
 @shortener_bp.route('/api/lang_tutorials', methods=['POST','OPTIONS'])
 @require_auth
 def api_set_lang_tutorials():
-    data = request.json or {}
+    data = _json_dict()
     for lang in ["bn", "hi", "en"]:
         for num in [1, 2]:
             k = f"{lang}_{num}"
             if k in data:
-                set_lang_tutorial(lang, num, str(data[k]).strip())
+                set_lang_tutorial(lang, num, str(data[k] or "").strip())
     return jsonify({"ok": True})
 
 @shortener_bp.route('/api/categories/update/<cat_id>', methods=['POST','OPTIONS'])
 @require_auth
 def api_update_category(cat_id):
-    data = request.json or {}
+    data = _json_dict()
     cat = get_category(cat_id)
     if not cat:
         return jsonify({"ok": False, "error": "ক্যাটাগরি পাওয়া যায়নি"}), 404
     
     update_fields = {}
-    if "name" in data: update_fields["name"] = data["name"].strip()
+    if "name" in data: update_fields["name"] = str(data["name"] or "").strip()
     if "lang" in data:
-        l_val = data["lang"].strip()
+        l_val = str(data["lang"] or "").strip()
         update_fields["lang"] = l_val if l_val in LANG_TEXTS else "en"
-    if "tutorial_url_1" in data: update_fields["tutorial_url_1"] = data["tutorial_url_1"].strip()
-    if "tutorial_url_2" in data: update_fields["tutorial_url_2"] = data["tutorial_url_2"].strip()
+    if "tutorial_url_1" in data: update_fields["tutorial_url_1"] = str(data["tutorial_url_1"] or "").strip()
+    if "tutorial_url_2" in data: update_fields["tutorial_url_2"] = str(data["tutorial_url_2"] or "").strip()
 
     for l in ["bn", "hi", "en"]:
         for n in [1, 2]:
             k = f"tutorial_url_{n}_{l}"
             if k in data:
-                update_fields[k] = str(data[k]).strip()
+                update_fields[k] = str(data[k] or "").strip()
 
-    if "channels" in data:
-        update_fields["channels"] = data["channels"]
+    if "channels" in data and isinstance(data["channels"], list):
+        update_fields["channels"] = [c for c in data["channels"] if isinstance(c, dict)]
 
     if update_fields:
         categories_col.update_one({"_id": cat["_id"]}, {"$set": update_fields})
@@ -4756,8 +5034,9 @@ def api_delete_category(cat_id):
 @shortener_bp.route('/api/categories/update_channels/<cat_id>', methods=['POST','OPTIONS'])
 @require_auth
 def api_update_category_channels(cat_id):
-    data = request.json or {}
-    channels = data.get("channels", [])
+    data = _json_dict()
+    raw_chs = data.get("channels", [])
+    channels = [c for c in raw_chs if isinstance(c, dict)] if isinstance(raw_chs, list) else []
     cat = get_category(cat_id)
     if cat:
         categories_col.update_one({"_id": cat["_id"]}, {"$set": {"channels": channels}})
@@ -4768,10 +5047,10 @@ def api_update_category_channels(cat_id):
 @shortener_bp.route('/api/forcesub/add', methods=['POST','OPTIONS'])
 @require_auth
 def api_add_forcesub():
-    data = request.json or {}
-    name = data.get("name", "").strip()
-    channel_id = str(data.get("channel_id", "")).strip()
-    url = data.get("url", "").strip()
+    data = _json_dict()
+    name = str(data.get("name") or "").strip()
+    channel_id = str(data.get("channel_id") or "").strip()
+    url = str(data.get("url") or "").strip()
     if not name or not channel_id or not url:
         return jsonify({"ok": False, "error": "সব তথ্য পূরণ করুন"}), 400
     fs_id = str(uuid.uuid4().hex)[:8]

@@ -1,6 +1,13 @@
+import copy
 from datetime import datetime
 from typing import Dict, Any, Optional
+from shortener_bot.config.settings import settings
 from shortener_bot.models.database import db
+
+try:
+    from pymongo.errors import DuplicateKeyError
+except Exception:
+    DuplicateKeyError = None
 
 
 DEFAULTS = {
@@ -40,15 +47,26 @@ class UserModel:
         now = datetime.now().isoformat()
         user = db.users.find_one({"chat_id": chat_id})
         if not user:
-            user = {**DEFAULTS, "chat_id": chat_id, "joined_at": now, "last_active": now}
-            db.users.insert_one(user)
-            StatsModel.increment("new_users")
-        else:
-            upd = {k: v for k, v in DEFAULTS.items() if k not in user}
-            upd["last_active"] = now
-            if upd:
-                db.users.update_one({"chat_id": chat_id}, {"$set": upd})
-            user.update(upd)
+            user = {**copy.deepcopy(DEFAULTS), "chat_id": chat_id, "joined_at": now, "last_active": now}
+            try:
+                db.users.insert_one(user)
+                StatsModel.increment("new_users")
+                return user
+            except Exception as exc:
+                is_dup = (
+                    (DuplicateKeyError is not None and isinstance(exc, DuplicateKeyError))
+                    or exc.__class__.__name__ == "DuplicateKeyError"
+                )
+                if not is_dup:
+                    raise
+                user = db.users.find_one({"chat_id": chat_id})
+                if not user:
+                    raise
+        upd = {k: copy.deepcopy(v) for k, v in DEFAULTS.items() if k not in user}
+        upd["last_active"] = now
+        if upd:
+            db.users.update_one({"chat_id": chat_id}, {"$set": upd})
+        user.update(upd)
         return user
 
     @staticmethod
@@ -61,11 +79,18 @@ class UserModel:
 
     @staticmethod
     def is_admin(chat_id: int) -> bool:
-        return bool(db.admins.find_one({"chat_id": str(chat_id)}))
+        if not chat_id:
+            return False
+        cid_str = str(chat_id).strip()
+        if settings.bot.main_admin_id and cid_str == str(settings.bot.main_admin_id):
+            return True
+        return bool(db.admins.find_one({"chat_id": cid_str}))
 
     @staticmethod
     def is_banned(chat_id: int) -> bool:
-        return bool(db.banned.find_one({"chat_id": str(chat_id)}))
+        if not chat_id:
+            return False
+        return bool(db.banned.find_one({"chat_id": str(chat_id).strip()}))
 
     @staticmethod
     def add_admin(chat_id: int, role: str = "admin") -> None:
@@ -118,7 +143,7 @@ class SettingsModel:
     @staticmethod
     def get(key: str, default: Any = 0) -> Any:
         doc = db.bot_settings.find_one({"key": key})
-        return doc["value"] if doc else default
+        return doc.get("value", default) if doc else default
 
     @staticmethod
     def set(key: str, value: Any) -> None:

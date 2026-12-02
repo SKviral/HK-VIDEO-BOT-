@@ -169,6 +169,7 @@ sudo systemctl status acceptbot
 | `/start` | Main control panel খুলবে |
 | `/panel` | একই, control panel |
 | `/health` | Quick health report |
+| `/relink` | সব চ্যানেলের ইনভাইট লিংক রিফ্রেশ করবে |
 
 ---
 
@@ -187,7 +188,7 @@ Telegram এ join request চালু করতে:
 - Channel → Edit → এ গিয়ে **"Approve New Members"** চালু করুন
 
 ### Super Admin
-`ADMIN_IDS` তে যাদের ID দেওয়া আছে তারা **super admin** — bot এর ভেতর থেকে সরানো যাবে না।
+`SUPER_ADMIN_IDS` (ও `MAIN_ADMIN_ID`) এনভায়রনমেন্ট ভেরিয়েবলে যাদের ID দেওয়া আছে তারা **super admin** — bot এর ভেতর থেকে সরানো যাবে না।
 
 ### Delay System
 - Delay = 0 → তাৎক্ষণিক accept

@@ -53,7 +53,7 @@ class CategoryModel:
         cat = CategoryModel.get(cat_id)
         if not cat:
             return []
-        channels = cat.get("channels", [])
+        channels = [c for c in (cat.get("channels") or []) if isinstance(c, dict)]
         if ch_type:
             channels = [c for c in channels if c.get("type") == ch_type]
         if status:

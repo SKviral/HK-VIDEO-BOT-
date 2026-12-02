@@ -31,7 +31,10 @@ from datetime import datetime, timedelta
 from functools import wraps
 from pathlib import Path
 from typing import Optional
-from pymongo import MongoClient
+try:
+    from pymongo import MongoClient
+except ImportError:
+    MongoClient = None
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from telegram import (
@@ -45,7 +48,7 @@ from telegram import (
     Update,
 )
 from telegram.constants import ParseMode
-from telegram.error import BadRequest, Conflict, Forbidden, RetryAfter, TelegramError
+from telegram.error import BadRequest, Conflict, Forbidden, InvalidToken, RetryAfter, TelegramError
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -86,21 +89,22 @@ DEFAULT_DELAY_SECONDS = 0  # 0 = instant accept
 AUTO_BACKUP_HOURS = 24  # প্রতি ২৪ ঘণ্টায় auto-backup
 
 # ─── LOGGING ────────────────────────────────────────────────────────────────
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    handlers=[
-        logging.FileHandler(LOG_FILE, encoding="utf-8"),
-        logging.StreamHandler(),
-    ],
-)
+if not logging.getLogger().handlers:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        handlers=[
+            logging.FileHandler(LOG_FILE, encoding="utf-8"),
+            logging.StreamHandler(),
+        ],
+    )
 logger = logging.getLogger("AutoAcceptBot")
 
 # httpx/httpcore প্রতিটি Bot API URL (টোকেনসহ) INFO লেভেলে লগ করে — তাই WARNING-এ নামানো
 for _n in ("httpx", "httpcore"):
     logging.getLogger(_n).setLevel(logging.WARNING)
 
-_TOKEN_RE = re.compile(r"(bot)?\d{6,}:[A-Za-z0-9_-]{30,}")
+_TOKEN_RE = re.compile(r"(bot)?\d{6,}(?::|%3[Aa])[A-Za-z0-9_-]{30,}")
 
 
 def redact(text) -> str:
@@ -152,7 +156,7 @@ USING_MONGO = False
 
 # MongoDB Initialization
 try:
-    if MONGO_URL and MONGO_URL != "আপনার_MongoDB_URL":
+    if MongoClient and MONGO_URL and MONGO_URL != "আপনার_MongoDB_URL":
         mongo_client = MongoClient(MONGO_URL, serverSelectionTimeoutMS=5000, connectTimeoutMS=5000, socketTimeoutMS=10000)
         db = mongo_client['telegram_bot_db']
         
@@ -184,10 +188,20 @@ except Exception as e:
     USING_MONGO = False
 
 
+class _AutoCloseConnection(sqlite3.Connection):
+    """with get_db() as conn: ব্লক শেষে commit/rollback করার পর কানেকশনও বন্ধ করে।"""
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        try:
+            return super().__exit__(exc_type, exc_val, exc_tb)
+        finally:
+            self.close()
+
+
 def get_db() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30, check_same_thread=False, factory=_AutoCloseConnection)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=30000")
     return conn
 
 
@@ -259,11 +273,19 @@ def init_db():
             CREATE INDEX IF NOT EXISTS idx_queue_accept     ON pending_queue(accept_after);
             """)
 
-            # Table dynamic schema update (SQLite ALTER TABLE)
-            try:
-                conn.execute("ALTER TABLE channels ADD COLUMN category TEXT DEFAULT 'Uncategorized'")
-            except sqlite3.OperationalError:
-                pass
+            # Table dynamic schema update (SQLite ALTER TABLE for existing DBs / old backups)
+            for _col_ddl in (
+                "welcome_buttons TEXT",
+                "request_msg_enabled INTEGER DEFAULT 0",
+                "request_msg TEXT",
+                "request_photo TEXT",
+                "request_buttons TEXT",
+                "category TEXT DEFAULT 'Uncategorized'",
+            ):
+                try:
+                    conn.execute(f"ALTER TABLE channels ADD COLUMN {_col_ddl}")
+                except sqlite3.OperationalError:
+                    pass
 
             # প্রথম super-admin insert
             for uid in ADMIN_IDS:
@@ -503,16 +525,18 @@ def log_request(channel_id, user_id, username, full_name, accept_after_dt=None):
     accept_at = accept_after_dt.isoformat() if accept_after_dt else None
     if USING_MONGO:
         try:
+            now_iso = datetime.utcnow().isoformat()
             requests_col.update_one(
-                {"channel_id": channel_id, "user_id": user_id, "requested_at": {"$exists": True}},
+                {"channel_id": channel_id, "user_id": user_id, "requested_at": now_iso},
                 {
                     "$setOnInsert": {
                         "channel_id": channel_id,
                         "user_id": user_id,
                         "username": username,
                         "full_name": full_name,
-                        "requested_at": datetime.utcnow().isoformat(),
+                        "requested_at": now_iso,
                         "accept_at": accept_at,
+                        "accepted_at": None if accept_at else now_iso,
                         "status": "pending" if accept_at else "accepted"
                     }
                 },
@@ -525,9 +549,9 @@ def log_request(channel_id, user_id, username, full_name, accept_after_dt=None):
         with get_db() as conn:
             conn.execute("""
                 INSERT OR IGNORE INTO join_requests
-                    (channel_id, user_id, username, full_name, accept_at, status)
-                VALUES (?,?,?,?,?,?)
-            """, (channel_id, user_id, username, full_name, accept_at,
+                    (channel_id, user_id, username, full_name, accept_at, accepted_at, status)
+                VALUES (?,?,?,?,?,CASE WHEN ? IS NULL THEN datetime('now') ELSE NULL END,?)
+            """, (channel_id, user_id, username, full_name, accept_at, accept_at,
                   "pending" if accept_at else "accepted"))
     except Exception as e:
         logger.warning(f"log_request sqlite error: {e}")
@@ -674,17 +698,15 @@ def get_stats(channel_id: int = None) -> dict:
     seven_days_start_utc = today_start_utc - timedelta(days=6)  # 7 days including today
     six_months_start_utc = today_start_utc - timedelta(days=180)  # ~6 months
     
-    def format_dt(dt: datetime) -> str:
-        if USING_MONGO:
-            return dt.isoformat()
-        else:
-            return dt.strftime("%Y-%m-%d %H:%M:%S")
-            
-    today_start_str = format_dt(today_start_utc)
-    yesterday_start_str = format_dt(yesterday_start_utc)
-    seven_days_start_str = format_dt(seven_days_start_utc)
-    six_months_start_str = format_dt(six_months_start_utc)
-    now_str = format_dt(now_utc)
+    today_start_iso = today_start_utc.isoformat()
+    yesterday_start_iso = yesterday_start_utc.isoformat()
+    seven_days_start_iso = seven_days_start_utc.isoformat()
+    six_months_start_iso = six_months_start_utc.isoformat()
+
+    today_start_str = today_start_utc.strftime("%Y-%m-%d %H:%M:%S")
+    yesterday_start_str = yesterday_start_utc.strftime("%Y-%m-%d %H:%M:%S")
+    seven_days_start_str = seven_days_start_utc.strftime("%Y-%m-%d %H:%M:%S")
+    six_months_start_str = six_months_start_utc.strftime("%Y-%m-%d %H:%M:%S")
 
     if USING_MONGO:
         try:
@@ -734,21 +756,21 @@ def get_stats(channel_id: int = None) -> dict:
                 "total": total,
                 "accepted": accepted,
                 "pending": pending,
-                "today_acc": count_mongo(today_start_str, accepted_only=True),
-                "today_tot": count_mongo(today_start_str, accepted_only=False),
-                "today_uni": count_new_users_mongo(today_start_str),
+                "today_acc": count_mongo(today_start_iso, accepted_only=True),
+                "today_tot": count_mongo(today_start_iso, accepted_only=False),
+                "today_uni": count_new_users_mongo(today_start_iso),
                 
-                "yesterday_acc": count_mongo(yesterday_start_str, today_start_str, accepted_only=True),
-                "yesterday_tot": count_mongo(yesterday_start_str, today_start_str, accepted_only=False),
-                "yesterday_uni": count_new_users_mongo(yesterday_start_str, today_start_str),
+                "yesterday_acc": count_mongo(yesterday_start_iso, today_start_iso, accepted_only=True),
+                "yesterday_tot": count_mongo(yesterday_start_iso, today_start_iso, accepted_only=False),
+                "yesterday_uni": count_new_users_mongo(yesterday_start_iso, today_start_iso),
                 
-                "weekly_acc": count_mongo(seven_days_start_str, accepted_only=True),
-                "weekly_tot": count_mongo(seven_days_start_str, accepted_only=False),
-                "weekly_uni": count_new_users_mongo(seven_days_start_str),
+                "weekly_acc": count_mongo(seven_days_start_iso, accepted_only=True),
+                "weekly_tot": count_mongo(seven_days_start_iso, accepted_only=False),
+                "weekly_uni": count_new_users_mongo(seven_days_start_iso),
                 
-                "six_months_acc": count_mongo(six_months_start_str, accepted_only=True),
-                "six_months_tot": count_mongo(six_months_start_str, accepted_only=False),
-                "six_months_uni": count_new_users_mongo(six_months_start_str),
+                "six_months_acc": count_mongo(six_months_start_iso, accepted_only=True),
+                "six_months_tot": count_mongo(six_months_start_iso, accepted_only=False),
+                "six_months_uni": count_new_users_mongo(six_months_start_iso),
             }
         except Exception as e:
             logger.error(f"get_stats mongo error: {e}")
@@ -866,6 +888,8 @@ def make_backup() -> str:
     except Exception:
         pass
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    if os.path.exists(f"{BACKUP_DIR}/backup_{ts}.json") or os.path.exists(f"{BACKUP_DIR}/backup_{ts}.db"):
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
 
     if USING_MONGO:
         try:
@@ -874,11 +898,15 @@ def make_backup() -> str:
                 "channels": list(channels_col.find({}, {"_id": 0})),
                 "requests": list(requests_col.find({}, {"_id": 0})),
                 "queue": list(queue_col.find({}, {"_id": 0})),
+                "settings": list(settings_col.find({}, {"_id": 0})),
             }
             dest = f"{BACKUP_DIR}/backup_{ts}.json"
             with open(dest, "w", encoding="utf-8") as f:
-                json.dump(backup_data, f, ensure_ascii=False, indent=2)
-            os.chmod(dest, 0o600)
+                json.dump(backup_data, f, ensure_ascii=False, indent=2, default=str)
+            try:
+                os.chmod(dest, 0o600)
+            except Exception:
+                pass
             logger.info(f"MongoDB Backup created: {dest}")
             _rotate_backups()
             return dest
@@ -887,7 +915,7 @@ def make_backup() -> str:
 
     dest = f"{BACKUP_DIR}/backup_{ts}.db"
     # SQLite backup API: WAL-মোডেও সম্পূর্ণ ও সামঞ্জস্যপূর্ণ কপি (shutil.copy2 নয়)
-    src = sqlite3.connect(DB_PATH)
+    src = sqlite3.connect(DB_PATH, timeout=30)
     try:
         dst = sqlite3.connect(dest)
         try:
@@ -909,7 +937,8 @@ def _validate_sqlite_backup(file_path: str) -> bool:
     """রিস্টোরের আগে .db ফাইল যাচাই: অক্ষত, প্রয়োজনীয় টেবিল আছে, ট্রিগার/ভিউ নেই।"""
     if os.path.getsize(file_path) > MAX_RESTORE_BYTES:
         return False
-    conn = sqlite3.connect(f"file:{file_path}?mode=ro", uri=True)
+    ro_uri = Path(file_path).resolve().as_uri() + "?mode=ro"
+    conn = sqlite3.connect(ro_uri, uri=True)
     try:
         if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             return False
@@ -923,7 +952,7 @@ def _validate_sqlite_backup(file_path: str) -> bool:
 
 
 def _validate_mongo_backup(data) -> bool:
-    if not isinstance(data, dict) or not set(data).issubset({"admins", "channels", "requests", "queue"}):
+    if not isinstance(data, dict) or not set(data).issubset({"admins", "channels", "requests", "queue", "settings"}):
         return False
     for key, docs in data.items():
         if not isinstance(docs, list) or len(docs) > 200000:
@@ -955,7 +984,13 @@ def restore_from_file(file_path: str) -> bool:
                 logger.error("restore: invalid json backup structure")
                 return False
 
-            cols = {"admins": admins_col, "channels": channels_col, "requests": requests_col, "queue": queue_col}
+            cols = {
+                "admins": admins_col,
+                "channels": channels_col,
+                "requests": requests_col,
+                "queue": queue_col,
+                "settings": settings_col,
+            }
             snapshot = {k: list(c.find({})) for k, c in cols.items()}   # রোলব্যাকের জন্য
             try:
                 for key, col in cols.items():
@@ -979,7 +1014,7 @@ def restore_from_file(file_path: str) -> bool:
             logger.info("MongoDB restore successful!")
             return True
 
-        elif file_path.endswith(".db"):
+        elif file_path.endswith(".db") and not USING_MONGO:
             if not _validate_sqlite_backup(file_path):
                 logger.error("restore: invalid sqlite backup")
                 return False
@@ -988,9 +1023,10 @@ def restore_from_file(file_path: str) -> bool:
             except Exception as e:
                 logger.warning(f"pre-restore backup failed: {e}")
             # SQLite backup API: লাইভ ডেটাবেসে নিরাপদ ও অ্যাটমিক ওভাররাইট (WAL/-shm ঠিক থাকে)
-            src = sqlite3.connect(f"file:{file_path}?mode=ro", uri=True)
+            ro_uri = Path(file_path).resolve().as_uri() + "?mode=ro"
+            src = sqlite3.connect(ro_uri, uri=True)
             try:
-                dst = sqlite3.connect(DB_PATH)
+                dst = sqlite3.connect(DB_PATH, timeout=30)
                 try:
                     src.backup(dst)
                 finally:
@@ -1011,8 +1047,8 @@ def restore_from_file(file_path: str) -> bool:
 def admin_only(func):
     @wraps(func)
     async def wrapper(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-        uid = (update.effective_user or update.callback_query.from_user).id
-        if not is_admin(uid):
+        user = update.effective_user or (update.callback_query.from_user if update.callback_query else None)
+        if not user or not is_admin(user.id):
             if update.message:
                 await update.message.reply_text("⛔ আপনার এই কমান্ড ব্যবহারের অনুমতি নেই।")
             elif update.callback_query:
@@ -1047,9 +1083,10 @@ def kb_channels_list(page=0) -> InlineKeyboardMarkup:
     chunk = channels[start: start + per_page]
     rows = []
     for ch in chunk:
-        icon = "✅" if ch["auto_accept"] else "⏸️"
+        icon = "✅" if ch.get("auto_accept", 1) else "⏸️"
+        title = ch.get("title") or str(ch["channel_id"])
         rows.append([InlineKeyboardButton(
-            f"{icon} {ch['title'][:28]}",
+            f"{icon} {title[:28]}",
             callback_data=f"ch:manage:{ch['channel_id']}"
         )])
     nav = []
@@ -1176,8 +1213,9 @@ def kb_stats(channel_id=None) -> InlineKeyboardMarkup:
         rows.append([InlineKeyboardButton("🔄 রিফ্রেশ", callback_data="menu:stats")])
         channels = get_channels()
         for ch in channels[:5]:
+            title = ch.get("title") or str(ch["channel_id"])
             rows.append([InlineKeyboardButton(
-                f"📡 {ch['title'][:30]}",
+                f"📡 {title[:30]}",
                 callback_data=f"stats:channel:{ch['channel_id']}"
             )])
         rows.append([InlineKeyboardButton("🔙 মেনু", callback_data="menu:main")])
@@ -1232,6 +1270,13 @@ DEFAULT_REQUEST_MSG = (
 )
 
 
+def _normalize_btn_url(url: str) -> str:
+    url = (url or "").strip()
+    if url.startswith("t.me/"):
+        return f"https://{url}"
+    return url
+
+
 async def send_request_received_message(bot: Bot, channel: dict, user_id: int):
     """নতুন রিকোয়েস্ট আসার পর তাৎক্ষণিক মেসেজ (Message 1) পাঠান।"""
     msg = channel.get("request_msg") or DEFAULT_REQUEST_MSG
@@ -1246,7 +1291,8 @@ async def send_request_received_message(bot: Bot, channel: dict, user_id: int):
             custom_buttons = []
             
     for btn in custom_buttons:
-        buttons.append([InlineKeyboardButton(btn["text"], url=btn["url"])])
+        if isinstance(btn, dict) and btn.get("text") and btn.get("url"):
+            buttons.append([InlineKeyboardButton(btn["text"], url=_normalize_btn_url(btn["url"]))])
     kb = InlineKeyboardMarkup(buttons) if buttons else None
     
     try:
@@ -1323,7 +1369,8 @@ async def send_welcome(bot: Bot, channel: dict, user_id: int):
             custom_buttons = []
             
     for btn in custom_buttons:
-        buttons.append([InlineKeyboardButton(btn["text"], url=btn["url"])])
+        if isinstance(btn, dict) and btn.get("text") and btn.get("url"):
+            buttons.append([InlineKeyboardButton(btn["text"], url=_normalize_btn_url(btn["url"]))])
         
     kb = InlineKeyboardMarkup(buttons) if buttons else None
 
@@ -1473,11 +1520,13 @@ async def do_accept(bot: Bot, channel_id: int, user_id: int, full_name: str, use
         ra = e.retry_after
         ra = ra.total_seconds() if hasattr(ra, "total_seconds") else ra
         logger.warning(f"do_accept flood-wait {ra}s")
-        await asyncio.sleep(min(float(ra), 30))
         _ACCEPT_FAILS[key] = _ACCEPT_FAILS.get(key, 0) + 1
         if _ACCEPT_FAILS[key] >= MAX_ACCEPT_RETRIES:
             dequeue(channel_id, user_id)
             _finish()
+        else:
+            enqueue(channel_id, user_id, username, full_name, datetime.utcnow() + timedelta(seconds=max(5.0, float(ra))))
+            await asyncio.sleep(min(float(ra), 30))
     except TelegramError as e:
         logger.error(f"do_accept TelegramError: {e}")
         _ACCEPT_FAILS[key] = _ACCEPT_FAILS.get(key, 0) + 1
@@ -1485,6 +1534,8 @@ async def do_accept(bot: Bot, channel_id: int, user_id: int, full_name: str, use
             logger.error(f"do_accept giving up after {MAX_ACCEPT_RETRIES} tries: user={user_id} channel={channel_id}")
             dequeue(channel_id, user_id)
             _finish()
+        else:
+            enqueue(channel_id, user_id, username, full_name, datetime.utcnow() + timedelta(seconds=30))
 
 
 async def process_due_queue(app: Application):
@@ -1546,10 +1597,24 @@ async def handle_join_request(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await do_accept(ctx.bot, channel_id, user_id, full_name, username)
 
 
+def _db_size_label() -> str:
+    if USING_MONGO:
+        return "MongoDB"
+    try:
+        return f"{Path(DB_PATH).stat().st_size // 1024} KB" if Path(DB_PATH).exists() else "0 KB"
+    except Exception:
+        return "0 KB"
+
+
 # ─── COMMAND HANDLERS ─────────────────────────────────────────────────────────
 @admin_only
 async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
+    msg = update.effective_message
+    if not msg:
+        return
+    if update.effective_user:
+        USER_STATES.pop(update.effective_user.id, None)
+    await msg.reply_text(
         "🤖 <b>Auto-Accept Bot — কন্ট্রোল প্যানেল</b>\n\n"
         "নিচের মেনু ব্যবহার করে সব কিছু পরিচালনা করুন।",
         parse_mode=ParseMode.HTML,
@@ -1565,22 +1630,26 @@ async def cmd_panel(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 @admin_only
 async def cmd_relink(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     """সব চ্যানেলের ইনভাইট লিংক নতুন করে তৈরি করে (শুধু অ্যাডমিন)।"""
-    if not update.effective_user or not is_admin(update.effective_user.id):
+    msg = update.effective_message
+    if not msg or not update.effective_user or not is_admin(update.effective_user.id):
         return
     chans = get_channels()
     if not chans:
-        await update.message.reply_text("কোনো চ্যানেল নেই।"); return
+        await msg.reply_text("কোনো চ্যানেল নেই।"); return
     lines = []
     for ch in chans:
         ok, res = await relink_channel(ctx.bot, ch)
         lines.append(f"{'✅' if ok else '❌'} <b>{esc(ch.get('title') or ch['channel_id'])}</b>\n   {esc(res)}")
         await asyncio.sleep(0.3)
-    await update.message.reply_text("🔄 <b>ইনভাইট লিংক রিফ্রেশ</b>\n\n" + "\n".join(lines),
-                                    parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+    await msg.reply_text("🔄 <b>ইনভাইট লিংক রিফ্রেশ</b>\n\n" + "\n".join(lines),
+                         parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
 
 @admin_only
 async def cmd_health(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    msg = update.effective_message
+    if not msg:
+        return
     channels = get_channels()
     queue = get_pending_queue()
     admins = get_admins()
@@ -1594,9 +1663,9 @@ async def cmd_health(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         f"✅ একসেপ্টেড: <b>{stats['accepted']}</b>\n"
         f"🗓️ আজ: <b>{stats['today_acc']}</b>\n"
         f"📅 এই সপ্তাহ: <b>{stats['weekly_acc']}</b>\n"
-        f"🗃️ DB আকার: <b>{Path(DB_PATH).stat().st_size // 1024} KB</b>"
+        f"🗃️ DB আকার: <b>{_db_size_label()}</b>"
     )
-    await update.message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=kb_back_main())
+    await msg.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=kb_back_main())
 
 
 # ─── CALLBACK QUERY HANDLER ───────────────────────────────────────────────────
@@ -1648,12 +1717,19 @@ async def send_broadcast_message(bot: Bot, chat_id: int, state: dict, action_typ
     except Forbidden:
         logger.warning(f"Broadcast blocked/forbidden by user/channel {chat_id}")
         return False
+    except RetryAfter as e:
+        ra = e.retry_after
+        seconds = float(ra.total_seconds() if hasattr(ra, "total_seconds") else ra)
+        logger.warning(f"Rate limited. Sleeping for {seconds} seconds...")
+        await asyncio.sleep(min(seconds, 60.0))
+        if _depth >= 3:
+            return False
+        return await send_broadcast_message(bot, chat_id, state, action_type, kb, _depth + 1)
     except BadRequest as e:
         logger.error(f"Broadcast BadRequest for {chat_id}: {e}")
         return False
     except TelegramError as e:
         if "retry after" in str(e).lower():
-            import re
             seconds = 5
             match = re.search(r"retry after (\d+)", str(e).lower())
             if match:
@@ -1679,19 +1755,20 @@ async def broadcast_to_users_task(bot: Bot, admin_id: int, users: list[int], sta
     btns = state.get("buttons") or []
     kb_list = []
     for btn in btns:
-        kb_list.append([InlineKeyboardButton(btn["text"], url=btn["url"])])
+        kb_list.append([InlineKeyboardButton(btn["text"], url=_normalize_btn_url(btn["url"]))])
     kb = InlineKeyboardMarkup(kb_list) if kb_list else None
     
     # Send progress update helper
     status_msg = await bot.send_message(
         chat_id=admin_id,
-        text=f"⏳ **ইউজার ব্রডকাস্ট প্রোগ্রেস:**\n\n"
+        text=f"⏳ <b>ইউজার ব্রডকাস্ট প্রোগ্রেস:</b>\n\n"
              f"📊 পাঠানো হচ্ছে: 0/{total}\n"
              f"✅ সফল: 0\n"
-             f"❌ ব্যর্থ: 0"
+             f"❌ ব্যর্থ: 0",
+        parse_mode=ParseMode.HTML,
     )
     
-    last_update_time = asyncio.get_event_loop().time()
+    last_update_time = time.monotonic()
     
     for idx, user_id in enumerate(users):
         res = await send_broadcast_message(bot, user_id, state, action_type, kb)
@@ -1703,14 +1780,15 @@ async def broadcast_to_users_task(bot: Bot, admin_id: int, users: list[int], sta
         # Sleep briefly to respect rate limits (30 msgs/sec for users)
         await asyncio.sleep(0.05)
         
-        now_time = asyncio.get_event_loop().time()
+        now_time = time.monotonic()
         if now_time - last_update_time >= 5.0 or idx == total - 1:
             try:
                 await status_msg.edit_text(
-                    f"⏳ **ইউজার ব্রডকাস্ট প্রোগ্রেস:**\n\n"
+                    f"⏳ <b>ইউজার ব্রডকাস্ট প্রোগ্রেস:</b>\n\n"
                     f"📊 পাঠানো হচ্ছে: {idx + 1}/{total}\n"
                     f"✅ সফল: {success}\n"
-                    f"❌ ব্যর্থ: {failed}"
+                    f"❌ ব্যর্থ: {failed}",
+                    parse_mode=ParseMode.HTML,
                 )
                 last_update_time = now_time
             except Exception:
@@ -1719,20 +1797,61 @@ async def broadcast_to_users_task(bot: Bot, admin_id: int, users: list[int], sta
     # Final completion message
     await bot.send_message(
         chat_id=admin_id,
-        text=f"📢 **ইউজার ব্রডকাস্ট সম্পন্ন হয়েছে!**\n\n"
+        text=f"📢 <b>ইউজার ব্রডকাস্ট সম্পন্ন হয়েছে!</b>\n\n"
              f"📊 মোট ইউজার: {total}\n"
              f"✅ সফল: {success}\n"
              f"❌ ব্যর্থ: {failed}",
+        parse_mode=ParseMode.HTML,
         reply_markup=kb_back_main()
     )
+
+
+async def _safe_edit_preview(q, header_html: str, preview_html: str, reply_markup):
+    try:
+        await q.edit_message_text(header_html + preview_html, parse_mode=ParseMode.HTML, reply_markup=reply_markup)
+    except BadRequest as e:
+        low = str(e).lower()
+        if "message is not modified" in low:
+            return
+        if "can't parse entities" in low:
+            await q.edit_message_text(
+                header_html + esc(preview_html) + "\n\n⚠️ <i>(HTML ট্যাগ ত্রুটি আছে — মেসেজটি পুনরায় সেট করুন)</i>",
+                parse_mode=ParseMode.HTML,
+                reply_markup=reply_markup,
+            )
+            return
+        raise
 
 
 @admin_only
 async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
-    await q.answer()
-    uid = q.from_user.id
-    data = q.data
+    if not q or not q.from_user:
+        return
+    answered = False
+
+    async def _ans(text: str = None, show_alert: bool = False):
+        nonlocal answered
+        if answered:
+            return
+        answered = True
+        try:
+            await q.answer(text=text, show_alert=show_alert)
+        except BadRequest as e:
+            if "query is too old" not in str(e).lower() and "query id is invalid" not in str(e).lower():
+                raise
+
+    try:
+        await _dispatch_callback(q, q.from_user.id, q.data or "", ctx, _ans)
+    except BadRequest as e:
+        if "message is not modified" not in str(e).lower():
+            raise
+    finally:
+        if not answered:
+            await _ans()
+
+
+async def _dispatch_callback(q, uid: int, data: str, ctx: ContextTypes.DEFAULT_TYPE, _ans):
 
     # ── NOOP ──
     if data == "noop":
@@ -1753,7 +1872,7 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if data == "hold:bulk_ask":
         n = len(get_pending_queue())
         if not n:
-            await q.answer("কোনো পেন্ডিং রিকুয়েস্ট নেই", show_alert=True); return
+            await _ans("কোনো পেন্ডিং রিকুয়েস্ট নেই", show_alert=True); return
         await q.edit_message_text(
             f"⚠️ <b>সব চ্যানেলের {n}টি পেন্ডিং রিকুয়েস্ট একসেপ্ট করবেন?</b>\n(ওয়েলকাম মেসেজও যাবে, কিছুটা সময় লাগতে পারে)",
             parse_mode=ParseMode.HTML,
@@ -1775,6 +1894,7 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     # ── MAIN MENU ──
     if data == "menu:main":
+        USER_STATES.pop(uid, None)
         await q.edit_message_text(
             "🤖 <b>Auto-Accept Bot — কন্ট্রোল প্যানেল</b>\n\nমেনু থেকে অপশন বেছে নিন:",
             parse_mode=ParseMode.HTML,
@@ -1784,6 +1904,7 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     # ── BROADCAST ──
     if data == "menu:broadcast":
+        USER_STATES.pop(uid, None)
         await q.edit_message_text(
             "📢 <b>ব্রডকাস্ট সেন্টার</b>\n\n"
             "এখানে আপনি সমস্ত চ্যানেলে অথবা ক্যাটাগরি অনুযায়ী পোস্ট ও পোল ব্রডকাস্ট করতে পারবেন।\n"
@@ -1811,9 +1932,9 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         if target_mode == "all" or target_mode == "users":
             USER_STATES[uid] = {"action": f"{action_type}_wait_content" if action_type == "post" else "poll_wait_question", "target_type": target_mode}
             prompt = (
-                "📝 **পোস্টের কনটেন্ট পাঠান**\n\nআপনি একটি টেক্সট মেসেজ বা ছবি (ক্যাপশন সহ) পাঠাতে পারেন।"
+                "📝 <b>পোস্টের কনটেন্ট পাঠান</b>\n\nআপনি একটি টেক্সট মেসেজ বা ছবি (ক্যাপশন সহ) পাঠাতে পারেন।"
                 if action_type == "post" else
-                "📊 **পোলের প্রশ্নটি পাঠান**\n\nযেমন: <code>আজকের খেলা কেমন লাগলো?</code>"
+                "📊 <b>পোলের প্রশ্নটি পাঠান</b>\n\nযেমন: <code>আজকের খেলা কেমন লাগলো?</code>"
             )
             await q.edit_message_text(
                 prompt,
@@ -1822,13 +1943,16 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             )
         else:
             await q.edit_message_text(
-                "📂 **একটি ক্যাটাগরি নির্বাচন করুন**\n\nকোন ক্যাটাগরির চ্যানেলে ব্রডকাস্ট করতে চান:",
+                "📂 <b>একটি ক্যাটাগরি নির্বাচন করুন</b>\n\nকোন ক্যাটাগরির চ্যানেলে ব্রডকাস্ট করতে চান:",
+                parse_mode=ParseMode.HTML,
                 reply_markup=kb_broadcast_categories(action_type)
             )
         return
 
     if data.startswith("bc:choose_cat:"):
-        parts = data.split(":")
+        parts = data.split(":", 3)
+        if len(parts) < 4:
+            return
         action_type = parts[2]
         cat_name = parts[3]
         USER_STATES[uid] = {
@@ -1837,9 +1961,9 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             "target_cat": cat_name
         }
         prompt = (
-            f"📝 **পোস্টের কনটেন্ট পাঠান (ক্যাটাগরি: {cat_name})**\n\nআপনি একটি টেক্সট মেসেজ বা ছবি (ক্যাপশন সহ) পাঠাতে পারেন।"
+            f"📝 <b>পোস্টের কনটেন্ট পাঠান (ক্যাটাগরি: {esc(cat_name)})</b>\n\nআপনি একটি টেক্সট মেসেজ বা ছবি (ক্যাপশন সহ) পাঠাতে পারেন।"
             if action_type == "post" else
-            f"📊 **পোলের প্রশ্নটি পাঠান (ক্যাটাগরি: {cat_name})**\n\nযেমন: <code>আজকের খেলা কেমন লাগলো?</code>"
+            f"📊 <b>পোলের প্রশ্নটি পাঠান (ক্যাটাগরি: {esc(cat_name)})</b>\n\nযেমন: <code>আজকের খেলা কেমন লাগলো?</code>"
         )
         await q.edit_message_text(
             prompt,
@@ -1865,7 +1989,7 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 USER_STATES.pop(uid, None)
                 return
             await q.edit_message_text("⏳ ইউজার ব্রডকাস্ট শুরু হচ্ছে...", reply_markup=None)
-            asyncio.create_task(broadcast_to_users_task(ctx.bot, uid, users, state, action_type))
+            ctx.application.create_task(broadcast_to_users_task(ctx.bot, uid, users, state, action_type))
             USER_STATES.pop(uid, None)
             return
             
@@ -1892,51 +2016,26 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             btns = state.get("buttons") or []
             kb_list = []
             for btn in btns:
-                kb_list.append([InlineKeyboardButton(btn["text"], url=btn["url"])])
+                kb_list.append([InlineKeyboardButton(btn["text"], url=_normalize_btn_url(btn["url"]))])
             kb = InlineKeyboardMarkup(kb_list) if kb_list else None
             
             for ch in targets:
-                try:
-                    if state.get("media_type") == "photo":
-                        await ctx.bot.send_photo(
-                            chat_id=ch["channel_id"],
-                            photo=state["media_id"],
-                            caption=state["text"],
-                            parse_mode=ParseMode.HTML,
-                            reply_markup=kb
-                        )
-                    else:
-                        await ctx.bot.send_message(
-                            chat_id=ch["channel_id"],
-                            text=state["text"],
-                            parse_mode=ParseMode.HTML,
-                            reply_markup=kb
-                        )
+                if await send_broadcast_message(ctx.bot, ch["channel_id"], state, "post", kb):
                     success += 1
-                except Exception as e:
-                    logger.error(f"Broadcast failed for channel {ch['channel_id']}: {e}")
+                else:
                     failed += 1
                     
         elif action_type == "poll":
-            question = state.get("question")
-            options = state.get("options") or []
             for ch in targets:
-                try:
-                    await ctx.bot.send_poll(
-                        chat_id=ch["channel_id"],
-                        question=question,
-                        options=options,
-                        is_anonymous=True
-                    )
+                if await send_broadcast_message(ctx.bot, ch["channel_id"], state, "poll", None):
                     success += 1
-                except Exception as e:
-                    logger.error(f"Broadcast poll failed for channel {ch['channel_id']}: {e}")
+                else:
                     failed += 1
                     
         USER_STATES.pop(uid, None)
         await ctx.bot.send_message(
             chat_id=uid,
-            text=f"📢 **ব্রডকাস্ট সম্পন্ন হয়েছে!**\n\n✅ সফল: {success} টি চ্যানেল\n❌ ব্যর্থ: {failed} টি চ্যানেল",
+            text=f"📢 <b>ব্রডকাস্ট সম্পন্ন হয়েছে!</b>\n\n✅ সফল: {success} টি চ্যানেল\n❌ ব্যর্থ: {failed} টি চ্যানেল",
             parse_mode=ParseMode.HTML,
             reply_markup=kb_back_main()
         )
@@ -1945,6 +2044,9 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if data.startswith("ch:set_cat:"):
         cid = int(data.split(":")[-1])
         ch = get_channel(cid)
+        if not ch:
+            await q.edit_message_text("❌ চ্যানেল পাওয়া যায়নি।", reply_markup=kb_back_main())
+            return
         curr_cat = ch.get("category") or "Uncategorized"
         USER_STATES[uid] = {"action": "set_category", "channel_id": cid}
         await q.edit_message_text(
@@ -1960,6 +2062,7 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     # ── CHANNELS ──
     if data.startswith("ch:list:"):
+        USER_STATES.pop(uid, None)
         page = int(data.split(":")[-1])
         await q.edit_message_text(
             "📡 <b>চ্যানেল ম্যানেজমেন্ট</b>\n\nআপনার চ্যানেলগুলো:",
@@ -1969,6 +2072,7 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
 
     if data == "menu:channels":
+        USER_STATES.pop(uid, None)
         await q.edit_message_text(
             "📡 <b>চ্যানেল ম্যানেজমেন্ট</b>\n\nআপনার চ্যানেলগুলো:",
             parse_mode=ParseMode.HTML,
@@ -1977,6 +2081,7 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
 
     if data.startswith("ch:manage:"):
+        USER_STATES.pop(uid, None)
         cid = int(data.split(":")[-1])
         ch = get_channel(cid)
         if not ch:
@@ -1991,6 +2096,7 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
 
     if data.startswith("ch:menu_aa:"):
+        USER_STATES.pop(uid, None)
         cid = int(data.split(":")[-1])
         ch = get_channel(cid)
         if not ch:
@@ -2010,6 +2116,7 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
 
     if data.startswith("ch:menu_msg1:"):
+        USER_STATES.pop(uid, None)
         cid = int(data.split(":")[-1])
         ch = get_channel(cid)
         if not ch:
@@ -2027,18 +2134,19 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 btns = []
         btn_count = len(btns)
         
-        text = (
+        header = (
             f"💬 <b>তাৎক্ষণিক মেসেজ (Message 1) সেটিংস</b>\n\n"
             f"📡 চ্যানেল: <b>{esc(ch['title'])}</b>\n"
             f"📊 অবস্থা: {status}\n"
             f"📷 মিডিয়া: {photo_status}\n"
             f"🔗 কাস্টম বাটন সংখ্যা: {btn_count} টি\n\n"
-            f"💬 <b>মেসেজ প্রিভিউ:</b>\n{msg_text}"
+            f"💬 <b>মেসেজ প্রিভিউ:</b>\n"
         )
-        await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb_channel_msg1(cid))
+        await _safe_edit_preview(q, header, msg_text, kb_channel_msg1(cid))
         return
 
     if data.startswith("ch:menu_msg2:"):
+        USER_STATES.pop(uid, None)
         cid = int(data.split(":")[-1])
         ch = get_channel(cid)
         if not ch:
@@ -2056,15 +2164,15 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 btns = []
         btn_count = len(btns)
         
-        text = (
+        header = (
             f"🎉 <b>অনুমোদন মেসেজ (Message 2) সেটিংস</b>\n\n"
             f"📡 চ্যানেল: <b>{esc(ch['title'])}</b>\n"
-            f"🔗 ইনভাইট লিংক: {link}\n"
+            f"🔗 ইনভাইট লিংক: {esc(link)}\n"
             f"📷 মিডিয়া: {photo_status}\n"
             f"🔗 কাস্টম বাটন সংখ্যা: {btn_count} টি\n\n"
-            f"💬 <b>মেসেজ প্রিভিউ:</b>\n{msg_text}"
+            f"💬 <b>মেসেজ প্রিভিউ:</b>\n"
         )
-        await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb_channel_msg2(cid))
+        await _safe_edit_preview(q, header, msg_text, kb_channel_msg2(cid))
         return
 
     if data == "ch:add_guide":
@@ -2082,14 +2190,16 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if data.startswith("ch:toggle_aa:"):
         cid = int(data.split(":")[-1])
         ch = get_channel(cid)
-        if ch:
-            new_val = 0 if ch.get("auto_accept", 1) else 1
-            update_channel_setting(cid, "auto_accept", new_val)
-            status = "✅ চালু করা হয়েছে" if new_val else "⏸️ বন্ধ করা হয়েছে"
-            await q.answer(f"অটো-একসেপ্ট {status}", show_alert=True)
+        if not ch:
+            await q.edit_message_text("❌ চ্যানেল পাওয়া যায়নি।", reply_markup=kb_back_main())
+            return
+        new_val = 0 if ch.get("auto_accept", 1) else 1
+        update_channel_setting(cid, "auto_accept", new_val)
+        status = "✅ চালু করা হয়েছে" if new_val else "⏸️ বন্ধ করা হয়েছে"
+        await _ans(f"অটো-একসেপ্ট {status}", show_alert=True)
         
         # Render sub-menu directly
-        ch = get_channel(cid)
+        ch = get_channel(cid) or ch
         status = "✅ চালু" if ch.get("auto_accept", 1) else "⏸️ বন্ধ"
         delay_m = ch.get("delay_seconds", 0) // 60
         silent_status = "🔇 হ্যাঁ" if ch.get("silent_mode", 0) else "🔔 না"
@@ -2106,14 +2216,16 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if data.startswith("ch:toggle_silent:"):
         cid = int(data.split(":")[-1])
         ch = get_channel(cid)
-        if ch:
-            new_val = 0 if ch.get("silent_mode", 0) else 1
-            update_channel_setting(cid, "silent_mode", new_val)
-            status = "🔇 চালু" if new_val else "🔔 বন্ধ"
-            await q.answer(f"সাইলেন্ট মোড {status}", show_alert=True)
+        if not ch:
+            await q.edit_message_text("❌ চ্যানেল পাওয়া যায়নি।", reply_markup=kb_back_main())
+            return
+        new_val = 0 if ch.get("silent_mode", 0) else 1
+        update_channel_setting(cid, "silent_mode", new_val)
+        status = "🔇 চালু" if new_val else "🔔 বন্ধ"
+        await _ans(f"সাইলেন্ট মোড {status}", show_alert=True)
             
         # Render sub-menu directly
-        ch = get_channel(cid)
+        ch = get_channel(cid) or ch
         status = "✅ চালু" if ch.get("auto_accept", 1) else "⏸️ বন্ধ"
         delay_m = ch.get("delay_seconds", 0) // 60
         silent_status = "🔇 হ্যাঁ" if ch.get("silent_mode", 0) else "🔔 না"
@@ -2130,14 +2242,16 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if data.startswith("ch:toggle_msg1:"):
         cid = int(data.split(":")[-1])
         ch = get_channel(cid)
-        if ch:
-            new_val = 0 if ch.get("request_msg_enabled", 0) else 1
-            update_channel_setting(cid, "request_msg_enabled", new_val)
-            status = "🟢 চালু করা হয়েছে" if new_val else "🔴 বন্ধ করা হয়েছে"
-            await q.answer(f"তাৎক্ষণিক মেসেজ ১ {status}", show_alert=True)
+        if not ch:
+            await q.edit_message_text("❌ চ্যানেল পাওয়া যায়নি।", reply_markup=kb_back_main())
+            return
+        new_val = 0 if ch.get("request_msg_enabled", 0) else 1
+        update_channel_setting(cid, "request_msg_enabled", new_val)
+        status = "🟢 চালু করা হয়েছে" if new_val else "🔴 বন্ধ করা হয়েছে"
+        await _ans(f"তাৎক্ষণিক মেসেজ ১ {status}", show_alert=True)
             
         # Render sub-menu directly
-        ch = get_channel(cid)
+        ch = get_channel(cid) or ch
         status = "🟢 সচল" if ch.get("request_msg_enabled", 0) else "🔴 অচল"
         msg_text = ch.get("request_msg") or DEFAULT_REQUEST_MSG
         photo_status = "🖼️ ফটো সেট করা আছে" if ch.get("request_photo") else "❌ ফটো সেট করা নেই"
@@ -2150,15 +2264,15 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 btns = []
         btn_count = len(btns)
         
-        text = (
+        header = (
             f"💬 <b>তাৎক্ষণিক মেসেজ (Message 1) সেটিংস</b>\n\n"
             f"📡 চ্যানেল: <b>{esc(ch['title'])}</b>\n"
             f"📊 অবস্থা: {status}\n"
             f"📷 মিডিয়া: {photo_status}\n"
             f"🔗 কাস্টম বাটন সংখ্যা: {btn_count} টি\n\n"
-            f"💬 <b>মেসেজ প্রিভিউ:</b>\n{msg_text}"
+            f"💬 <b>মেসেজ প্রিভিউ:</b>\n"
         )
-        await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb_channel_msg1(cid))
+        await _safe_edit_preview(q, header, msg_text, kb_channel_msg1(cid))
         return
 
     if data.startswith("ch:set_delay:"):
@@ -2211,11 +2325,15 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     if data.startswith("ch:clear_msg1_btn:"):
         cid = int(data.split(":")[-1])
+        ch = get_channel(cid)
+        if not ch:
+            await q.edit_message_text("❌ চ্যানেল পাওয়া যায়নি।", reply_markup=kb_back_main())
+            return
         update_channel_setting(cid, "request_buttons", [])
-        await q.answer("🗑️ তাৎক্ষণিক মেসেজ ১ এর সব কাস্টম বাটন মুছে ফেলা হয়েছে", show_alert=True)
+        await _ans("🗑️ তাৎক্ষণিক মেসেজ ১ এর সব কাস্টম বাটন মুছে ফেলা হয়েছে", show_alert=True)
         
         # Render sub-menu directly
-        ch = get_channel(cid)
+        ch = get_channel(cid) or ch
         status = "🟢 সচল" if ch.get("request_msg_enabled", 0) else "🔴 অচল"
         msg_text = ch.get("request_msg") or DEFAULT_REQUEST_MSG
         photo_status = "🖼️ ফটো সেট করা আছে" if ch.get("request_photo") else "❌ ফটো সেট করা নেই"
@@ -2228,15 +2346,15 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 btns = []
         btn_count = len(btns)
         
-        text = (
+        header = (
             f"💬 <b>তাৎক্ষণিক মেসেজ (Message 1) সেটিংস</b>\n\n"
             f"📡 চ্যানেল: <b>{esc(ch['title'])}</b>\n"
             f"📊 অবস্থা: {status}\n"
             f"📷 মিডিয়া: {photo_status}\n"
             f"🔗 কাস্টম বাটন সংখ্যা: {btn_count} টি\n\n"
-            f"💬 <b>মেসেজ প্রিভিউ:</b>\n{msg_text}"
+            f"💬 <b>মেসেজ প্রিভিউ:</b>\n"
         )
-        await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb_channel_msg1(cid))
+        await _safe_edit_preview(q, header, msg_text, kb_channel_msg1(cid))
         return
 
     if data.startswith("ch:set_msg2_text:"):
@@ -2277,11 +2395,15 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     if data.startswith("ch:clear_msg2_btn:"):
         cid = int(data.split(":")[-1])
+        ch = get_channel(cid)
+        if not ch:
+            await q.edit_message_text("❌ চ্যানেল পাওয়া যায়নি।", reply_markup=kb_back_main())
+            return
         update_channel_setting(cid, "welcome_buttons", [])
-        await q.answer("🗑️ স্বাগতম মেসেজ ২ এর সব কাস্টম বাটন মুছে ফেলা হয়েছে", show_alert=True)
+        await _ans("🗑️ স্বাগতম মেসেজ ২ এর সব কাস্টম বাটন মুছে ফেলা হয়েছে", show_alert=True)
         
         # Render sub-menu directly
-        ch = get_channel(cid)
+        ch = get_channel(cid) or ch
         msg_text = ch.get("welcome_msg") or DEFAULT_WELCOME
         photo_status = "🖼️ ফটো সেট করা আছে" if ch.get("welcome_photo") else "❌ ফটো সেট করা নেই"
         link = ch.get("invite_link") or "সেট করা নেই"
@@ -2294,24 +2416,24 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 btns = []
         btn_count = len(btns)
         
-        text = (
+        header = (
             f"🎉 <b>অনুমোদন মেসেজ (Message 2) সেটিংস</b>\n\n"
             f"📡 চ্যানেল: <b>{esc(ch['title'])}</b>\n"
-            f"🔗 ইনভাইট লিংক: {link}\n"
+            f"🔗 ইনভাইট লিংক: {esc(link)}\n"
             f"📷 মিডিয়া: {photo_status}\n"
             f"🔗 কাস্টম বাটন সংখ্যা: {btn_count} টি\n\n"
-            f"💬 <b>মেসেজ প্রিভিউ:</b>\n{msg_text}"
+            f"💬 <b>মেসেজ প্রিভিউ:</b>\n"
         )
-        await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb_channel_msg2(cid))
+        await _safe_edit_preview(q, header, msg_text, kb_channel_msg2(cid))
         return
 
     if data.startswith("ch:newlink:"):
         cid = int(data.split(":")[-1])
         ch = get_channel(cid)
         if not ch:
-            await q.answer("চ্যানেল পাওয়া যায়নি", show_alert=True); return
+            await _ans("চ্যানেল পাওয়া যায়নি", show_alert=True); return
         ok, res = await relink_channel(ctx.bot, ch)
-        await q.answer("✅ নতুন লিংক তৈরি হয়েছে" if ok else "❌ ব্যর্থ", show_alert=not ok)
+        await _ans("✅ নতুন লিংক তৈরি হয়েছে" if ok else "❌ ব্যর্থ", show_alert=not ok)
         if ok:
             await q.edit_message_text(f"✅ <b>নতুন ইনভাইট লিংক:</b>\n{esc(res)}\n\n📌 ইউজারদের এই লিংক দিন।",
                                       parse_mode=ParseMode.HTML, reply_markup=kb_channel_manage(cid))
@@ -2362,18 +2484,25 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         cid = int(data.split(":")[-1])
         ch = get_channel(cid)
         s = get_stats(cid)
-        title = (ch["title"] if ch else str(cid)) + " — স্ট্যাটস"
+        title = ((ch.get("title") if ch else None) or str(cid)) + " — স্ট্যাটস"
         text = format_stats_text(title, s)
         await q.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb_stats(cid))
         return
 
     if data.startswith("stats:export:"):
         cid = int(data.split(":")[-1])
-        with get_db() as conn:
-            rows = conn.execute(
-                "SELECT * FROM join_requests WHERE channel_id=? ORDER BY requested_at DESC",
-                (cid,),
-            ).fetchall()
+        rows = None
+        if USING_MONGO:
+            try:
+                rows = list(requests_col.find({"channel_id": cid}, {"_id": 0}).sort("requested_at", -1))
+            except Exception as e:
+                logger.error(f"stats:export mongo error: {e}")
+        if rows is None:
+            with get_db() as conn:
+                rows = [dict(r) for r in conn.execute(
+                    "SELECT * FROM join_requests WHERE channel_id=? ORDER BY requested_at DESC",
+                    (cid,),
+                ).fetchall()]
         def _cell(v):
             # Excel/Sheets ফর্মুলা ইনজেকশন ঠেকাতে = + - @ দিয়ে শুরু হলে ' বসানো
             v = "" if v is None else str(v)
@@ -2382,13 +2511,13 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         w = csv.writer(sio)
         w.writerow(["user_id", "username", "full_name", "requested_at", "accepted_at", "status"])
         for r in rows:
-            w.writerow([_cell(r["user_id"]), _cell(r["username"]), _cell(r["full_name"]),
-                        _cell(r["requested_at"]), _cell(r["accepted_at"]), _cell(r["status"])])
+            w.writerow([_cell(r.get("user_id")), _cell(r.get("username")), _cell(r.get("full_name")),
+                        _cell(r.get("requested_at")), _cell(r.get("accepted_at")), _cell(r.get("status"))])
         csv_data = sio.getvalue().encode("utf-8-sig")
         bio = io.BytesIO(csv_data)
         bio.name = f"stats_{cid}.csv"
         await ctx.bot.send_document(chat_id=uid, document=bio, caption=f"📤 চ্যানেল {cid} এর স্ট্যাটস এক্সপোর্ট")
-        await q.answer("✅ CSV পাঠানো হয়েছে")
+        await _ans("✅ CSV পাঠানো হয়েছে")
         return
 
     # ── QUEUE ──
@@ -2399,16 +2528,17 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         else:
             lines = [f"⏳ <b>পেন্ডিং কিউ ({len(queue)}টি)</b>\n"]
             for item in queue[:20]:
-                dt = "✋ হোল্ডে" if is_held(item) else item["accept_after"].replace("T", " ")[:16]
-                name = esc(item["full_name"] or item["username"] or str(item["user_id"]))
+                dt = "✋ হোল্ডে" if is_held(item) else (item.get("accept_after") or "").replace("T", " ")[:16]
+                name = esc(item.get("full_name") or item.get("username") or str(item.get("user_id", "")))
                 lines.append(f"• {name} → ⏰ {dt}")
             if len(queue) > 20:
                 lines.append(f"\n...এবং আরো {len(queue)-20}টি")
             text = "\n".join(lines)
         rows = []
         for ch in get_channels()[:5]:
+            title = ch.get("title") or str(ch["channel_id"])
             rows.append([InlineKeyboardButton(
-                f"📡 {ch['title'][:30]}",
+                f"📡 {title[:30]}",
                 callback_data=f"queue:channel:{ch['channel_id']}"
             )])
         rows.append([InlineKeyboardButton("🔙 মেনু", callback_data="menu:main")])
@@ -2425,8 +2555,8 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         else:
             lines = [f"⏳ <b>{esc(title)}</b> — পেন্ডিং ({len(queue)}টি)\n"]
             for item in queue[:20]:
-                dt = "✋ হোল্ডে" if is_held(item) else item["accept_after"].replace("T", " ")[:16]
-                name = esc(item["full_name"] or item["username"] or str(item["user_id"]))
+                dt = "✋ হোল্ডে" if is_held(item) else (item.get("accept_after") or "").replace("T", " ")[:16]
+                name = esc(item.get("full_name") or item.get("username") or str(item.get("user_id", "")))
                 lines.append(f"• {name} → {dt}")
             text = "\n".join(lines)
         rows_q = []
@@ -2439,6 +2569,7 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     # ── ADMINS ──
     if data == "menu:admins":
+        USER_STATES.pop(uid, None)
         await q.edit_message_text(
             "👮 <b>অ্যাডমিন ম্যানেজমেন্ট</b>\n\nবর্তমান অ্যাডমিনগুলো:",
             parse_mode=ParseMode.HTML,
@@ -2448,7 +2579,7 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     if data == "admin:add_guide":
         if not is_super_admin(uid):
-            await q.answer("⛔ শুধু সুপার-অ্যাডমিন এটি করতে পারবেন", show_alert=True)
+            await _ans("⛔ শুধু সুপার-অ্যাডমিন এটি করতে পারবেন", show_alert=True)
             return
         USER_STATES[uid] = {"action": "add_admin"}
         await q.edit_message_text(
@@ -2463,14 +2594,14 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     if data.startswith("admin:remove:"):
         if not is_super_admin(uid):
-            await q.answer("⛔ শুধু সুপার-অ্যাডমিন এটি করতে পারবেন", show_alert=True)
+            await _ans("⛔ শুধু সুপার-অ্যাডমিন এটি করতে পারবেন", show_alert=True)
             return
         target_id = int(data.split(":")[-1])
         if target_id in ADMIN_IDS:
-            await q.answer("⛔ super-admin সরানো যাবে না!", show_alert=True)
+            await _ans("⛔ super-admin সরানো যাবে না!", show_alert=True)
             return
         remove_admin(target_id)
-        await q.answer("✅ অ্যাডমিন সরানো হয়েছে", show_alert=True)
+        await _ans("✅ অ্যাডমিন সরানো হয়েছে", show_alert=True)
         await q.edit_message_text(
             "👮 <b>অ্যাডমিন ম্যানেজমেন্ট</b>\n\nবর্তমান অ্যাডমিনগুলো:",
             parse_mode=ParseMode.HTML,
@@ -2493,8 +2624,9 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     # ── BACKUP ──
     if data == "menu:backup":
         if not is_super_admin(uid):
-            await q.answer("⛔ শুধু সুপার-অ্যাডমিন এটি করতে পারবেন", show_alert=True)
+            await _ans("⛔ শুধু সুপার-অ্যাডমিন এটি করতে পারবেন", show_alert=True)
             return
+        USER_STATES.pop(uid, None)
         await q.edit_message_text(
             "💾 <b>ব্যাকআপ ও রিস্টোর</b>",
             parse_mode=ParseMode.HTML,
@@ -2504,9 +2636,9 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     if data == "backup:download":
         if not is_super_admin(uid):
-            await q.answer("⛔ শুধু সুপার-অ্যাডমিন এটি করতে পারবেন", show_alert=True)
+            await _ans("⛔ শুধু সুপার-অ্যাডমিন এটি করতে পারবেন", show_alert=True)
             return
-        await q.answer("⏳ ব্যাকআপ তৈরি হচ্ছে...")
+        await _ans("⏳ ব্যাকআপ তৈরি হচ্ছে...")
         path = make_backup()
         with open(path, "rb") as f:
             await ctx.bot.send_document(
@@ -2519,13 +2651,14 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     if data == "backup:restore_guide":
         if not is_super_admin(uid):
-            await q.answer("⛔ শুধু সুপার-অ্যাডমিন এটি করতে পারবেন", show_alert=True)
+            await _ans("⛔ শুধু সুপার-অ্যাডমিন এটি করতে পারবেন", show_alert=True)
             return
         USER_STATES[uid] = {"action": "restore_backup"}
+        ext_hint = ".json" if USING_MONGO else ".db"
         await q.edit_message_text(
             "📥 <b>ব্যাকআপ রিস্টোর</b>\n\n"
             "⚠️ <b>সতর্কতা:</b> এটি বর্তমান সব ডেটা মুছে নতুন ডেটা দিয়ে প্রতিস্থাপন করবে!\n\n"
-            "রিস্টোর করতে .db ব্যাকআপ ফাইলটি পাঠান।",
+            f"রিস্টোর করতে {ext_hint} ব্যাকআপ ফাইলটি পাঠান।",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ বাতিল", callback_data="menu:backup")]]),
         )
@@ -2544,7 +2677,7 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             f"⏳ পেন্ডিং কিউ: <b>{len(queue)}</b>\n"
             f"📊 মোট রিকুয়েস্ট: <b>{s['total']}</b>\n"
             f"✅ একসেপ্টেড: <b>{s['accepted']}</b>\n"
-            f"🗃️ DB আকার: <b>{Path(DB_PATH).stat().st_size // 1024} KB</b>\n"
+            f"🗃️ DB আকার: <b>{_db_size_label()}</b>\n"
             f"🕐 সময়: <b>{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</b>"
         )
         await q.edit_message_text(
@@ -2558,7 +2691,7 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 # ─── TEXT/DOCUMENT MESSAGE HANDLER (for multi-step state) ────────────────────
 async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     msg: Message = update.message
-    if not msg:
+    if not msg or not msg.from_user:
         return
     uid = msg.from_user.id
     if not is_admin(uid):
@@ -2576,6 +2709,9 @@ async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         text = msg.text.strip() if msg.text else ""
         if not text:
             await msg.reply_text("❌ সঠিক ক্যাটাগরি নাম দিন।")
+            return
+        if len(text.encode("utf-8")) > 40:
+            await msg.reply_text("❌ ক্যাটাগরির নাম অনেক বড় (সর্বোচ্চ ৪০ বাইট / ~১৩ বাংলা অক্ষর)। ছোট নাম দিন।")
             return
         update_channel_setting(cid, "category", text)
         USER_STATES.pop(uid, None)
@@ -2608,7 +2744,7 @@ async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         state["action"] = "post_wait_buttons"
         
         await msg.reply_text(
-            "🔗 **বাটনসমূহ যোগ করুন (ঐচ্ছিক)**\n\n"
+            "🔗 <b>বাটনসমূহ যোগ করুন (ঐচ্ছিক)</b>\n\n"
             "বাটন যোগ করতে নিচের ফরম্যাটে পাঠান (প্রতি লাইনে একটি বাটন):\n"
             "<code>বাটনের নাম | লিঙ্ক</code>\n\n"
             "যেমন:\n"
@@ -2629,11 +2765,11 @@ async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             lines = text_input.split("\n")
             for line in lines:
                 if "|" in line:
-                    parts = line.split("|")
+                    parts = line.split("|", 1)
                     btn_text = parts[0].strip()
                     btn_url = parts[1].strip()
-                    if btn_url.startswith("http://") or btn_url.startswith("https://") or btn_url.startswith("t.me/"):
-                        btns.append({"text": btn_text, "url": btn_url})
+                    if btn_text and (btn_url.startswith("http://") or btn_url.startswith("https://") or btn_url.startswith("t.me/")):
+                        btns.append({"text": btn_text, "url": _normalize_btn_url(btn_url)})
             
             if not btns and text_input.lower() != "skip":
                 await msg.reply_text(
@@ -2653,19 +2789,29 @@ async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         kb = InlineKeyboardMarkup(preview_btns) if preview_btns else None
         
         # Show post preview
-        if state.get("media_type") == "photo":
-            await msg.reply_photo(
-                photo=state["media_id"],
-                caption=f"📝 **পোস্টের প্রিভিউ:**\n\n{state['text']}",
-                parse_mode=ParseMode.HTML,
-                reply_markup=kb
-            )
-        else:
+        try:
+            if state.get("media_type") == "photo":
+                await msg.reply_photo(
+                    photo=state["media_id"],
+                    caption=f"📝 <b>পোস্টের প্রিভিউ:</b>\n\n{state['text']}",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=kb
+                )
+            else:
+                await msg.reply_text(
+                    text=f"📝 <b>পোস্টের প্রিভিউ:</b>\n\n{state['text']}",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=kb
+                )
+        except BadRequest as e:
+            state["action"] = "post_wait_content"
             await msg.reply_text(
-                text=f"📝 **পোস্টের প্রিভিউ:**\n\n{state['text']}",
+                f"❌ HTML ফরম্যাটিং বা বাটন ত্রুটি: <code>{esc(redact(e))}</code>\n\n"
+                "দয়া করে পোস্টের কনটেন্ট আবার পাঠান।",
                 parse_mode=ParseMode.HTML,
-                reply_markup=kb
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ বাতিল", callback_data="menu:broadcast")]]),
             )
+            return
             
         t_type = state.get("target_type")
         if t_type == "all":
@@ -2676,7 +2822,8 @@ async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             target_info = f"ক্যাটাগরি: {state.get('target_cat')}"
             
         await msg.reply_text(
-            f"⚠️ **টার্গেট: {target_info}**\n\nআপনি কি নিশ্চিতভাবে এই ব্রডকাস্ট পোস্টটি পাঠাতে চান?",
+            f"⚠️ <b>টার্গেট: {esc(target_info)}</b>\n\nআপনি কি নিশ্চিতভাবে এই ব্রডকাস্ট পোস্টটি পাঠাতে চান?",
+            parse_mode=ParseMode.HTML,
             reply_markup=kb_broadcast_confirm("post")
         )
         return
@@ -2692,7 +2839,7 @@ async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         state["action"] = "poll_wait_options"
         
         await msg.reply_text(
-            "📝 **পোলের অপশনগুলো পাঠান**\n\n"
+            "📝 <b>পোলের অপশনগুলো পাঠান</b>\n\n"
             "প্রতি লাইনে একটি করে অপশন লিখুন। সর্বনিম্ন ২টি এবং সর্বোচ্চ ১০টি অপশন দেওয়া যাবে।\n\n"
             "যেমন:\n"
             "<code>অসাধারণ\n"
@@ -2716,7 +2863,7 @@ async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         state["options"] = options
         state["action"] = "poll_confirm"
         
-        opt_text = "\n".join([f"🔹 {opt}" for opt in options])
+        opt_text = "\n".join([f"🔹 {esc(opt)}" for opt in options])
         t_type = state.get("target_type")
         if t_type == "all":
             target_info = "সব চ্যানেল"
@@ -2726,7 +2873,7 @@ async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             target_info = f"ক্যাটাগরি: {state.get('target_cat')}"
             
         await msg.reply_text(
-            f"📊 **পোলের প্রিভিউ:**\n\n"
+            f"📊 <b>পোলের প্রিভিউ:</b>\n\n"
             f"❓ প্রশ্ন: <b>{esc(state['question'])}</b>\n\n"
             f"📝 অপশনসমূহ:\n{opt_text}\n\n"
             f"🎯 টার্গেট: <b>{esc(target_info)}</b>",
@@ -2759,7 +2906,7 @@ async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             await msg.reply_text("❌ সঠিক Channel ID দিন। উদাহরণ: <code>-1001234567890</code>",
                                  parse_mode=ParseMode.HTML)
         except Exception as e:
-            await msg.reply_text(f"❌ ত্রুটি: {e}\n\nBot-কে চ্যানেলের admin করুন।")
+            await msg.reply_text(f"❌ ত্রুটি: {redact(e)}\n\nBot-কে চ্যানেলের admin করুন।")
         return
 
     # ── Set delay ──
@@ -2843,8 +2990,13 @@ async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         if not (url.startswith("http://") or url.startswith("https://") or url.startswith("t.me/")):
             await msg.reply_text("❌ লিংকটি অবশ্যই http://, https:// অথবা t.me/ দিয়ে শুরু হতে হবে। আবার পাঠান।")
             return
+        url = _normalize_btn_url(url)
         
         ch = get_channel(cid)
+        if not ch:
+            USER_STATES.pop(uid, None)
+            await msg.reply_text("❌ চ্যানেল পাওয়া যায়নি।", reply_markup=kb_back_main())
+            return
         btns = ch.get("request_buttons") or []
         if isinstance(btns, str):
             try:
@@ -2924,8 +3076,13 @@ async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         if not (url.startswith("http://") or url.startswith("https://") or url.startswith("t.me/")):
             await msg.reply_text("❌ লিংকটি অবশ্যই http://, https:// অথবা t.me/ দিয়ে শুরু হতে হবে। আবার পাঠান।")
             return
+        url = _normalize_btn_url(url)
         
         ch = get_channel(cid)
+        if not ch:
+            USER_STATES.pop(uid, None)
+            await msg.reply_text("❌ চ্যানেল পাওয়া যায়নি।", reply_markup=kb_back_main())
+            return
         btns = ch.get("welcome_buttons") or []
         if isinstance(btns, str):
             try:
@@ -2983,9 +3140,10 @@ async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             USER_STATES.pop(uid, None)
             return
         fname = (msg.document.file_name or "") if msg.document else ""
+        expected_ext = ".json" if USING_MONGO else ".db"
         if msg.document and (msg.document.file_size or 0) > MAX_RESTORE_BYTES:
             await msg.reply_text("❌ ফাইল অনেক বড় (সর্বোচ্চ ২০ MB)।")
-        elif msg.document and (fname.endswith(".db") or fname.endswith(".json")):
+        elif msg.document and fname.endswith(expected_ext):
             await msg.reply_text(
                 "⚠️ আপনি কি নিশ্চিতভাবে রিস্টোর করতে চান? বর্তমান ডেটা মুছে যাবে!",
                 reply_markup=InlineKeyboardMarkup([
@@ -2995,7 +3153,7 @@ async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             )
             USER_STATES[uid] = {"action": "restore_confirm", "file_id": msg.document.file_id, "file_name": fname}
         else:
-            await msg.reply_text("❌ .db অথবা .json ফাইল পাঠান।")
+            await msg.reply_text(f"❌ বর্তমান ডাটাবেসের জন্য {expected_ext} ব্যাকআপ ফাইল পাঠান।")
         return
 
     if action == "restore_confirm":
@@ -3006,10 +3164,13 @@ async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 # ─── CONFIRM RESTORE CALLBACK ─────────────────────────────────────────────────
 async def handle_restore_confirm(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
-    await q.answer()
+    if not q or not q.from_user:
+        return
     uid = q.from_user.id
     if not is_super_admin(uid):
+        await q.answer("⛔ শুধু সুপার-অ্যাডমিন এটি করতে পারবেন", show_alert=True)
         return
+    await q.answer()
     state = USER_STATES.get(uid, {})
     file_id = state.get("file_id")
     if not file_id:
@@ -3092,27 +3253,88 @@ async def auto_backup_job(bot: Bot):
     try:
         path = make_backup()
         for admin_id in ADMIN_IDS:
-            with open(path, "rb") as f:
-                await bot.send_document(
-                    chat_id=admin_id,
-                    document=f,
-                    filename=os.path.basename(path),
-                    caption=f"🔄 <b>স্বয়ংক্রিয় ব্যাকআপ</b>\n🕐 {datetime.now().strftime('%Y-%m-%d %H:%M')}",
-                    parse_mode=ParseMode.HTML,
-                )
+            try:
+                with open(path, "rb") as f:
+                    await bot.send_document(
+                        chat_id=admin_id,
+                        document=f,
+                        filename=os.path.basename(path),
+                        caption=f"🔄 <b>স্বয়ংক্রিয় ব্যাকআপ</b>\n🕐 {datetime.now().strftime('%Y-%m-%d %H:%M')}",
+                        parse_mode=ParseMode.HTML,
+                    )
+            except Exception as send_err:
+                logger.warning(f"auto_backup_job send failed [{admin_id}]: {redact(send_err)}")
     except Exception as e:
-        logger.error(f"auto_backup_job: {e}")
+        logger.error(f"auto_backup_job: {redact(e)}")
+
+
+def _ensure_event_loop() -> asyncio.AbstractEventLoop:
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    try:
+        loop = asyncio.get_event_loop_policy().get_event_loop()
+        if not loop.is_closed():
+            return loop
+    except RuntimeError:
+        pass
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    return loop
 
 
 # ─── MAIN ─────────────────────────────────────────────────────────────────────
 def main():
-    if not BOT_TOKEN:
-        logger.error("❌ APPROVE_BOT_TOKEN, TELEGRAM_TOKEN, or BOT_TOKEN is not set in environment variables! Approve Bot cannot start.")
-        return
+    token = BOT_TOKEN or os.getenv("APPROVE_BOT_TOKEN")
+    if not token:
+        logger.error("❌ APPROVE_BOT_TOKEN is not set in environment variables! Approve Bot cannot start.")
+        return False
+    _ensure_event_loop()
     Path(BACKUP_DIR).mkdir(exist_ok=True)
     init_db()
 
-    app = Application.builder().token(BOT_TOKEN).build()
+    scheduler: Optional[AsyncIOScheduler] = None
+
+    async def _post_init(application: Application):
+        nonlocal scheduler
+        scheduler = AsyncIOScheduler(event_loop=asyncio.get_running_loop(), timezone="UTC")
+        scheduler.add_job(
+            process_due_queue,
+            "interval",
+            seconds=30,
+            args=[application],
+            id="process_queue",
+        )
+        scheduler.add_job(
+            auto_backup_job,
+            "interval",
+            hours=AUTO_BACKUP_HOURS,
+            args=[application.bot],
+            id="auto_backup",
+        )
+        scheduler.add_job(
+            heal_missing_links,
+            "date",
+            run_date=datetime.utcnow() + timedelta(seconds=15),
+            args=[application.bot],
+            id="heal_links",
+        )
+        scheduler.start()
+        logger.info("Scheduler started ✓")
+
+    async def _post_stop(application: Application):
+        nonlocal scheduler
+        if scheduler and scheduler.running:
+            scheduler.shutdown(wait=False)
+
+    app = (
+        Application.builder()
+        .token(token)
+        .post_init(_post_init)
+        .post_stop(_post_stop)
+        .build()
+    )
 
     # Handlers
     app.add_handler(CommandHandler("start",  cmd_start))
@@ -3134,38 +3356,29 @@ def main():
 
     app.add_error_handler(error_handler)
 
-    # Scheduler
-    scheduler = AsyncIOScheduler(timezone="UTC")
-    scheduler.add_job(
-        process_due_queue,
-        "interval",
-        seconds=30,
-        args=[app],
-        id="process_queue",
-    )
-    scheduler.add_job(
-        auto_backup_job,
-        "interval",
-        hours=AUTO_BACKUP_HOURS,
-        args=[app.bot],
-        id="auto_backup",
-    )
-    scheduler.add_job(heal_missing_links, "date",
-                      run_date=datetime.utcnow() + timedelta(seconds=15), args=[app.bot], id="heal_links")
-    scheduler.start()
-    logger.info("Scheduler started ✓")
-
     logger.info("Bot starting... 🚀")
-    app.run_polling(drop_pending_updates=True, close_loop=False, stop_signals=None)
+    try:
+        app.run_polling(drop_pending_updates=True, close_loop=False, stop_signals=None)
+    finally:
+        if scheduler and scheduler.running:
+            scheduler.shutdown(wait=False)
+    return True
 
 
 def run_bot():
-    try:
-        loop = asyncio.get_event_loop()
-    except RuntimeError:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-    main()
+    while True:
+        try:
+            if main() is False:
+                return
+            return
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except InvalidToken as e:
+            logger.error(f"❌ Invalid APPROVE_BOT_TOKEN: {redact(e)}")
+            return
+        except Exception as e:
+            logger.error(f"❌ Approve Bot polling error, retrying in 10s: {redact(e)}")
+            time.sleep(10)
 
 
 if __name__ == "__main__":

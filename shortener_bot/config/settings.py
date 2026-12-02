@@ -30,6 +30,15 @@ class RenderConfig:
     panel_secret: Optional[str] = None
 
 
+def _parse_int(value: Optional[str], default: int) -> int:
+    if not value or not value.strip():
+        return default
+    try:
+        return int(value.strip())
+    except ValueError:
+        return default
+
+
 @dataclass
 class Settings:
     bot: BotConfig
@@ -41,9 +50,9 @@ class Settings:
     def from_env(cls) -> "Settings":
         return cls(
             bot=BotConfig(
-                token=os.environ.get("BOT_TOKEN", ""),
+                token=os.environ.get("SHORTENER_BOT_TOKEN") or os.environ.get("BOT_TOKEN", ""),
                 username=os.environ.get("BOT_USERNAME", ""),
-                main_admin_id=int(os.environ.get("MAIN_ADMIN_ID", "0")),
+                main_admin_id=_parse_int(os.environ.get("MAIN_ADMIN_ID"), 0),
             ),
             database=DatabaseConfig(
                 mongo_url=os.environ.get("MONGO_URL", ""),
@@ -53,7 +62,7 @@ class Settings:
             ),
             render=RenderConfig(
                 webhook_url=os.environ.get("WEBHOOK_URL"),
-                port=int(os.environ.get("PORT", "10000")),
+                port=_parse_int(os.environ.get("PORT"), 10000),
                 panel_secret=os.environ.get("PANEL_SECRET"),
             ),
         )

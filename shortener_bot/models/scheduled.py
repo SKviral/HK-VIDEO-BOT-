@@ -4,6 +4,29 @@ import uuid
 from shortener_bot.models.database import db
 
 
+def _normalize_scheduled_at(scheduled_at: Any, default_iso: str) -> str:
+    if scheduled_at is None:
+        return default_iso
+    if isinstance(scheduled_at, datetime):
+        dt = scheduled_at.astimezone().replace(tzinfo=None) if scheduled_at.tzinfo is not None else scheduled_at
+        return dt.isoformat()
+    raw = str(scheduled_at).strip()
+    if not raw:
+        return default_iso
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            dt = dt.astimezone().replace(tzinfo=None)
+        return dt.isoformat()
+    except ValueError:
+        for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"):
+            try:
+                return datetime.strptime(raw, fmt).isoformat()
+            except ValueError:
+                continue
+        return raw
+
+
 class ScheduledPostModel:
     @staticmethod
     def create(
@@ -16,6 +39,8 @@ class ScheduledPostModel:
         scheduled_at: str = None,
     ) -> str:
         sched_id = uuid.uuid4().hex[:10]
+        now = datetime.now().isoformat()
+        sched_time = _normalize_scheduled_at(scheduled_at, now)
         doc = {
             "sched_id": sched_id,
             "admin_id": str(admin_id),
@@ -24,9 +49,9 @@ class ScheduledPostModel:
             "d_link": d_link,
             "s_link": s_link,
             "category_id": category_id,
-            "scheduled_at": scheduled_at or datetime.now().isoformat(),
+            "scheduled_at": sched_time,
             "status": "pending",
-            "created_at": datetime.now().isoformat(),
+            "created_at": now,
         }
         db.scheduled_posts.insert_one(doc)
         return sched_id
@@ -41,6 +66,8 @@ class ScheduledPostModel:
 
     @staticmethod
     def get_all(limit: int = 50) -> List[Dict[str, Any]]:
+        if limit <= 0:
+            return []
         return list(db.scheduled_posts.find().sort("scheduled_at", -1).limit(limit))
 
     @staticmethod
