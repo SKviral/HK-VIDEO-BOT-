@@ -1,0 +1,22 @@
+# লগ, ব্যাকআপ ও ডেটাবেস — এগুলোতে টোকেন/ইউজারের তথ্য থাকতে পারে
+*.log
+nohup.out
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+backups/
+backup.json
+backup_*
+restore_*
+*.bak
+__pycache__/
+*.pyc
+*.pyo
+venv/
+.venv/
+.env
+.env.*
+!.env.example
