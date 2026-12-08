@@ -8,10 +8,11 @@
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-database-compat.js"></script>
-    <script src="https://sad.adsgram.ai/js/sad.min.js"></script>
+    <script id="adsgram-sdk" src="https://sad.adsgram.ai/js/sad.min.js" async></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://wsrv.nl" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
     <style>
@@ -200,6 +201,7 @@
             width: 57%;
             height: 100%;
             object-fit: cover;
+            background: linear-gradient(135deg, #1f1726, #121212);
         }
 
         .thumb-collage .side-imgs {
@@ -216,6 +218,7 @@
             flex: 1;
             object-fit: cover;
             width: 100%;
+            background: linear-gradient(135deg, #1b1522, #141414);
         }
 
         .thumb-collage::after {
@@ -977,12 +980,39 @@
             height: 30px;
             border-radius: 4px;
             object-fit: cover;
+            background: linear-gradient(135deg, #1f1726, #141414);
+            flex-shrink: 0;
         }
         .unlocked-video-title {
             font-size: 12px;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
+        }
+        .feed-load-more-wrap {
+            display: none;
+            text-align: center;
+            padding: 18px 16px 26px;
+        }
+        .btn-load-more {
+            background: var(--card2);
+            color: var(--text);
+            border: 1px solid var(--border2);
+            padding: 10px 24px;
+            border-radius: 22px;
+            cursor: pointer;
+            font-size: 13.5px;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            transition: all 0.2s ease;
+            font-family: 'Noto Sans Bengali', 'Inter', sans-serif;
+        }
+        .btn-load-more:hover, .btn-load-more:active {
+            background: var(--primary);
+            border-color: var(--primary);
+            color: #fff;
         }
     </style>
 </head>
@@ -1031,6 +1061,11 @@
         <i class="fa-regular fa-film"></i>
         ভিডিও লোড হচ্ছে...
     </div>
+</div>
+<div class="feed-load-more-wrap" id="feed-load-more-wrap">
+    <button type="button" class="btn-load-more" id="feed-load-more-btn" onclick="loadMoreFeed()">
+        <i class="fa-solid fa-angles-down"></i> আরও ভিডিও দেখুন
+    </button>
 </div>
 
 <!-- ─── BOTTOM NAV ─── -->
@@ -1178,6 +1213,7 @@
     let idleTimeout = null, idleAdInterval = 0, idleAdsgramId = "", idleAdsgramController = null;
     let dlAdsgramId = "", dlAdsgramController = null, directAdUrl = "";
     let adInProgress = false;
+    let adsgramBoundId = "", repeatAdsgramBoundId = "", idleAdsgramBoundId = "", dlAdsgramBoundId = "";
 
     function safeInitAdsgram(blockId) {
         if (!blockId || typeof blockId !== 'string') return null;
@@ -1194,6 +1230,35 @@
             return null;
         }
     }
+
+    function ensureAdsgramControllers() {
+        if (!window.Adsgram) return;
+        if (adsgramId && (!adsgramController || adsgramBoundId !== adsgramId)) {
+            adsgramController = safeInitAdsgram(adsgramId);
+            adsgramBoundId = adsgramController ? adsgramId : "";
+        }
+        if (repeatAdsgramId && (!repeatAdsgramController || repeatAdsgramBoundId !== repeatAdsgramId)) {
+            repeatAdsgramController = safeInitAdsgram(repeatAdsgramId);
+            repeatAdsgramBoundId = repeatAdsgramController ? repeatAdsgramId : "";
+        }
+        if (idleAdsgramId && (!idleAdsgramController || idleAdsgramBoundId !== idleAdsgramId)) {
+            idleAdsgramController = safeInitAdsgram(idleAdsgramId);
+            idleAdsgramBoundId = idleAdsgramController ? idleAdsgramId : "";
+        }
+        if (dlAdsgramId && (!dlAdsgramController || dlAdsgramBoundId !== dlAdsgramId)) {
+            dlAdsgramController = safeInitAdsgram(dlAdsgramId);
+            dlAdsgramBoundId = dlAdsgramController ? dlAdsgramId : "";
+        }
+    }
+
+    const _adsgramSdkEl = document.getElementById('adsgram-sdk');
+    if (_adsgramSdkEl) {
+        _adsgramSdkEl.addEventListener('load', () => {
+            ensureAdsgramControllers();
+            resetIdleTimer();
+        });
+    }
+    window.addEventListener('load', ensureAdsgramControllers);
 
     let repeatAdDelay = 0;
     let adInterval = 15; // default to 15s to prevent rate limit
@@ -1431,13 +1496,17 @@
 
         directAdUrl = safeUrl(data.directAdUrl);
 
-        if (data.adsgramId && data.adsgramId !== adsgramId) {
-            adsgramId = data.adsgramId;
-            adsgramController = safeInitAdsgram(adsgramId);
+        const nextAdsgramId = String(data.adsgramId || '').trim();
+        if (nextAdsgramId !== adsgramId) {
+            adsgramId = nextAdsgramId;
+            adsgramController = null;
+            adsgramBoundId = "";
         }
-        if (data.repeatAdsgramId && data.repeatAdsgramId !== repeatAdsgramId) {
-            repeatAdsgramId = data.repeatAdsgramId;
-            repeatAdsgramController = safeInitAdsgram(repeatAdsgramId);
+        const nextRepeatAdsgramId = String(data.repeatAdsgramId || '').trim();
+        if (nextRepeatAdsgramId !== repeatAdsgramId) {
+            repeatAdsgramId = nextRepeatAdsgramId;
+            repeatAdsgramController = null;
+            repeatAdsgramBoundId = "";
         }
         const cleanMonetagZone = String(data.monetagZone || '').trim();
         if (cleanMonetagZone && /^[A-Za-z0-9_-]+$/.test(cleanMonetagZone) && cleanMonetagZone !== monetagZone) {
@@ -1451,14 +1520,19 @@
             document.head.appendChild(s);
         }
         idleAdInterval = parseInt(data.idleAdInterval, 10) || 0;
-        if(data.idleAdsgramId && data.idleAdsgramId !== idleAdsgramId) {
-            idleAdsgramId = data.idleAdsgramId;
-            idleAdsgramController = safeInitAdsgram(idleAdsgramId);
+        const nextIdleAdsgramId = String(data.idleAdsgramId || '').trim();
+        if (nextIdleAdsgramId !== idleAdsgramId) {
+            idleAdsgramId = nextIdleAdsgramId;
+            idleAdsgramController = null;
+            idleAdsgramBoundId = "";
         }
-        if(data.dlAdsgramId && data.dlAdsgramId !== dlAdsgramId) {
-            dlAdsgramId = data.dlAdsgramId;
-            dlAdsgramController = safeInitAdsgram(dlAdsgramId);
+        const nextDlAdsgramId = String(data.dlAdsgramId || '').trim();
+        if (nextDlAdsgramId !== dlAdsgramId) {
+            dlAdsgramId = nextDlAdsgramId;
+            dlAdsgramController = null;
+            dlAdsgramBoundId = "";
         }
+        ensureAdsgramControllers();
         resetIdleTimer();
     }, err => console.error("Settings load error:", err));
 
@@ -1470,119 +1544,267 @@
         }
     });
 
+    // ─── Thumbnail CDN Rescue (wsrv.nl WebP Proxy) & Viewport Stall Protection ───
+    const FALLBACK_THUMB_MAIN = 'https://images.unsplash.com/photo-1611162617213-7d7a39e9b1d7?w=400';
+    const FALLBACK_THUMB_SIDE1 = 'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=200';
+    const FALLBACK_THUMB_SIDE2 = 'https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?w=200';
+    const TRANSPARENT_PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+    const THUMB_STALL_MS = 4500;
+
+    function buildWsrvUrl(rawUrl, width) {
+        const clean = safeUrl(rawUrl);
+        if (!clean) return '';
+        if (/^https?:\/\/wsrv\.nl\//i.test(clean)) return clean;
+        const w = parseInt(width, 10) || 640;
+        return `https://wsrv.nl/?url=${encodeURIComponent(clean)}&w=${w}&q=78&output=webp`;
+    }
+
+    function clearThumbTimer(img) {
+        if (img && img._stallTimer) {
+            clearTimeout(img._stallTimer);
+            img._stallTimer = null;
+        }
+    }
+
+    function armThumbStallTimer(img, delayMs) {
+        clearThumbTimer(img);
+        img._stallTimer = setTimeout(() => {
+            img._stallTimer = null;
+            if (!img || !img.isConnected) return;
+            if (!img.complete || img.naturalWidth === 0) {
+                advanceThumbFallback(img);
+            }
+        }, delayMs);
+    }
+
+    const thumbViewportObserver = (typeof IntersectionObserver !== 'undefined')
+        ? new IntersectionObserver((entries) => {
+            entries.forEach(entry => {
+                if (!entry.isIntersecting) return;
+                const img = entry.target;
+                if (!img || !img.isConnected) {
+                    thumbViewportObserver.unobserve(img);
+                    return;
+                }
+                if (img.complete && img.naturalWidth > 0) {
+                    clearThumbTimer(img);
+                    thumbViewportObserver.unobserve(img);
+                    return;
+                }
+                if (!img._stallTimer) {
+                    armThumbStallTimer(img, THUMB_STALL_MS);
+                }
+            });
+        }, { rootMargin: '50px 0px', threshold: 0.01 })
+        : null;
+
+    function advanceThumbFallback(img) {
+        if (!img || !img.isConnected) {
+            clearThumbTimer(img);
+            return;
+        }
+        clearThumbTimer(img);
+        const step = parseInt(img.getAttribute('data-fallback-step') || '0', 10) || 0;
+        const rawUrl = safeUrl(img.getAttribute('data-raw-src'));
+        const fallbackUrl = safeUrl(img.getAttribute('data-fallback-url'), FALLBACK_THUMB_MAIN);
+        const width = parseInt(img.getAttribute('data-thumb-w') || '640', 10) || 640;
+
+        if (step === 0) {
+            img.setAttribute('data-fallback-step', '1');
+            const proxyUrl = rawUrl ? buildWsrvUrl(rawUrl, width) : '';
+            if (proxyUrl && proxyUrl !== img.getAttribute('src')) {
+                img.src = proxyUrl;
+                armThumbStallTimer(img, 6000);
+                return;
+            }
+        }
+        if (step <= 1) {
+            img.setAttribute('data-fallback-step', '2');
+            if (fallbackUrl && fallbackUrl !== rawUrl && fallbackUrl !== img.getAttribute('src')) {
+                img.src = fallbackUrl;
+                armThumbStallTimer(img, 6000);
+                return;
+            }
+        }
+        img.setAttribute('data-fallback-step', '3');
+        if (thumbViewportObserver) thumbViewportObserver.unobserve(img);
+        img.onerror = null;
+        img.onload = null;
+        img.src = TRANSPARENT_PIXEL;
+    }
+
+    function bindSmartThumb(img) {
+        if (!img) return;
+        clearThumbTimer(img);
+        img.onload = function () {
+            if (img.naturalWidth > 0) {
+                clearThumbTimer(img);
+                if (thumbViewportObserver) thumbViewportObserver.unobserve(img);
+            }
+        };
+        img.onerror = function () {
+            advanceThumbFallback(img);
+        };
+        if (img.complete) {
+            if (img.naturalWidth > 0) {
+                if (thumbViewportObserver) thumbViewportObserver.unobserve(img);
+                return;
+            }
+            if (img.getAttribute('src')) {
+                advanceThumbFallback(img);
+                return;
+            }
+        }
+        if (thumbViewportObserver) {
+            thumbViewportObserver.observe(img);
+        } else {
+            armThumbStallTimer(img, THUMB_STALL_MS);
+        }
+    }
+
+    function updateThumbIfChanged(img, desiredRawUrl, fallbackUrl, width) {
+        if (!img) return;
+        const cleanRaw = safeUrl(desiredRawUrl, fallbackUrl);
+        if (img.getAttribute('data-raw-src') === cleanRaw) return;
+        clearThumbTimer(img);
+        if (thumbViewportObserver) thumbViewportObserver.unobserve(img);
+        img.setAttribute('data-raw-src', cleanRaw);
+        img.setAttribute('data-fallback-url', fallbackUrl);
+        img.setAttribute('data-thumb-w', String(width));
+        img.setAttribute('data-fallback-step', '0');
+        img.src = cleanRaw;
+        bindSmartThumb(img);
+    }
+
+    function isValidFirebaseKey(k) {
+        return typeof k === 'string' && k.length > 0 && k.length <= 256 && !/[.#$\[\]\/]/.test(k);
+    }
+
     let targetVideoId = new URLSearchParams(window.location.search).get('v') || window.Telegram?.WebApp?.initDataUnsafe?.start_param;
+    let isDeepLinkVideo = false;
     if (targetVideoId && targetVideoId.startsWith('dl_unprotect_')) {
         let unprotectKey = targetVideoId.replace('dl_unprotect_', '');
         // শুধু অক্ষর-সংখ্যা অনুমোদিত (DOM XSS ফিক্স) — সার্ভারের _KEY_RE-র সাথে মিল রাখা
         if (/^[A-Za-z0-9]{1,32}$/.test(unprotectKey)) {
             setTimeout(() => showDownloadUnlockModal(unprotectKey), 600);
         }
+    } else if (targetVideoId && isValidFirebaseKey(targetVideoId)) {
+        isDeepLinkVideo = true;
     }
     let scrolledToTarget = false;
     let loadedCount = 0;
+
+    // ─── Newest-First Paginated Feed State ───
+    const FEED_PAGE = 30;
+    let feedLimit = FEED_PAGE;
+    let initialFeedLoaded = false;
+    let allVideosLoaded = false;
+    let hasMoreVideos = false;
+    let loadingMoreFeed = false;
+    let feedQuery = null;
+    let lastFeedItems = [];
+    let currentCategory = 'All';
+    let currentSearchQuery = '';
+    let activeTab = 'home';
+    let pendingFavoritesEmptyToast = false;
+    const videoDataCache = {};
+    const commentSigMap = {};
+    let pinnedTargetRef = null;
+    let pinnedTargetData = null;
+    let pinnedTargetSubscribed = false;
 
     loadUserState().catch(e => {
         console.error("Failed to load user state:", e);
     });
 
-    db.ref('videos').on('value', (snap) => {
-        if (!snap.exists() || snap.numChildren() === 0) {
-            loadedCount = 0;
-            list.innerHTML = '<div class="empty-state"><i class="fa-regular fa-film"></i> কোনো ভিডিও পাওয়া যায়নি</div>';
-        }
-    }, err => {
-        console.error("Videos load error:", err);
-        if (loadedCount === 0) {
-            list.innerHTML = '<div class="empty-state"><i class="fa-solid fa-triangle-exclamation"></i> ভিডিও লোড করা যায়নি। পুনরায় চেষ্টা করুন।</div>';
-        }
-    });
+    function buildFcButtonHtml(id, v) {
+        if (!v.fullCollectionUrl || String(v.fullCollectionUrl).trim() === "") return '';
+        const cleanFc = String(v.fullCollectionUrl).trim();
+        fcUrls[id] = cleanFc;
+        const reqAds = Math.max(0, parseInt(v.fullCollectionAds, 10) || 0);
+        const prog = getFcProgress(id);
+        const btnText = prog >= reqAds
+            ? '<i class="fa-solid fa-unlock"></i> Full Collection'
+            : `<i class="fa-solid fa-lock"></i> Unlock Full (${prog}/${reqAds})`;
+        const btnBg = prog >= reqAds
+            ? 'linear-gradient(135deg,#22c55e,#16a34a)'
+            : 'linear-gradient(135deg,#f59e0b,#f97316)';
+        return `<button class="btn-full-collection" id="fc-btn-${esc(id)}" style="background:${btnBg}" onclick="handleFC(${escJsAttr(id)},null,${reqAds})">${btnText}</button>`;
+    }
 
-    db.ref('videos').on('child_added', (snapshot) => {
-            const id = snapshot.key;
-            const v = snapshot.val();
-            if (!id || !v || typeof v !== 'object') return;
-            videoUrls[id] = v.url || '';
-            
-            const cat = String(v.category || 'Others');
-            videoCategoriesMap[id] = cat;
-            ensureCategoryButton(cat);
+    function buildCardActionsHtml(id, btnClass, btnBg, btnContent, fcHtml) {
+        const fcVisible = fcHtml !== '';
+        return `
+                <!-- Main Unlock Button + copy -->
+                <div class="card-actions" id="actions-main-${esc(id)}">
+                    <button class="${btnClass}" id="btn-${esc(id)}" style="background:${btnBg}" onclick="watchVideo(${escJsAttr(id)})">
+                        ${btnContent}
+                    </button>
+                    ${fcVisible ? '' : `<button class="copy-share-btn" onclick="copyLink(${escJsAttr(id)})" title="শেয়ার করুন"><i class="fa-solid fa-share-nodes"></i></button>`}
+                </div>
+                ${fcVisible ? `
+                <div class="card-actions" id="actions-fc-${esc(id)}" style="padding-top:0;">
+                    ${fcHtml}
+                    <button class="copy-share-btn" onclick="copyLink(${escJsAttr(id)})" title="শেয়ার করুন"><i class="fa-solid fa-share-nodes"></i></button>
+                </div>` : ''}`;
+    }
 
-            let commentCount = (v.comments && typeof v.comments === 'object') ? Object.keys(v.comments).length : 0;
+    function createVideoCardElement(id, v, isEager) {
+        const cat = String(v.category || 'Others');
+        const commentCount = (v.comments && typeof v.comments === 'object') ? Object.keys(v.comments).length : 0;
+        commentSigMap[id] = JSON.stringify(v.comments || null);
 
-            if(loadedCount === 0) list.innerHTML = '';
-            else {
-                const emp = list.querySelector('.empty-state');
-                if (emp) emp.remove();
-            }
-            const existingCard = document.getElementById('card-' + id);
-            if (existingCard) existingCard.remove();
-            loadedCount++;
+        const fcHtml = buildFcButtonHtml(id, v);
+        const thumbMain = safeUrl(v.thumb, FALLBACK_THUMB_MAIN);
+        const thumbSide1 = safeUrl(v.thumb2 || v.thumb, FALLBACK_THUMB_SIDE1);
+        const thumbSide2 = safeUrl(v.thumb3 || v.thumb, FALLBACK_THUMB_SIDE2);
 
-            let fcHtml = '';
-            let fcVisible = false;
+        const uploaderInitial = getInitials(v.uploaderName || 'V');
+        const viewCount = parseInt(v.views, 10) || 0;
+        const likeCount = parseInt(v.likes, 10) || 0;
 
-            if (v.fullCollectionUrl && String(v.fullCollectionUrl).trim() !== "") {
-                fcVisible = true;
-                fcUrls[id] = String(v.fullCollectionUrl).trim();
-                let reqAds = Math.max(0, parseInt(v.fullCollectionAds, 10) || 0);
-                let prog = getFcProgress(id);
-                let btnText = prog >= reqAds
-                    ? '<i class="fa-solid fa-unlock"></i> Full Collection'
-                    : `<i class="fa-solid fa-lock"></i> Unlock Full (${prog}/${reqAds})`;
-                let btnBg = prog >= reqAds
-                    ? 'linear-gradient(135deg,#22c55e,#16a34a)'
-                    : 'linear-gradient(135deg,#f59e0b,#f97316)';
-                fcHtml = `<button class="btn-full-collection" id="fc-btn-${esc(id)}" style="background:${btnBg}" onclick="handleFC(${escJsAttr(id)},null,${reqAds})">${btnText}</button>`;
-            }
+        const unlockAds = parseInt(v.watchAds, 10) || parseInt(v.fullCollectionAds, 10) || 3;
+        const unlockProg = getProgress(id);
+        const unlocked = isUnlocked(id, unlockAds);
 
-            // Thumb: use main + two side images, or fallback
-            const thumbMain = safeUrl(v.thumb, 'https://images.unsplash.com/photo-1611162617213-7d7a39e9b1d7?w=400');
-            const thumbSide1 = safeUrl(v.thumb2 || v.thumb, 'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=200');
-            const thumbSide2 = safeUrl(v.thumb3 || v.thumb, 'https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?w=200');
+        let btnContent = "";
+        let btnBg = "";
+        let btnClass = "btn-unlock";
 
-            const uploaderInitial = getInitials(v.uploaderName || 'V');
-            const viewCount = parseInt(v.views, 10) || 0;
-            const likeCount = parseInt(v.likes, 10) || 0;
-            const timeStr = timeAgo(v.timestamp);
-
-            const unlockAds = parseInt(v.watchAds, 10) || parseInt(v.fullCollectionAds, 10) || 3;
-            const unlockProg = getProgress(id);
-            const unlocked = isUnlocked(id, unlockAds);
-
-            let btnContent = "";
-            let btnBg = "";
-            let btnClass = "btn-unlock";
-
-            if (unlocked) {
-                if (isWithinCooldown(id)) {
-                    btnClass = "btn-unlock btn-unlocked";
-                    btnBg = 'linear-gradient(135deg,#22c55e,#16a34a)';
-                    btnContent = `<i class="fa-solid fa-play"></i> সরাসরি দেখুন (Direct Play)`;
-                } else {
-                    btnClass = "btn-unlock btn-repeat";
-                    btnBg = 'linear-gradient(135deg,#f59e0b,#f97316)';
-                    btnContent = `<i class="fa-solid fa-rotate-right"></i> পুনরায় দেখুন (Repeat Ad)`;
-                }
+        if (unlocked) {
+            if (isWithinCooldown(id)) {
+                btnClass = "btn-unlock btn-unlocked";
+                btnBg = 'linear-gradient(135deg,#22c55e,#16a34a)';
+                btnContent = `<i class="fa-solid fa-play"></i> সরাসরি দেখুন (Direct Play)`;
             } else {
-                if (unlockAds > 1) {
-                    btnContent = `<i class="fa-solid fa-lock"></i> UNLOCK — ${unlockProg}/${unlockAds} ADS`;
-                } else {
-                    btnContent = `<i class="fa-solid fa-lock"></i> UNLOCK — Full Ad দেখুন`;
-                }
+                btnClass = "btn-unlock btn-repeat";
+                btnBg = 'linear-gradient(135deg,#f59e0b,#f97316)';
+                btnContent = `<i class="fa-solid fa-rotate-right"></i> পুনরায় দেখুন (Repeat Ad)`;
             }
+        } else {
+            if (unlockAds > 1) {
+                btnContent = `<i class="fa-solid fa-lock"></i> UNLOCK — ${unlockProg}/${unlockAds} ADS`;
+            } else {
+                btnContent = `<i class="fa-solid fa-lock"></i> UNLOCK — Full Ad দেখুন`;
+            }
+        }
 
-            const titleText = String(v.title || 'Untitled');
+        const titleText = String(v.title || 'Untitled');
+        const imgLoadAttrs = isEager
+            ? 'loading="eager" fetchpriority="high" decoding="async" referrerpolicy="no-referrer"'
+            : 'loading="lazy" decoding="async" referrerpolicy="no-referrer"';
 
-            list.insertAdjacentHTML('afterbegin', `
+        const wrap = document.createElement('div');
+        wrap.innerHTML = `
             <div class="card" id="card-${esc(id)}" data-id="${esc(id)}" data-title="${esc(titleText.toLowerCase())}" data-category="${esc(cat)}" data-watch-ads="${unlockAds}" data-url="${esc(v.url || '')}">
                 
                 <!-- Collage Thumbnail -->
                 <div class="thumb-collage" onclick="watchVideo(${escJsAttr(id)})">
-                    <img class="main-img" src="${esc(thumbMain)}" id="img-${esc(id)}" draggable="false" alt="thumb">
+                    <img class="main-img" src="${esc(thumbMain)}" data-raw-src="${esc(thumbMain)}" data-fallback-url="${esc(FALLBACK_THUMB_MAIN)}" data-thumb-w="640" data-fallback-step="0" ${imgLoadAttrs} id="img-${esc(id)}" draggable="false" alt="thumb">
                     <div class="thumb-divider"></div>
                     <div class="side-imgs">
-                        <img class="side-img" src="${esc(thumbSide1)}" draggable="false" alt="">
-                        <img class="side-img" src="${esc(thumbSide2)}" draggable="false" alt="">
+                        <img class="side-img" src="${esc(thumbSide1)}" data-raw-src="${esc(thumbSide1)}" data-fallback-url="${esc(FALLBACK_THUMB_SIDE1)}" data-thumb-w="320" data-fallback-step="0" ${imgLoadAttrs} id="img-s1-${esc(id)}" draggable="false" alt="">
+                        <img class="side-img" src="${esc(thumbSide2)}" data-raw-src="${esc(thumbSide2)}" data-fallback-url="${esc(FALLBACK_THUMB_SIDE2)}" data-thumb-w="320" data-fallback-step="0" ${imgLoadAttrs} id="img-s2-${esc(id)}" draggable="false" alt="">
                     </div>
                     <button class="heart-btn ${getReact(id)==='like' ? 'liked' : ''}" id="heart-btn-${esc(id)}" onclick="event.stopPropagation(); handleReact(${escJsAttr(id)},'like')">
                         <i class="fa-${getReact(id)==='like' ? 'solid' : 'regular'} fa-heart"></i>
@@ -1624,77 +1846,78 @@
                     </button>
                 </div>
 
-                <!-- Main Unlock Button + copy -->
-                <div class="card-actions">
-                    <button class="${btnClass}" id="btn-${esc(id)}" style="background:${btnBg}" onclick="watchVideo(${escJsAttr(id)})">
-                        ${btnContent}
-                    </button>
-                    ${fcVisible ? '' : `<button class="copy-share-btn" onclick="copyLink(${escJsAttr(id)})" title="শেয়ার করুন"><i class="fa-solid fa-share-nodes"></i></button>`}
+                <div class="card-actions-group" id="actions-wrap-${esc(id)}">
+                    ${buildCardActionsHtml(id, btnClass, btnBg, btnContent, fcHtml)}
                 </div>
+            </div>`;
+        return wrap.firstElementChild;
+    }
 
-                ${fcVisible ? `
-                <div class="card-actions" style="padding-top:0;">
-                    ${fcHtml}
-                    <button class="copy-share-btn" onclick="copyLink(${escJsAttr(id)})" title="শেয়ার করুন"><i class="fa-solid fa-share-nodes"></i></button>
-                </div>` : ''}
-            </div>
-            `);
+    function updateVideoCardInPlace(id, v, cardEl) {
+        const newTitle = String(v.title || 'Untitled');
+        const newCat = String(v.category || 'Others');
+        const newWatchAds = parseInt(v.watchAds, 10) || parseInt(v.fullCollectionAds, 10) || 3;
+        const newUrl = String(v.url || '');
 
-        if (targetVideoId === id && !scrolledToTarget) {
-            scrolledToTarget = true;
-            setTimeout(() => {
-                const el = document.getElementById('card-'+id);
-                if(el) { el.scrollIntoView({behavior:'smooth', block:'center'}); }
-            }, 800);
+        if (cardEl.getAttribute('data-title') !== newTitle.toLowerCase()) cardEl.setAttribute('data-title', newTitle.toLowerCase());
+        if (cardEl.getAttribute('data-category') !== newCat) cardEl.setAttribute('data-category', newCat);
+        if (cardEl.getAttribute('data-watch-ads') !== String(newWatchAds)) cardEl.setAttribute('data-watch-ads', String(newWatchAds));
+        if (cardEl.getAttribute('data-url') !== newUrl) cardEl.setAttribute('data-url', newUrl);
+
+        const titleEl = document.getElementById('title-' + id);
+        if (titleEl && titleEl.textContent !== newTitle) titleEl.textContent = newTitle;
+
+        // Only touch <img> src if the underlying raw thumb URL in Firebase actually changed (zero flicker!)
+        updateThumbIfChanged(document.getElementById('img-' + id), v.thumb, FALLBACK_THUMB_MAIN, 640);
+        updateThumbIfChanged(document.getElementById('img-s1-' + id), v.thumb2 || v.thumb, FALLBACK_THUMB_SIDE1, 320);
+        updateThumbIfChanged(document.getElementById('img-s2-' + id), v.thumb3 || v.thumb, FALLBACK_THUMB_SIDE2, 320);
+
+        const viewCount = String(parseInt(v.views, 10) || 0);
+        const likeCount = String(parseInt(v.likes, 10) || 0);
+        const cCount = String((v.comments && typeof v.comments === 'object') ? Object.keys(v.comments).length : 0);
+
+        const viewsEl = document.getElementById('views-' + id);
+        if (viewsEl && viewsEl.textContent !== viewCount) viewsEl.textContent = viewCount;
+        const likesEl = document.getElementById('likes-' + id);
+        if (likesEl && likesEl.textContent !== likeCount) likesEl.textContent = likeCount;
+        const likeCountEl = document.getElementById('like-count-' + id);
+        if (likeCountEl && likeCountEl.textContent !== likeCount) likeCountEl.textContent = likeCount;
+        const commentsCountEl = document.getElementById('comments-count-' + id);
+        if (commentsCountEl && commentsCountEl.textContent !== cCount) commentsCountEl.textContent = cCount;
+
+        const nextCommentsSig = JSON.stringify(v.comments || null);
+        if (commentSigMap[id] !== nextCommentsSig) {
+            commentSigMap[id] = nextCommentsSig;
+            if (currentVideoForComment === id) renderComments(v.comments);
         }
-    });
 
-    db.ref('videos').on('child_changed', (snapshot) => {
-        const id = snapshot.key, v = snapshot.val();
-        if (!id || !v || typeof v !== 'object') return;
-        videoUrls[id] = v.url || '';
-        const cardEl = document.getElementById('card-' + id);
-        if (cardEl) {
-            const newTitle = String(v.title || 'Untitled');
-            const newCat = String(v.category || 'Others');
-            const newWatchAds = parseInt(v.watchAds, 10) || parseInt(v.fullCollectionAds, 10) || 3;
-            cardEl.setAttribute('data-title', newTitle.toLowerCase());
-            cardEl.setAttribute('data-category', newCat);
-            cardEl.setAttribute('data-watch-ads', String(newWatchAds));
-            cardEl.setAttribute('data-url', String(v.url || ''));
-            videoCategoriesMap[id] = newCat;
-            ensureCategoryButton(newCat);
-            const titleEl = document.getElementById('title-' + id);
-            if (titleEl) titleEl.textContent = newTitle;
-            const imgEl = document.getElementById('img-' + id);
-            if (imgEl && safeUrl(v.thumb)) imgEl.src = safeUrl(v.thumb);
-            refreshUnlockButton(id);
-        }
-        if(document.getElementById('views-'+id)) document.getElementById('views-'+id).innerText = parseInt(v.views, 10) || 0;
-        if(document.getElementById('likes-'+id)) document.getElementById('likes-'+id).innerText = parseInt(v.likes, 10) || 0;
-        if(document.getElementById('like-count-'+id)) document.getElementById('like-count-'+id).innerText = parseInt(v.likes, 10) || 0;
-        let cCount = (v.comments && typeof v.comments === 'object') ? Object.keys(v.comments).length : 0;
-        if(document.getElementById('comments-count-'+id)) document.getElementById('comments-count-'+id).innerText = cCount;
-        if(currentVideoForComment === id) renderComments(v.comments);
-
-        let fcBtn = document.getElementById('fc-btn-'+id);
-        if(fcBtn && v.fullCollectionUrl) {
+        const hasFcNow = Boolean(v.fullCollectionUrl && String(v.fullCollectionUrl).trim() !== "");
+        let fcBtn = document.getElementById('fc-btn-' + id);
+        if (hasFcNow && fcBtn) {
             fcUrls[id] = String(v.fullCollectionUrl).trim();
-            let reqAds = Math.max(0, parseInt(v.fullCollectionAds, 10) || 0);
-            let prog = getFcProgress(id);
-            if(prog>=reqAds) {
+            const reqAds = Math.max(0, parseInt(v.fullCollectionAds, 10) || 0);
+            const prog = getFcProgress(id);
+            if (prog >= reqAds) {
                 fcBtn.innerHTML = '<i class="fa-solid fa-unlock"></i> Full Collection';
                 fcBtn.style.background = 'linear-gradient(135deg,#22c55e,#16a34a)';
             } else {
                 fcBtn.innerHTML = `<i class="fa-solid fa-lock"></i> Unlock Full (${prog}/${reqAds})`;
                 fcBtn.style.background = 'linear-gradient(135deg,#f59e0b,#f97316)';
             }
-            fcBtn.onclick = function() { handleFC(id, null, reqAds); };
+            fcBtn.onclick = function () { handleFC(id, null, reqAds); };
+        } else if (hasFcNow !== Boolean(fcBtn)) {
+            if (!hasFcNow) delete fcUrls[id];
+            const actionsWrap = document.getElementById('actions-wrap-' + id);
+            if (actionsWrap && !adCooldowns[id]) {
+                const fcHtml = buildFcButtonHtml(id, v);
+                actionsWrap.innerHTML = buildCardActionsHtml(id, 'btn-unlock', '', '', fcHtml);
+            }
         }
-    });
 
-    db.ref('videos').on('child_removed', (snapshot) => {
-        const id = snapshot.key;
+        refreshUnlockButton(id);
+    }
+
+    function cleanupCardElement(id, cardEl) {
         if (adCooldowns[id]) {
             clearInterval(adCooldowns[id]);
             delete adCooldowns[id];
@@ -1702,9 +1925,214 @@
         delete videoUrls[id];
         delete fcUrls[id];
         delete videoCategoriesMap[id];
-        const el = document.getElementById('card-' + id);
-        if(el) el.remove();
-    });
+        delete videoDataCache[id];
+        delete commentSigMap[id];
+        if (cardEl) {
+            cardEl.querySelectorAll('img').forEach(img => {
+                clearThumbTimer(img);
+                if (thumbViewportObserver) thumbViewportObserver.unobserve(img);
+                img.onload = null;
+                img.onerror = null;
+            });
+            cardEl.remove();
+        }
+    }
+
+    const loadMoreWrap = document.getElementById('feed-load-more-wrap');
+    const loadMoreObserver = (typeof IntersectionObserver !== 'undefined' && loadMoreWrap)
+        ? new IntersectionObserver((entries) => {
+            entries.forEach(entry => {
+                if (entry.isIntersecting && hasMoreVideos && !loadingMoreFeed && activeTab === 'home') {
+                    loadMoreFeed();
+                }
+            });
+        }, { rootMargin: '350px 0px' })
+        : null;
+    if (loadMoreObserver && loadMoreWrap) loadMoreObserver.observe(loadMoreWrap);
+
+    function updateLoadMoreVisibility() {
+        if (!loadMoreWrap) return;
+        const shouldShow = hasMoreVideos && activeTab === 'home' && currentCategory === 'All' && currentSearchQuery === '' && loadedCount > 0;
+        loadMoreWrap.style.display = shouldShow ? 'block' : 'none';
+    }
+
+    function applyFeedVisibility() {
+        const cards = list.querySelectorAll('.card');
+        let favCount = 0;
+        cards.forEach(card => {
+            const id = card.getAttribute('data-id') || card.id.replace('card-', '');
+            if (activeTab === 'favorites') {
+                const liked = getReact(id) === 'like';
+                card.style.display = liked ? '' : 'none';
+                if (liked) favCount++;
+            } else {
+                const matchCat = (currentCategory === 'All' || card.getAttribute('data-category') === currentCategory);
+                const matchSearch = (!currentSearchQuery || (card.getAttribute('data-title') || '').includes(currentSearchQuery));
+                card.style.display = (matchCat && matchSearch) ? '' : 'none';
+            }
+        });
+        updateLoadMoreVisibility();
+        if (pendingFavoritesEmptyToast && initialFeedLoaded && !loadingMoreFeed && (!hasMoreVideos || allVideosLoaded)) {
+            pendingFavoritesEmptyToast = false;
+            if (activeTab === 'favorites' && favCount === 0) {
+                showToast("আপনার পছন্দের তালিকায় কোনো ভিডিও নেই!", "info");
+            }
+        }
+    }
+
+    function reconcileFeed(items) {
+        const renderItems = items.slice();
+        if (isDeepLinkVideo && targetVideoId && pinnedTargetData && !renderItems.some(pair => pair[0] === targetVideoId)) {
+            renderItems.unshift([targetVideoId, pinnedTargetData]);
+        }
+
+        if (renderItems.length === 0) {
+            Array.from(list.querySelectorAll('.card')).forEach(el => {
+                const oldId = el.getAttribute('data-id') || el.id.replace('card-', '');
+                cleanupCardElement(oldId, el);
+            });
+            loadedCount = 0;
+            list.innerHTML = '<div class="empty-state"><i class="fa-regular fa-film"></i> কোনো ভিডিও পাওয়া যায়নি</div>';
+            applyFeedVisibility();
+            return;
+        }
+
+        const emp = list.querySelector('.empty-state');
+        if (emp) emp.remove();
+
+        const activeIds = new Set(renderItems.map(pair => pair[0]));
+        Array.from(list.querySelectorAll('.card')).forEach(el => {
+            const oldId = el.getAttribute('data-id') || el.id.replace('card-', '');
+            if (!activeIds.has(oldId)) {
+                cleanupCardElement(oldId, el);
+            }
+        });
+
+        renderItems.forEach(([id, v], idx) => {
+            videoDataCache[id] = v;
+            videoUrls[id] = v.url || '';
+            const cat = String(v.category || 'Others');
+            videoCategoriesMap[id] = cat;
+            ensureCategoryButton(cat);
+
+            let cardEl = document.getElementById('card-' + id);
+            let isNewCard = false;
+            if (!cardEl) {
+                cardEl = createVideoCardElement(id, v, idx < 3);
+                isNewCard = true;
+            } else {
+                updateVideoCardInPlace(id, v, cardEl);
+            }
+
+            const currentAtIdx = list.children[idx];
+            if (currentAtIdx !== cardEl) {
+                list.insertBefore(cardEl, currentAtIdx || null);
+            }
+            if (isNewCard) {
+                cardEl.querySelectorAll('img').forEach(bindSmartThumb);
+            }
+        });
+
+        loadedCount = renderItems.length;
+        applyFeedVisibility();
+
+        if (isDeepLinkVideo && targetVideoId && !scrolledToTarget) {
+            const targetEl = document.getElementById('card-' + targetVideoId);
+            if (targetEl) {
+                scrolledToTarget = true;
+                setTimeout(() => {
+                    const el = document.getElementById('card-' + targetVideoId);
+                    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }, 400);
+            }
+        }
+    }
+
+    function ensurePinnedTargetSubscription() {
+        if (!isDeepLinkVideo || !targetVideoId || pinnedTargetSubscribed) return;
+        pinnedTargetSubscribed = true;
+        pinnedTargetRef = db.ref('videos/' + targetVideoId);
+        pinnedTargetRef.on('value', (snap) => {
+            const val = snap.val();
+            if (snap.exists() && val && typeof val === 'object') {
+                pinnedTargetData = val;
+            } else {
+                pinnedTargetData = null;
+            }
+            reconcileFeed(lastFeedItems);
+        }, err => console.error("Deep-link video fetch error:", err));
+    }
+
+    function resetLoadMoreButton() {
+        const b = document.getElementById('feed-load-more-btn');
+        if (b) b.innerHTML = '<i class="fa-solid fa-angles-down"></i> আরও ভিডিও দেখুন';
+    }
+
+    function subscribeFeed() {
+        if (feedQuery) feedQuery.off();
+        feedQuery = allVideosLoaded
+            ? db.ref('videos').orderByKey()
+            : db.ref('videos').orderByKey().limitToLast(feedLimit);
+
+        feedQuery.on('value', (snapshot) => {
+            initialFeedLoaded = true;
+            loadingMoreFeed = false;
+            resetLoadMoreButton();
+            const items = [];
+            snapshot.forEach(ch => {
+                const id = ch.key;
+                const v = ch.val();
+                if (id && v && typeof v === 'object') {
+                    items.push([id, v]);
+                }
+            });
+            items.reverse(); // Newest first so visible top cards load first!
+            lastFeedItems = items;
+            hasMoreVideos = !allVideosLoaded && items.length >= feedLimit;
+
+            if (hasMoreVideos && (currentCategory !== 'All' || currentSearchQuery !== '' || activeTab === 'favorites')) {
+                expandToFullFeed();
+                return;
+            }
+
+            if (isDeepLinkVideo && targetVideoId && !items.some(pair => pair[0] === targetVideoId)) {
+                ensurePinnedTargetSubscription();
+            }
+
+            reconcileFeed(items);
+
+            if (loadMoreObserver && loadMoreWrap && hasMoreVideos) {
+                loadMoreObserver.unobserve(loadMoreWrap);
+                loadMoreObserver.observe(loadMoreWrap);
+            }
+        }, err => {
+            loadingMoreFeed = false;
+            resetLoadMoreButton();
+            console.error("Videos load error:", err);
+            if (loadedCount === 0) {
+                list.innerHTML = '<div class="empty-state"><i class="fa-solid fa-triangle-exclamation"></i> ভিডিও লোড করা যায়নি। পুনরায় চেষ্টা করুন।</div>';
+            }
+        });
+    }
+
+    function loadMoreFeed() {
+        if (loadingMoreFeed || allVideosLoaded || !hasMoreVideos) return;
+        loadingMoreFeed = true;
+        const btn = document.getElementById('feed-load-more-btn');
+        if (btn) btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> লোড হচ্ছে...';
+        feedLimit += FEED_PAGE;
+        subscribeFeed();
+    }
+
+    function expandToFullFeed() {
+        if (allVideosLoaded) return;
+        allVideosLoaded = true;
+        hasMoreVideos = false;
+        loadingMoreFeed = true;
+        subscribeFeed();
+    }
+
+    subscribeFeed();
 
     // Idle Timer
     function resetIdleTimer() {
@@ -1712,6 +2140,7 @@
         if(idleAdInterval <= 0) return;
         idleTimeout = setTimeout(() => {
             if (adInProgress) { resetIdleTimer(); return; }
+            ensureAdsgramControllers();
             if(idleAdsgramController) document.getElementById('idle-popup').style.display = 'flex';
         }, idleAdInterval * 1000);
     }
@@ -1719,6 +2148,7 @@
 
     function handleIdlePopupContinue() {
         document.getElementById('idle-popup').style.display = 'none';
+        ensureAdsgramControllers();
         if(idleAdsgramController) {
             idleAdsgramController.show().then(()=>resetIdleTimer()).catch(()=>resetIdleTimer());
         } else resetIdleTimer();
@@ -1782,9 +2212,24 @@
         }
         const card = document.getElementById('card-'+id);
         const unlockBtn = document.getElementById('btn-'+id);
-        const unlockAds = parseInt(card ? card.getAttribute('data-watch-ads') : '3', 10) || 3;
+        const cachedVid = videoDataCache[id];
+        const unlockAds = parseInt(card ? card.getAttribute('data-watch-ads') : (cachedVid ? (cachedVid.watchAds || cachedVid.fullCollectionAds) : '3'), 10) || 3;
         // URL param খালি হলে videoUrls map বা data-url থেকে নিই (special-char URL হ্যান্ডেল করতে)
-        if (!url) url = videoUrls[id] || (card ? card.getAttribute('data-url') : '') || '';
+        if (!url) url = videoUrls[id] || (card ? card.getAttribute('data-url') : '') || (cachedVid ? (cachedVid.url || '') : '');
+
+        if (!url && !card && !cachedVid && isValidFirebaseKey(id)) {
+            db.ref('videos/' + id).once('value').then(snap => {
+                const v = snap.val();
+                if (!v || typeof v !== 'object') {
+                    showToast("⚠️ ভিডিওটি খুঁজে পাওয়া যায়নি!", "error");
+                    return;
+                }
+                videoDataCache[id] = v;
+                videoUrls[id] = v.url || '';
+                watchVideo(id, v.url || '');
+            }).catch(() => showToast("⚠️ ভিডিও লোড করা যায়নি!", "error"));
+            return;
+        }
 
         if (isUnlocked(id, unlockAds)) {
             if (!hasViewed(id)) {
@@ -1796,6 +2241,7 @@
                 openTargetLink(url);
             } else {
                 // Cooldown expired → show Repeat Ad (1 ad)
+                ensureAdsgramControllers();
                 showToast("অ্যাক্সেস রিনিউ করতে ১টি অ্যাড দেখুন", "success");
                 showAdNetwork(() => {
                     const now = Date.now();
@@ -1882,6 +2328,7 @@
             return;
         }
         adInProgress = true;
+        ensureAdsgramControllers();
         const controller = customController || adsgramController;
         const mFunc = window[`show_${monetagZone}`];
         const hasSdk = !!controller || typeof mFunc === 'function';
@@ -1971,31 +2418,20 @@
     }
 
     // ─── Bottom Navigation and Profile Modal Actions ───
-    let activeTab = 'home';
     function showFavorites(el) {
         activeTab = 'favorites';
         document.querySelectorAll('.bottom-nav .nav-item').forEach(item => item.classList.remove('active'));
         if (el) el.classList.add('active');
-        
-        const cards = document.querySelectorAll('.card');
-        let count = 0;
-        cards.forEach(card => {
-            const id = card.getAttribute('data-id') || card.id.replace('card-', '');
-            if (getReact(id) === 'like') {
-                card.style.display = '';
-                count++;
-            } else {
-                card.style.display = 'none';
-            }
-        });
-        
-        if (count === 0) {
-            showToast("আপনার পছন্দের তালিকায় কোনো ভিডিও নেই!", "info");
+        pendingFavoritesEmptyToast = true;
+        if ((hasMoreVideos || !initialFeedLoaded) && !allVideosLoaded) {
+            expandToFullFeed();
         }
+        applyFeedVisibility();
     }
 
     function showHome(el) {
         activeTab = 'home';
+        pendingFavoritesEmptyToast = false;
         document.querySelectorAll('.bottom-nav .nav-item').forEach(item => item.classList.remove('active'));
         if (el) el.classList.add('active');
         filterCategory('All', document.querySelector('.cat-btn'));
@@ -2039,6 +2475,75 @@
         }
     }
 
+    function renderUnlockedVideos(unlockedIds) {
+        const listContainer = document.getElementById('unlocked-videos-list');
+        if (!listContainer) return;
+        listContainer.querySelectorAll('img').forEach(img => {
+            clearThumbTimer(img);
+            if (thumbViewportObserver) thumbViewportObserver.unobserve(img);
+            img.onload = null;
+            img.onerror = null;
+        });
+        listContainer.innerHTML = '';
+
+        if (!unlockedIds || unlockedIds.length === 0) {
+            listContainer.innerHTML = '<p class="no-videos">এখনো কোনো ভিডিও আনলক করা হয়নি</p>';
+            return;
+        }
+
+        unlockedIds.forEach(vidId => {
+            const cardTitleEl = document.getElementById('title-' + vidId);
+            const cardImgEl = document.getElementById('img-' + vidId);
+            const cached = videoDataCache[vidId];
+
+            const title = cardTitleEl ? cardTitleEl.textContent : (cached && cached.title ? String(cached.title) : 'ভিডিও #' + vidId);
+            const rawThumb = safeUrl(
+                (cached && cached.thumb) || (cardImgEl && cardImgEl.getAttribute('data-raw-src')) || (cardImgEl && cardImgEl.src),
+                FALLBACK_THUMB_SIDE1
+            );
+
+            const itemDiv = document.createElement('div');
+            itemDiv.className = 'unlocked-video-item';
+            itemDiv.addEventListener('click', () => {
+                closeProfileModal();
+                watchVideo(vidId);
+            });
+
+            const thumbImg = document.createElement('img');
+            thumbImg.className = 'unlocked-video-thumb';
+            thumbImg.setAttribute('loading', 'lazy');
+            thumbImg.setAttribute('decoding', 'async');
+            thumbImg.setAttribute('referrerpolicy', 'no-referrer');
+            thumbImg.setAttribute('data-raw-src', rawThumb);
+            thumbImg.setAttribute('data-fallback-url', FALLBACK_THUMB_SIDE1);
+            thumbImg.setAttribute('data-thumb-w', '320');
+            thumbImg.setAttribute('data-fallback-step', '0');
+            thumbImg.alt = '';
+            thumbImg.src = rawThumb;
+            itemDiv.appendChild(thumbImg);
+
+            const titleSpan = document.createElement('span');
+            titleSpan.className = 'unlocked-video-title';
+            titleSpan.textContent = title;
+            itemDiv.appendChild(titleSpan);
+            listContainer.appendChild(itemDiv);
+            bindSmartThumb(thumbImg);
+
+            if (!cached && !cardTitleEl && isValidFirebaseKey(vidId)) {
+                db.ref('videos/' + vidId).once('value').then(snap => {
+                    const v = snap.val();
+                    if (!v || typeof v !== 'object') return;
+                    videoDataCache[vidId] = v;
+                    videoUrls[vidId] = v.url || '';
+                    if (v.title && titleSpan.isConnected) titleSpan.textContent = String(v.title);
+                    if (v.thumb && thumbImg.isConnected) {
+                        updateThumbIfChanged(thumbImg, v.thumb, FALLBACK_THUMB_SIDE1, 320);
+                    }
+                }).catch(() => {});
+            }
+        });
+    }
+
     function openProfileModal() {
         document.getElementById('profileModal').style.display = 'flex';
         
@@ -2072,40 +2577,7 @@
         const viewedIds = Object.keys(userViewedCache).filter(key => !!userViewedCache[key]);
         document.getElementById('views-count-user').textContent = viewedIds.length;
         
-        const listContainer = document.getElementById('unlocked-videos-list');
-        listContainer.innerHTML = '';
-        
-        if (unlockedIds.length === 0) {
-            listContainer.innerHTML = '<p class="no-videos">এখনো কোনো ভিডিও আনলক করা হয়নি</p>';
-            return;
-        }
-        
-        unlockedIds.forEach(vidId => {
-            const cardTitleEl = document.getElementById('title-' + vidId);
-            const cardImgEl = document.getElementById('img-' + vidId);
-            
-            const title = cardTitleEl ? cardTitleEl.textContent : 'ভিডিও #' + vidId;
-            const thumb = safeUrl(cardImgEl ? cardImgEl.src : '');
-            
-            const itemDiv = document.createElement('div');
-            itemDiv.className = 'unlocked-video-item';
-            itemDiv.addEventListener('click', () => {
-                closeProfileModal();
-                watchVideo(vidId);
-            });
-            if (thumb) {
-                const thumbImg = document.createElement('img');
-                thumbImg.className = 'unlocked-video-thumb';
-                thumbImg.src = thumb;
-                thumbImg.alt = '';
-                itemDiv.appendChild(thumbImg);
-            }
-            const titleSpan = document.createElement('span');
-            titleSpan.className = 'unlocked-video-title';
-            titleSpan.textContent = title;
-            itemDiv.appendChild(titleSpan);
-            listContainer.appendChild(itemDiv);
-        });
+        renderUnlockedVideos(unlockedIds);
     }
 
     function closeProfileModal() {
@@ -2174,18 +2646,23 @@
     }
 
     function searchVideo() {
-        const q = document.getElementById('searchInput').value.toLowerCase();
-        document.querySelectorAll('.card').forEach(card => {
-            card.style.display = (card.getAttribute('data-title') || '').includes(q) ? '' : 'none';
-        });
+        currentSearchQuery = document.getElementById('searchInput').value.toLowerCase().trim();
+        if (currentSearchQuery && (hasMoreVideos || !initialFeedLoaded) && !allVideosLoaded) {
+            expandToFullFeed();
+        }
+        applyFeedVisibility();
     }
 
     function filterCategory(cat, btnEl) {
+        activeTab = 'home';
+        pendingFavoritesEmptyToast = false;
+        currentCategory = cat || 'All';
         document.querySelectorAll('.cat-btn').forEach(b => b.classList.remove('active'));
         if (btnEl) btnEl.classList.add('active');
-        document.querySelectorAll('.card').forEach(card => {
-            card.style.display = (cat==='All' || card.getAttribute('data-category')===cat) ? '' : 'none';
-        });
+        if (currentCategory !== 'All' && (hasMoreVideos || !initialFeedLoaded) && !allVideosLoaded) {
+            expandToFullFeed();
+        }
+        applyFeedVisibility();
         // also update nav active state
         document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
         const firstNav = document.querySelector('.nav-item');
@@ -2294,6 +2771,7 @@
         }
 
         // ধাপ ২: অ্যাড দেখানো — শুধু সম্পূর্ণ হলেই callback চলবে
+        ensureAdsgramControllers();
         const activeAdsgramController = dlAdsgramController || adsgramController;
         showAdNetwork(async () => {
             try {
