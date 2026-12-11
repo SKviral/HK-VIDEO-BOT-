@@ -166,13 +166,17 @@ try:
         requests_col = db['approve_join_requests']
         queue_col = db['approve_queue']
         settings_col = db['approve_settings']
+        users_col = db['approve_users']
         
         # Create indexes
         channels_col.create_index("channel_id", unique=True, background=True)
         requests_col.create_index("channel_id", background=True)
+        requests_col.create_index("user_id", background=True)
         requests_col.create_index("status", background=True)
         queue_col.create_index("accept_after", background=True)
         admins_col.create_index("user_id", unique=True, background=True)
+        users_col.create_index("user_id", unique=True, background=True)
+        users_col.create_index("reachable", background=True)
         
         # Insert initial super admins
         for uid in ADMIN_IDS:
@@ -266,11 +270,19 @@ def init_db():
                 value   TEXT
             );
 
+            CREATE TABLE IF NOT EXISTS bot_users (
+                user_id     INTEGER PRIMARY KEY,
+                reachable   INTEGER DEFAULT 1,
+                fail_reason TEXT DEFAULT '',
+                updated_at  TEXT DEFAULT (datetime('now'))
+            );
+
             CREATE INDEX IF NOT EXISTS idx_requests_channel ON join_requests(channel_id);
             CREATE INDEX IF NOT EXISTS idx_requests_status  ON join_requests(status);
             CREATE INDEX IF NOT EXISTS idx_requests_user    ON join_requests(user_id);
             CREATE INDEX IF NOT EXISTS idx_requests_req_at  ON join_requests(requested_at);
             CREATE INDEX IF NOT EXISTS idx_queue_accept     ON pending_queue(accept_after);
+            CREATE INDEX IF NOT EXISTS idx_bot_users_reach  ON bot_users(reachable);
             """)
 
             # Table dynamic schema update (SQLite ALTER TABLE for existing DBs / old backups)
@@ -668,16 +680,84 @@ def get_pending_queue(channel_id: int = None) -> list[dict]:
         return []
 
 
+def set_user_reachable(user_id: int, reachable: bool, fail_reason: str = ""):
+    """ইউজারকে ব্রডকাস্ট পাঠানো যাবে কি না তা ডাটাবেসে সেভ করে।"""
+    if not user_id:
+        return
+    now_iso = datetime.utcnow().isoformat()
+    if USING_MONGO:
+        try:
+            users_col.update_one(
+                {"user_id": int(user_id)},
+                {
+                    "$set": {
+                        "user_id": int(user_id),
+                        "reachable": bool(reachable),
+                        "fail_reason": "" if reachable else str(fail_reason or "")[:120],
+                        "updated_at": now_iso,
+                    }
+                },
+                upsert=True,
+            )
+            return
+        except Exception as e:
+            logger.debug(f"set_user_reachable mongo error: {e}")
+    try:
+        with get_db() as conn:
+            conn.execute(
+                """
+                INSERT INTO bot_users (user_id, reachable, fail_reason, updated_at)
+                VALUES (?, ?, ?, datetime('now'))
+                ON CONFLICT(user_id) DO UPDATE SET
+                    reachable=excluded.reachable,
+                    fail_reason=excluded.fail_reason,
+                    updated_at=excluded.updated_at
+                """,
+                (int(user_id), 1 if reachable else 0, "" if reachable else str(fail_reason or "")[:120]),
+            )
+    except Exception as e:
+        logger.debug(f"set_user_reachable sqlite error: {e}")
+
+
 def get_all_users() -> list[int]:
     if USING_MONGO:
         try:
-            return requests_col.distinct("user_id")
+            try:
+                req_ids = set(requests_col.distinct("user_id"))
+            except Exception:
+                # 16MB BSON distinct() সীমা ছাড়ালে aggregation fallback
+                req_ids = {
+                    doc["_id"]
+                    for doc in requests_col.aggregate(
+                        [{"$group": {"_id": "$user_id"}}],
+                        allowDiskUse=True,
+                    )
+                    if doc.get("_id") is not None
+                }
+            blocked_ids = {
+                doc["user_id"]
+                for doc in users_col.find({"reachable": False}, {"user_id": 1, "_id": 0})
+                if doc.get("user_id") is not None
+            }
+            reachable_ids = {
+                doc["user_id"]
+                for doc in users_col.find({"reachable": True}, {"user_id": 1, "_id": 0})
+                if doc.get("user_id") is not None
+            }
+            return list((req_ids - blocked_ids) | reachable_ids)
         except Exception as e:
             logger.error(f"get_all_users mongo error: {e}")
             return []
     try:
         with get_db() as conn:
-            rows = conn.execute("SELECT DISTINCT user_id FROM join_requests").fetchall()
+            rows = conn.execute(
+                """
+                SELECT DISTINCT user_id FROM join_requests
+                WHERE user_id NOT IN (SELECT user_id FROM bot_users WHERE reachable = 0)
+                UNION
+                SELECT user_id FROM bot_users WHERE reachable = 1
+                """
+            ).fetchall()
             return [r["user_id"] for r in rows]
     except Exception as e:
         logger.error(f"get_all_users sqlite error: {e}")
@@ -899,6 +979,7 @@ def make_backup() -> str:
                 "requests": list(requests_col.find({}, {"_id": 0})),
                 "queue": list(queue_col.find({}, {"_id": 0})),
                 "settings": list(settings_col.find({}, {"_id": 0})),
+                "users": list(users_col.find({}, {"_id": 0})),
             }
             dest = f"{BACKUP_DIR}/backup_{ts}.json"
             with open(dest, "w", encoding="utf-8") as f:
@@ -1048,6 +1129,15 @@ def admin_only(func):
     @wraps(func)
     async def wrapper(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         user = update.effective_user or (update.callback_query.from_user if update.callback_query else None)
+        if (
+            user
+            and update.effective_chat
+            and update.effective_chat.type == "private"
+            and update.message
+            and update.message.text
+            and update.message.text.lstrip().startswith("/start")
+        ):
+            set_user_reachable(user.id, True)
         if not user or not is_admin(user.id):
             if update.message:
                 await update.message.reply_text("⛔ আপনার এই কমান্ড ব্যবহারের অনুমতি নেই।")
@@ -1311,6 +1401,7 @@ async def send_request_received_message(bot: Bot, channel: dict, user_id: int):
                 parse_mode=ParseMode.HTML,
                 reply_markup=kb,
             )
+        set_user_reachable(user_id, True)
     except Exception as e:
         logger.warning(f"Cannot send request received message to {user_id}: {e}")
 
@@ -1390,6 +1481,7 @@ async def send_welcome(bot: Bot, channel: dict, user_id: int):
                 parse_mode=ParseMode.HTML,
                 reply_markup=kb,
             )
+        set_user_reachable(user_id, True)
     except Exception as e:
         logger.warning(f"Cannot send welcome to {user_id}: {e}")
 
@@ -1688,7 +1780,9 @@ def format_stats_text(title: str, s: dict) -> str:
     )
 
 
-async def send_broadcast_message(bot: Bot, chat_id: int, state: dict, action_type: str, kb, _depth: int = 0) -> bool:
+async def _send_broadcast_detailed(
+    bot: Bot, chat_id: int, state: dict, action_type: str, kb, _depth: int = 0
+) -> tuple[bool, str]:
     try:
         if action_type == "post":
             if state.get("media_type") == "photo":
@@ -1697,37 +1791,40 @@ async def send_broadcast_message(bot: Bot, chat_id: int, state: dict, action_typ
                     photo=state["media_id"],
                     caption=state["text"],
                     parse_mode=ParseMode.HTML,
-                    reply_markup=kb
+                    reply_markup=kb,
                 )
             else:
                 await bot.send_message(
                     chat_id=chat_id,
                     text=state["text"],
                     parse_mode=ParseMode.HTML,
-                    reply_markup=kb
+                    reply_markup=kb,
                 )
         elif action_type == "poll":
             await bot.send_poll(
                 chat_id=chat_id,
                 question=state.get("question"),
                 options=state.get("options") or [],
-                is_anonymous=True
+                is_anonymous=True,
             )
-        return True
-    except Forbidden:
-        logger.warning(f"Broadcast blocked/forbidden by user/channel {chat_id}")
-        return False
+        return True, "ok"
+    except Forbidden as e:
+        logger.warning(f"Broadcast blocked/forbidden by user/channel {chat_id}: {e}")
+        return False, "forbidden"
     except RetryAfter as e:
         ra = e.retry_after
         seconds = float(ra.total_seconds() if hasattr(ra, "total_seconds") else ra)
         logger.warning(f"Rate limited. Sleeping for {seconds} seconds...")
-        await asyncio.sleep(min(seconds, 60.0))
+        await asyncio.sleep(min(seconds + 1.0, 120.0))
         if _depth >= 3:
-            return False
-        return await send_broadcast_message(bot, chat_id, state, action_type, kb, _depth + 1)
+            return False, "rate_limit"
+        return await _send_broadcast_detailed(bot, chat_id, state, action_type, kb, _depth + 1)
     except BadRequest as e:
+        err_l = str(e).lower()
         logger.error(f"Broadcast BadRequest for {chat_id}: {e}")
-        return False
+        if "chat not found" in err_l or "user_id_invalid" in err_l or "bot can't initiate" in err_l:
+            return False, "not_found"
+        return False, "bad_request"
     except TelegramError as e:
         if "retry after" in str(e).lower():
             seconds = 5
@@ -1735,20 +1832,26 @@ async def send_broadcast_message(bot: Bot, chat_id: int, state: dict, action_typ
             if match:
                 seconds = int(match.group(1))
             logger.warning(f"Rate limited. Sleeping for {seconds} seconds...")
-            await asyncio.sleep(seconds)
+            await asyncio.sleep(min(seconds + 1.0, 120.0))
             if _depth >= 3:
-                return False
-            return await send_broadcast_message(bot, chat_id, state, action_type, kb, _depth + 1)
+                return False, "rate_limit"
+            return await _send_broadcast_detailed(bot, chat_id, state, action_type, kb, _depth + 1)
         logger.error(f"Broadcast TelegramError for {chat_id}: {e}")
-        return False
+        return False, "error"
     except Exception as e:
         logger.error(f"Broadcast unexpected error for {chat_id}: {e}")
-        return False
+        return False, "error"
+
+
+async def send_broadcast_message(bot: Bot, chat_id: int, state: dict, action_type: str, kb, _depth: int = 0) -> bool:
+    ok, _ = await _send_broadcast_detailed(bot, chat_id, state, action_type, kb, _depth)
+    return ok
 
 
 async def broadcast_to_users_task(bot: Bot, admin_id: int, users: list[int], state: dict, action_type: str):
     success = 0
-    failed = 0
+    blocked = 0
+    other_failed = 0
     total = len(users)
     
     # Build keyboard markup
@@ -1759,51 +1862,71 @@ async def broadcast_to_users_task(bot: Bot, admin_id: int, users: list[int], sta
     kb = InlineKeyboardMarkup(kb_list) if kb_list else None
     
     # Send progress update helper
-    status_msg = await bot.send_message(
-        chat_id=admin_id,
-        text=f"⏳ <b>ইউজার ব্রডকাস্ট প্রোগ্রেস:</b>\n\n"
-             f"📊 পাঠানো হচ্ছে: 0/{total}\n"
-             f"✅ সফল: 0\n"
-             f"❌ ব্যর্থ: 0",
-        parse_mode=ParseMode.HTML,
-    )
+    status_msg = None
+    try:
+        status_msg = await bot.send_message(
+            chat_id=admin_id,
+            text=f"⏳ <b>ইউজার ব্রডকাস্ট প্রোগ্রেস:</b>\n\n"
+                 f"📊 পাঠানো হচ্ছে: 0/{total}\n"
+                 f"✅ সফল: 0\n"
+                 f"🚫 ব্লক/DM অনুমোদন নেই: 0\n"
+                 f"❌ অন্যান্য ত্রুটি: 0",
+            parse_mode=ParseMode.HTML,
+        )
+    except Exception as e:
+        logger.warning(f"Could not send initial broadcast progress message: {e}")
     
     last_update_time = time.monotonic()
     
     for idx, user_id in enumerate(users):
-        res = await send_broadcast_message(bot, user_id, state, action_type, kb)
-        if res:
+        ok, reason = await _send_broadcast_detailed(bot, user_id, state, action_type, kb)
+        if ok:
             success += 1
+            set_user_reachable(user_id, True)
+        elif reason in ("forbidden", "not_found"):
+            blocked += 1
+            set_user_reachable(user_id, False, reason)
         else:
-            failed += 1
+            other_failed += 1
         
-        # Sleep briefly to respect rate limits (30 msgs/sec for users)
+        # Sleep briefly to respect rate limits (<=20 msgs/sec for users)
         await asyncio.sleep(0.05)
         
         now_time = time.monotonic()
-        if now_time - last_update_time >= 5.0 or idx == total - 1:
+        if status_msg and (now_time - last_update_time >= 5.0 or idx == total - 1):
+            is_done = (idx == total - 1)
+            header = "📢 <b>ইউজার ব্রডকাস্ট সম্পন্ন!</b>" if is_done else "⏳ <b>ইউজার ব্রডকাস্ট প্রোগ্রেস:</b>"
             try:
                 await status_msg.edit_text(
-                    f"⏳ <b>ইউজার ব্রডকাস্ট প্রোগ্রেস:</b>\n\n"
-                    f"📊 পাঠানো হচ্ছে: {idx + 1}/{total}\n"
+                    f"{header}\n\n"
+                    f"📊 প্রসেস: {idx + 1}/{total}\n"
                     f"✅ সফল: {success}\n"
-                    f"❌ ব্যর্থ: {failed}",
+                    f"🚫 ব্লক/DM অনুমোদন নেই: {blocked}\n"
+                    f"❌ অন্যান্য ত্রুটি: {other_failed}",
                     parse_mode=ParseMode.HTML,
                 )
                 last_update_time = now_time
             except Exception:
                 pass
-                
-    # Final completion message
-    await bot.send_message(
-        chat_id=admin_id,
-        text=f"📢 <b>ইউজার ব্রডকাস্ট সম্পন্ন হয়েছে!</b>\n\n"
-             f"📊 মোট ইউজার: {total}\n"
-             f"✅ সফল: {success}\n"
-             f"❌ ব্যর্থ: {failed}",
-        parse_mode=ParseMode.HTML,
-        reply_markup=kb_back_main()
+
+    note = (
+        "\n\nℹ️ <i>ব্লক/DM-বন্ধ ইউজারদের স্বয়ংক্রিয়ভাবে তালিকা থেকে বাদ দেওয়া হয়েছে, যাতে পরবর্তী ব্রডকাস্টে অযথা সময় নষ্ট না হয়।</i>"
+        if blocked > 0 else ""
     )
+    # Final completion message
+    try:
+        await bot.send_message(
+            chat_id=admin_id,
+            text=f"📢 <b>ইউজার ব্রডকাস্ট সম্পন্ন হয়েছে!</b>\n\n"
+                 f"📊 মোট ইউজার: {total}\n"
+                 f"✅ সফল: {success}\n"
+                 f"🚫 ব্লক/DM অনুমোদন নেই: {blocked}\n"
+                 f"❌ অন্যান্য ত্রুটি: {other_failed}{note}",
+            parse_mode=ParseMode.HTML,
+            reply_markup=kb_back_main()
+        )
+    except Exception as e:
+        logger.warning(f"Could not send final broadcast summary: {e}")
 
 
 async def _safe_edit_preview(q, header_html: str, preview_html: str, reply_markup):
@@ -1988,8 +2111,11 @@ async def _dispatch_callback(q, uid: int, data: str, ctx: ContextTypes.DEFAULT_T
                 await q.edit_message_text("❌ কোনো ইউজার খুঁজে পাওয়া যায়নি।", reply_markup=kb_back_main())
                 USER_STATES.pop(uid, None)
                 return
-            await q.edit_message_text("⏳ ইউজার ব্রডকাস্ট শুরু হচ্ছে...", reply_markup=None)
-            ctx.application.create_task(broadcast_to_users_task(ctx.bot, uid, users, state, action_type))
+            await q.edit_message_text(f"⏳ ইউজার ব্রডকাস্ট শুরু হচ্ছে... (মোট টার্গেট: {len(users)})", reply_markup=None)
+            _bc_task = ctx.application.create_task(broadcast_to_users_task(ctx.bot, uid, users, state, action_type))
+            _bc_task.add_done_callback(
+                lambda t: logger.error(f"broadcast_to_users_task failed: {t.exception()}") if not t.cancelled() and t.exception() else None
+            )
             USER_STATES.pop(uid, None)
             return
             
