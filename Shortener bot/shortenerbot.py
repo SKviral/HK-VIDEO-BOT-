@@ -66,6 +66,24 @@ UNLOCK_MAX_PER_HOUR   = 20     # প্রতি ইউজারের ঘণ্
 _KEY_RE = re.compile(r"^[A-Za-z0-9]{1,32}$")   # file_key / batch_id ফরম্যাট (uuid hex)
 _TOKEN_RE = re.compile(r"^[0-9a-f]{32}$")
 
+# ── রেফারেল ও লাইফ কনফিগ ──
+try:
+    REF_LIVES_PER_REFERRAL = int(os.environ.get("REF_LIVES_PER_REFERRAL") or "3")
+    if REF_LIVES_PER_REFERRAL < 1:
+        REF_LIVES_PER_REFERRAL = 3
+except ValueError:
+    REF_LIVES_PER_REFERRAL = 3
+try:
+    _raw_ref_min_sec = (os.environ.get("REF_MIN_ACTIVATE_SECONDS") or "").strip()
+    REF_MIN_ACTIVATE_SECONDS = int(_raw_ref_min_sec) if _raw_ref_min_sec else 15
+    if REF_MIN_ACTIVATE_SECONDS < 0:
+        REF_MIN_ACTIVATE_SECONDS = 15
+except ValueError:
+    REF_MIN_ACTIVATE_SECONDS = 15
+REF_ME_RATE_LIMIT = 30         # প্রতি ইউজার প্রতি মিনিটে সর্বোচ্চ /api/ref/me কল
+_REF_PARAM_RE = re.compile(r"^ref_(\d{1,20})$")
+_REF_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
 bot = telebot.TeleBot(BOT_TOKEN or "DUMMY_TOKEN", parse_mode="HTML", threaded=True, num_threads=8)
 
 # ══════════════════════════════════════════════════
@@ -108,6 +126,8 @@ ad_sessions_col   = db['ad_sessions']
 temp_posts_col    = db['temp_posts']
 detected_ch_col   = db['detected_channels']   # বট অ্যাডমিন হলে অটো-ডিটেক্ট হওয়া চ্যানেল
 post_archive_col  = db['post_archive']        # কোন পোস্ট কোন চ্যানেলে গেছে (অটো-ডিলিটের জন্য)
+ref_users_col     = db['ref_users']           # Mini App রেফারেল ও লাইফ ব্যালেন্স
+ref_life_log_col  = db['ref_life_log']        # লাইফ খরচের অডিট লগ
 
 def _init_db_indexes():
     try:
@@ -125,6 +145,10 @@ def _init_db_indexes():
         ad_sessions_col.create_index("sid", background=True)
         temp_posts_col.create_index("delete_at", background=True)
         temp_posts_col.create_index("group_id", background=True)
+        ref_users_col.create_index("user_id", unique=True, background=True)
+        ref_users_col.create_index("referred_by", background=True)
+        ref_life_log_col.create_index("user_id", background=True)
+        ref_life_log_col.create_index("at", background=True)
 
         if not admins_col.find_one({"chat_id": str(MAIN_ADMIN_ID)}):
             admins_col.insert_one({"chat_id": str(MAIN_ADMIN_ID), "role": "super_admin", "added_at": datetime.now().isoformat()})
@@ -4551,6 +4575,212 @@ def gen_unlock_token():
         return jsonify({"token": token, "file_key": sess["file_key"], "bot_username": BOT_USERNAME}), 200
     except Exception as e:
         logger.error(f"gen_unlock_token error: {type(e).__name__}")
+        return jsonify({"error": "সার্ভার ত্রুটি"}), 500
+
+
+# ══════════════════════════════════════════════════
+#  Mini App রেফারেল ও লাইফ API (/api/ref/*)
+# ══════════════════════════════════════════════════
+_ref_rate_lock = threading.Lock()
+_ref_me_hits = {}
+_ref_rate_last_sweep = 0.0
+
+
+def _allow_ref_me_rate(uid):
+    global _ref_rate_last_sweep
+    now_mono = time.monotonic()
+    cutoff = now_mono - 60.0
+    with _ref_rate_lock:
+        if now_mono - _ref_rate_last_sweep > 60.0 or len(_ref_me_hits) > 2048:
+            stale = [k for k, ts_list in _ref_me_hits.items() if not ts_list or ts_list[-1] <= cutoff]
+            for k in stale:
+                _ref_me_hits.pop(k, None)
+            _ref_rate_last_sweep = now_mono
+        hits = [t for t in _ref_me_hits.get(uid, ()) if t > cutoff]
+        if len(hits) >= REF_ME_RATE_LIMIT:
+            _ref_me_hits[uid] = hits
+            return False
+        hits.append(now_mono)
+        _ref_me_hits[uid] = hits
+        return True
+
+
+def _ref_auth(data):
+    if not _MONGO_VALID:
+        return None, (jsonify({"error": "ডাটাবেস সংযোগ সক্রিয় নয়"}), 503)
+    return _unlock_auth(data)
+
+
+@shortener_bp.route('/api/ref/me', methods=['POST', 'OPTIONS'])
+def api_ref_me():
+    """ইউজারের রেফারেল লিংক, লাইফ ব্যালেন্স ও রেফারেল স্ট্যাটাস দেয় (প্রথমবার এলে রেফারার সেট করে)।"""
+    if request.method == 'OPTIONS':
+        return jsonify({"ok": True}), 200
+    try:
+        raw_data = request.get_json(force=True, silent=True)
+        data = raw_data if isinstance(raw_data, dict) else {}
+        uid, err = _ref_auth(data)
+        if err:
+            return err
+
+        webbot_user = (WEBBOT_USERNAME or "").strip().lstrip("@")
+        if not webbot_user:
+            return jsonify({"error": "সার্ভার কনফিগারেশন অসম্পূর্ণ"}), 503
+
+        if not _allow_ref_me_rate(uid):
+            return jsonify({"error": "অনেক বেশি চেষ্টা, কিছুক্ষণ পর আবার করুন"}), 429
+
+        doc = ref_users_col.find_one({"user_id": uid})
+        if doc is None:
+            raw_init = data.get("init_data")
+            init_str = raw_init if isinstance(raw_init, str) else ""
+            pairs = dict(parse_qsl(init_str, keep_blank_values=True))
+            start_param = str(pairs.get("start_param") or "").strip()
+
+            referred_by = None
+            m = _REF_PARAM_RE.match(start_param)
+            if m:
+                cand_ref = m.group(1)
+                if (
+                    cand_ref != uid
+                    and ref_users_col.find_one({"user_id": cand_ref}) is not None
+                    and not is_banned(cand_ref)
+                ):
+                    referred_by = cand_ref
+
+            now = datetime.utcnow()
+            insert_doc = {
+                "user_id": uid,
+                "lives": 0,
+                "referred_by": referred_by,
+                "activated": False,
+                "activated_at": None,
+                "referred_active": 0,
+                "lives_used": 0,
+                "created_at": now,
+            }
+            try:
+                ref_users_col.update_one(
+                    {"user_id": uid},
+                    {"$setOnInsert": insert_doc},
+                    upsert=True,
+                )
+            except DuplicateKeyError:
+                pass
+            doc = ref_users_col.find_one({"user_id": uid}) or insert_doc
+
+        referred_pending = int(ref_users_col.count_documents({"referred_by": uid, "activated": False}))
+        referral_link = f"https://t.me/{webbot_user}/app?startapp=ref_{uid}"
+        return jsonify({
+            "ok": True,
+            "user_id": uid,
+            "lives": int(doc.get("lives", 0) or 0),
+            "referral_link": referral_link,
+            "referred_active": int(doc.get("referred_active", 0) or 0),
+            "referred_pending": referred_pending,
+            "lives_per_referral": int(REF_LIVES_PER_REFERRAL),
+        }), 200
+    except Exception as e:
+        logger.error(f"api_ref_me error: {type(e).__name__}")
+        return jsonify({"error": "সার্ভার ত্রুটি"}), 500
+
+
+@shortener_bp.route('/api/ref/activate', methods=['POST', 'OPTIONS'])
+def api_ref_activate():
+    """রেফার হয়ে আসা ইউজার প্রথম অ্যাড-আনলক সম্পন্ন করলে একবারই রেফারারকে লাইফ ক্রেডিট দেয়।"""
+    if request.method == 'OPTIONS':
+        return jsonify({"ok": True}), 200
+    try:
+        raw_data = request.get_json(force=True, silent=True)
+        data = raw_data if isinstance(raw_data, dict) else {}
+        uid, err = _ref_auth(data)
+        if err:
+            return err
+
+        cur = ref_users_col.find_one({"user_id": uid})
+        if not cur:
+            return jsonify({"ok": True, "activated": False, "lives": 0}), 200
+
+        ref_by = str(cur.get("referred_by") or "").strip()
+        if not ref_by or cur.get("activated") is True:
+            return jsonify({"ok": True, "activated": False, "lives": int(cur.get("lives", 0) or 0)}), 200
+
+        now = datetime.utcnow()
+        created_at = cur.get("created_at")
+        if isinstance(created_at, datetime) and created_at.tzinfo is not None:
+            created_at = created_at.astimezone(timezone.utc).replace(tzinfo=None)
+        if not isinstance(created_at, datetime) or (now - created_at).total_seconds() < REF_MIN_ACTIVATE_SECONDS:
+            return jsonify({"ok": True, "activated": False, "lives": int(cur.get("lives", 0) or 0)}), 200
+
+        cutoff = now - timedelta(seconds=REF_MIN_ACTIVATE_SECONDS)
+        claimed = ref_users_col.find_one_and_update(
+            {
+                "user_id": uid,
+                "activated": False,
+                "referred_by": ref_by,
+                "created_at": {"$lte": cutoff},
+            },
+            {"$set": {"activated": True, "activated_at": now}},
+            return_document=ReturnDocument.BEFORE,
+        )
+        if not claimed:
+            latest = ref_users_col.find_one({"user_id": uid}) or cur
+            return jsonify({"ok": True, "activated": False, "lives": int(latest.get("lives", 0) or 0)}), 200
+
+        ref_users_col.update_one(
+            {"user_id": ref_by},
+            {"$inc": {"lives": int(REF_LIVES_PER_REFERRAL), "referred_active": 1}},
+        )
+        latest = ref_users_col.find_one({"user_id": uid}) or claimed
+        return jsonify({
+            "ok": True,
+            "activated": True,
+            "lives": int(latest.get("lives", 0) or 0),
+        }), 200
+    except Exception as e:
+        logger.error(f"api_ref_activate error: {type(e).__name__}")
+        return jsonify({"error": "সার্ভার ত্রুটি"}), 500
+
+
+@shortener_bp.route('/api/ref/use_life', methods=['POST', 'OPTIONS'])
+def api_ref_use_life():
+    """অ্যাড ছাড়া ১টি ভিডিও দেখার জন্য অ্যাটমিকভাবে ১টি লাইফ খরচ করে।"""
+    if request.method == 'OPTIONS':
+        return jsonify({"ok": True}), 200
+    try:
+        raw_data = request.get_json(force=True, silent=True)
+        data = raw_data if isinstance(raw_data, dict) else {}
+        uid, err = _ref_auth(data)
+        if err:
+            return err
+
+        raw_vid = data.get("video_id")
+        if not isinstance(raw_vid, str) or not _REF_VIDEO_ID_RE.match(raw_vid):
+            return jsonify({"error": "অবৈধ ভিডিও আইডি"}), 400
+
+        updated = ref_users_col.find_one_and_update(
+            {"user_id": uid, "lives": {"$gt": 0}},
+            {"$inc": {"lives": -1, "lives_used": 1}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if not updated:
+            return jsonify({"error": "কোনো লাইফ নেই"}), 403
+
+        try:
+            ref_life_log_col.insert_one({
+                "user_id": uid,
+                "video_id": raw_vid,
+                "at": datetime.utcnow(),
+            })
+        except Exception as log_err:
+            logger.warning(f"ref_life_log error: {type(log_err).__name__}")
+
+        return jsonify({
+            "ok": True,
+            "lives": int(updated.get("lives", 0) or 0),
+        }), 200
+    except Exception as e:
+        logger.error(f"api_ref_use_life error: {type(e).__name__}")
         return jsonify({"error": "সার্ভার ত্রুটি"}), 500
 
 @shortener_bp.route('/panel')

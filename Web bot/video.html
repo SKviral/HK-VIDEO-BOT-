@@ -71,6 +71,7 @@
             display: flex;
             align-items: center;
             gap: 10px;
+            min-width: 0;
         }
 
         .brand-icon {
@@ -94,12 +95,16 @@
             font-weight: 700;
             color: var(--text);
             letter-spacing: 0.2px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
         .header-actions {
             display: flex;
             align-items: center;
-            gap: 14px;
+            gap: 12px;
+            flex-shrink: 0;
         }
 
         .header-actions i {
@@ -1014,6 +1019,145 @@
             border-color: var(--primary);
             color: #fff;
         }
+
+        /* ─── REFERRAL & LIVES UI ─── */
+        .ref-header-pill {
+            display: none;
+            align-items: center;
+            gap: 5px;
+            background: rgba(233, 30, 140, 0.14);
+            border: 1px solid rgba(233, 30, 140, 0.4);
+            color: #fff;
+            padding: 5px 10px;
+            border-radius: 18px;
+            cursor: pointer;
+            font-size: 12px;
+            font-weight: 700;
+            flex-shrink: 0;
+            transition: all 0.2s ease;
+            font-family: 'Inter', 'Noto Sans Bengali', sans-serif;
+        }
+        .ref-header-pill:hover, .ref-header-pill:active {
+            background: rgba(233, 30, 140, 0.26);
+            transform: scale(0.97);
+        }
+        .header-actions .ref-header-pill i {
+            font-size: 13px;
+            color: var(--primary);
+        }
+        .ref-lives-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            line-height: 1;
+        }
+        .ref-stats-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 8px;
+            width: 100%;
+            margin-bottom: 16px;
+        }
+        .ref-rules-box {
+            width: 100%;
+            background: rgba(233, 30, 140, 0.07);
+            border: 1px solid rgba(233, 30, 140, 0.22);
+            border-radius: 12px;
+            padding: 12px 14px;
+            text-align: left;
+            font-size: 12.5px;
+            color: #e6e6e6;
+            line-height: 1.6;
+            margin-bottom: 16px;
+        }
+        .ref-rules-box ul {
+            padding-left: 18px;
+            margin: 6px 0 0;
+        }
+        .ref-rules-box li {
+            margin-bottom: 4px;
+        }
+        .ref-link-box {
+            width: 100%;
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid var(--border2);
+            border-radius: 10px;
+            padding: 10px 12px;
+            font-size: 12px;
+            color: var(--text-secondary);
+            word-break: break-all;
+            text-align: left;
+            margin-bottom: 10px;
+            user-select: text;
+            -webkit-user-select: text;
+        }
+        .ref-btn-row {
+            display: flex;
+            gap: 8px;
+            width: 100%;
+        }
+        .ref-action-btn {
+            flex: 1;
+            border: none;
+            border-radius: 10px;
+            padding: 11px 12px;
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            color: #fff;
+            transition: all 0.2s ease;
+            font-family: 'Noto Sans Bengali', 'Inter', sans-serif;
+        }
+        .ref-copy-btn {
+            background: var(--card2);
+            border: 1px solid var(--border2);
+        }
+        .ref-copy-btn:hover { background: rgba(255,255,255,0.08); }
+        .ref-share-btn {
+            background: linear-gradient(135deg, var(--primary), var(--primary-dark));
+        }
+        .ref-share-btn:hover { opacity: 0.92; }
+        .life-choice-actions {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            width: 100%;
+            margin-top: 6px;
+        }
+        .btn-choice-life {
+            width: 100%;
+            background: linear-gradient(135deg, #ff4d6a, var(--primary));
+            color: #fff;
+            border: none;
+            border-radius: 11px;
+            padding: 13px 16px;
+            font-size: 14px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            font-family: 'Noto Sans Bengali', 'Inter', sans-serif;
+        }
+        .btn-choice-ad {
+            width: 100%;
+            background: var(--card2);
+            color: #fff;
+            border: 1px solid var(--border2);
+            border-radius: 11px;
+            padding: 12px 16px;
+            font-size: 13.5px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            font-family: 'Noto Sans Bengali', 'Inter', sans-serif;
+        }
+        .btn-choice-life:disabled, .btn-choice-ad:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
     </style>
 </head>
 <body oncontextmenu="return false;" ondragstart="return false;" ondrop="return false;">
@@ -1028,6 +1172,10 @@
             <span class="brand-name" id="site-name">VIDEO CALL LINKS</span>
         </div>
         <div class="header-actions">
+            <button type="button" class="ref-header-pill" id="ref-header-btn" style="display:none;" onclick="openReferralModal()" title="রেফার ও ফ্রি লাইফ">
+                <i class="fa-solid fa-gift"></i>
+                <span class="ref-lives-badge">❤️ <span id="header-lives-count">0</span></span>
+            </button>
             <i class="fa-solid fa-magnifying-glass"></i>
             <div style="position:relative;">
                 <i class="fa-regular fa-bell"></i>
@@ -1151,6 +1299,71 @@
     </div>
 </div>
 
+<!-- ─── REFERRAL & LIVES MODAL ─── -->
+<div id="referralModal" class="profile-modal" onclick="if(event.target===this)closeReferralModal()">
+    <div class="profile-content" style="max-width:390px;">
+        <div class="profile-header">
+            <span>🎁 রেফার ও ফ্রি লাইফ</span>
+            <div class="close-profile" onclick="closeReferralModal()">&times;</div>
+        </div>
+        <div class="profile-body" style="padding:18px 16px;">
+            <div class="ref-stats-grid">
+                <div class="stat-box" style="padding:10px 6px;">
+                    <span class="stat-num" id="ref-modal-lives">0</span>
+                    <span class="stat-lbl">❤️ ফ্রি লাইফ</span>
+                </div>
+                <div class="stat-box" style="padding:10px 6px;">
+                    <span class="stat-num" id="ref-modal-active">0</span>
+                    <span class="stat-lbl">✅ অ্যাক্টিভ</span>
+                </div>
+                <div class="stat-box" style="padding:10px 6px;">
+                    <span class="stat-num" id="ref-modal-pending">0</span>
+                    <span class="stat-lbl">⏳ পেন্ডিং</span>
+                </div>
+            </div>
+
+            <div class="ref-rules-box">
+                <strong style="color:var(--primary);">📌 কীভাবে ফ্রি লাইফ পাবেন?</strong>
+                <ul>
+                    <li>আপনার রেফারেল লিংকে বন্ধু অ্যাপে এসে <b>কমপক্ষে ১টি ভিডিও অ্যাড দেখে আনলক</b> করলেই রেফার অ্যাক্টিভ হবে।</li>
+                    <li>প্রতিটি অ্যাক্টিভ রেফারে আপনি পাবেন <b><span id="ref-per-count">3</span>টি ফ্রি লাইফ (❤️)</b>।</li>
+                    <li><b>১টি লাইফ = ১টি ভিডিও কোনো অ্যাড ছাড়াই</b> সরাসরি দেখার সুযোগ!</li>
+                </ul>
+            </div>
+
+            <div style="width:100%;text-align:left;font-size:12px;color:var(--text-muted);margin-bottom:6px;font-weight:600;">🔗 আপনার রেফারেল লিংক:</div>
+            <div class="ref-link-box" id="ref-link-display">লোড হচ্ছে...</div>
+            <div class="ref-btn-row">
+                <button type="button" class="ref-action-btn ref-copy-btn" onclick="copyReferralLink()">
+                    <i class="fa-regular fa-copy"></i> কপি করুন
+                </button>
+                <button type="button" class="ref-action-btn ref-share-btn" onclick="shareReferralLink()">
+                    <i class="fa-brands fa-telegram"></i> শেয়ার করুন
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ─── USE LIFE vs WATCH AD CHOICE MODAL ─── -->
+<div id="lifeChoiceModal" class="profile-modal" onclick="if(event.target===this)closeLifeChoiceModal()">
+    <div class="profile-content" style="max-width:350px;">
+        <div class="profile-header">
+            <span>🎬 কীভাবে ভিডিও দেখতে চান?</span>
+            <div class="close-profile" id="close-life-choice" onclick="closeLifeChoiceModal()">&times;</div>
+        </div>
+        <div class="profile-body" style="padding:20px 16px;">
+            <p style="font-size:13.5px;color:#ddd;line-height:1.55;margin-bottom:14px;">
+                আপনার কাছে ফ্রি লাইফ আছে! ১টি লাইফ ব্যবহার করে কোনো অ্যাড ছাড়াই এখনই ভিডিওটি দেখতে পারেন।
+            </p>
+            <div class="life-choice-actions">
+                <button type="button" class="btn-choice-life" id="btn-use-life" onclick="chooseUseLife()">❤️ লাইফ ব্যবহার করুন (বাকি 0)</button>
+                <button type="button" class="btn-choice-ad" id="btn-watch-ad-choice" onclick="chooseWatchAdInstead()">📺 অ্যাড দেখুন</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script>
     document.addEventListener('keydown', e => {
         if (e.ctrlKey && ['c','s','u','p'].includes(e.key)) e.preventDefault();
@@ -1213,6 +1426,20 @@
     let idleTimeout = null, idleAdInterval = 0, idleAdsgramId = "", idleAdsgramController = null;
     let dlAdsgramId = "", dlAdsgramController = null, directAdUrl = "";
     let adInProgress = false;
+    let lifeUseInFlight = false;
+    let pendingLifeChoice = null;
+    let refActivatedOnce = false;
+    let refMutationSeq = 0;
+    const refState = {
+        loaded: false,
+        loading: false,
+        userId: '',
+        lives: 0,
+        referralLink: '',
+        referredActive: 0,
+        referredPending: 0,
+        livesPerReferral: 3
+    };
     let adsgramBoundId = "", repeatAdsgramBoundId = "", idleAdsgramBoundId = "", dlAdsgramBoundId = "";
 
     function safeInitAdsgram(blockId) {
@@ -1688,6 +1915,9 @@
         if (/^[A-Za-z0-9]{1,32}$/.test(unprotectKey)) {
             setTimeout(() => showDownloadUnlockModal(unprotectKey), 600);
         }
+    } else if (targetVideoId && targetVideoId.startsWith('ref_')) {
+        // রেফারেল স্টার্ট প্যারামিটার (startapp=ref_<user_id>) ভিডিও আইডি নয়; সার্ভার initData থেকে যাচাই করবে
+        targetVideoId = null;
     } else if (targetVideoId && isValidFirebaseKey(targetVideoId)) {
         isDeepLinkVideo = true;
     }
@@ -2139,7 +2369,7 @@
         if(idleTimeout) clearTimeout(idleTimeout);
         if(idleAdInterval <= 0) return;
         idleTimeout = setTimeout(() => {
-            if (adInProgress) { resetIdleTimer(); return; }
+            if (adInProgress || lifeUseInFlight || pendingLifeChoice) { resetIdleTimer(); return; }
             ensureAdsgramControllers();
             if(idleAdsgramController) document.getElementById('idle-popup').style.display = 'flex';
         }, idleAdInterval * 1000);
@@ -2205,7 +2435,7 @@
     }
 
     function watchVideo(id, url) {
-        if (adInProgress) return;
+        if (adInProgress || lifeUseInFlight || pendingLifeChoice) return;
         if (adCooldowns[id]) {
             showToast("অনুগ্রহ করে কুলডাউন শেষ হওয়া পর্যন্ত অপেক্ষা করুন!", "error");
             return;
@@ -2232,57 +2462,71 @@
         }
 
         if (isUnlocked(id, unlockAds)) {
-            if (!hasViewed(id)) {
-                db.ref('videos/'+id+'/views').transaction(v => (v||0)+1);
-                markViewed(id);
-            }
             if (isWithinCooldown(id)) {
+                if (!hasViewed(id)) {
+                    db.ref('videos/'+id+'/views').transaction(v => (v||0)+1);
+                    markViewed(id);
+                }
                 // Play directly
                 openTargetLink(url);
             } else {
-                // Cooldown expired → show Repeat Ad (1 ad)
-                ensureAdsgramControllers();
-                showToast("অ্যাক্সেস রিনিউ করতে ১টি অ্যাড দেখুন", "success");
-                showAdNetwork(() => {
-                    const now = Date.now();
-                    userUnlockCache[id] = now;
-                    if (tgUserId) db.ref(`users/${tgUserId}/unlocked/${id}`).set(now).catch(() => {});
-                    
-                    if (unlockBtn) {
-                        unlockBtn.innerHTML = `<i class="fa-solid fa-play"></i> সরাসরি দেখুন (Direct Play)`;
-                        unlockBtn.style.background = 'linear-gradient(135deg,#22c55e,#16a34a)';
+                // Cooldown expired → Repeat Ad (1 ad), or spend 1 Life if available
+                const runRepeatAdFlow = () => {
+                    if (!hasViewed(id)) {
+                        db.ref('videos/'+id+'/views').transaction(v => (v||0)+1);
+                        markViewed(id);
                     }
-                    showToast("🎉 অ্যাক্সেস রিনিউ হয়েছে! ভিডিও ওপেন হচ্ছে...", "success");
-                    setTimeout(() => openTargetLink(url), 800);
-                }, repeatAdsgramController || adsgramController);
+                    ensureAdsgramControllers();
+                    showToast("অ্যাক্সেস রিনিউ করতে ১টি অ্যাড দেখুন", "success");
+                    showAdNetwork(() => {
+                        const now = Date.now();
+                        userUnlockCache[id] = now;
+                        if (tgUserId) db.ref(`users/${tgUserId}/unlocked/${id}`).set(now).catch(() => {});
+                        
+                        if (unlockBtn) {
+                            unlockBtn.innerHTML = `<i class="fa-solid fa-play"></i> সরাসরি দেখুন (Direct Play)`;
+                            unlockBtn.style.background = 'linear-gradient(135deg,#22c55e,#16a34a)';
+                        }
+                        showToast("🎉 অ্যাক্সেস রিনিউ হয়েছে! ভিডিও ওপেন হচ্ছে...", "success");
+                        setTimeout(() => openTargetLink(url), 800);
+                    }, repeatAdsgramController || adsgramController);
+                };
+                if (canOfferLifeForVideo(id, url)) {
+                    openLifeChoiceModal(id, url, runRepeatAdFlow);
+                } else {
+                    runRepeatAdFlow();
+                }
             }
             return;
         }
 
-        // v.views increment (only first time)
-        if(!hasViewed(id)) {
-            db.ref('videos/'+id+'/views').transaction(v => (v||0)+1);
-            markViewed(id);
-        }
+        const runLockedAdFlow = () => {
+            // v.views increment (only first time)
+            if(!hasViewed(id)) {
+                db.ref('videos/'+id+'/views').transaction(v => (v||0)+1);
+                markViewed(id);
+            }
 
-        let prog = getProgress(id);
-        showToast(`অ্যাড দেখুন (${prog+1}/${unlockAds}) — তারপর ভিডিও ওপেন হবে`, "success");
+            let prog = getProgress(id);
+            showToast(`অ্যাড দেখুন (${prog+1}/${unlockAds}) — তারপর ভিডিও ওপেন হবে`, "success");
 
-        showAdNetwork(() => {
-            prog = prog + 1;
-            setProgress(id, prog);
+            showAdNetwork(() => {
+                prog = prog + 1;
+                setProgress(id, prog);
 
-            if(unlockBtn) {
                 if(prog >= unlockAds) {
                     const now = Date.now();
                     userUnlockCache[id] = now;
                     if (tgUserId) db.ref(`users/${tgUserId}/unlocked/${id}`).set(now).catch(() => {});
                     
-                    unlockBtn.innerHTML = `<i class="fa-solid fa-play"></i> সরাসরি দেখুন (Direct Play)`;
-                    unlockBtn.style.background = 'linear-gradient(135deg,#22c55e,#16a34a)';
+                    if(unlockBtn) {
+                        unlockBtn.innerHTML = `<i class="fa-solid fa-play"></i> সরাসরি দেখুন (Direct Play)`;
+                        unlockBtn.style.background = 'linear-gradient(135deg,#22c55e,#16a34a)';
+                    }
                     showToast("🎉 আনলক হয়েছে! ভিডিও ওপেন হচ্ছে...", "success");
+                    triggerRefActivate();
                     setTimeout(() => openTargetLink(url), 800);
-                } else {
+                } else if(unlockBtn) {
                     showToast(`আরো ${unlockAds - prog}টি অ্যাড দেখতে হবে`, "success");
                     if (adInterval > 0) {
                         startButtonCooldown(id, adInterval, unlockAds, prog);
@@ -2290,12 +2534,18 @@
                         unlockBtn.innerHTML = `<i class="fa-solid fa-lock"></i> UNLOCK — ${prog}/${unlockAds} ADS`;
                     }
                 }
-            }
-        });
+            });
+        };
+
+        if (canOfferLifeForVideo(id, url)) {
+            openLifeChoiceModal(id, url, runLockedAdFlow);
+        } else {
+            runLockedAdFlow();
+        }
     }
 
     function handleFC(id, url, reqAds) {
-        if (adInProgress) return;
+        if (adInProgress || lifeUseInFlight) return;
         if (!url) url = fcUrls[id] || '';   // onclick থেকে null এলে map থেকে নিই
         let prog = getFcProgress(id);
         if(prog>=reqAds) {
@@ -2700,8 +2950,284 @@
         });
         let j = {};
         try { j = await r.json(); } catch (e) {}
-        if (!r.ok) throw new Error(j.error || 'সার্ভার ত্রুটি');
+        if (!r.ok) {
+            const err = new Error(j.error || 'সার্ভার ত্রুটি');
+            err.status = r.status;
+            throw err;
+        }
         return j;
+    }
+
+    // ─── Referral & Lives System (Telegram Mini App Only, Server-Trusted via MongoDB) ───
+    function getTgInitData() {
+        if (!isTgMiniApp()) return '';
+        return String((window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) || '').trim();
+    }
+
+    function isRefEligible() {
+        return Boolean(isTgMiniApp() && getTgInitData());
+    }
+
+    function canOfferLifeForVideo(id, url) {
+        if (!isRefEligible() || refState.lives <= 0) return false;
+        if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(id || ''))) return false;
+        if (!url || typeof url !== 'string' || !/^(https?:\/\/|tg:\/\/)/i.test(url.trim())) return false;
+        return true;
+    }
+
+    function updateRefUi() {
+        const headerBtn = document.getElementById('ref-header-btn');
+        if (!isRefEligible()) {
+            if (headerBtn) headerBtn.style.display = 'none';
+            return;
+        }
+        if (headerBtn) headerBtn.style.display = 'inline-flex';
+        const headerLives = document.getElementById('header-lives-count');
+        if (headerLives) headerLives.textContent = String(refState.lives);
+        const modalLives = document.getElementById('ref-modal-lives');
+        if (modalLives) modalLives.textContent = String(refState.lives);
+        const modalActive = document.getElementById('ref-modal-active');
+        if (modalActive) modalActive.textContent = String(refState.referredActive);
+        const modalPending = document.getElementById('ref-modal-pending');
+        if (modalPending) modalPending.textContent = String(refState.referredPending);
+        const perCount = document.getElementById('ref-per-count');
+        if (perCount) perCount.textContent = String(refState.livesPerReferral);
+        const linkEl = document.getElementById('ref-link-display');
+        if (linkEl) {
+            // XSS নিয়ম: রেফারেল লিংক অবশ্যই textContent দিয়ে বসানো হবে, কখনোই innerHTML নয়
+            linkEl.textContent = refState.referralLink || (refState.loading ? 'লোড হচ্ছে...' : 'লিংক লোড করা যায়নি');
+        }
+    }
+
+    async function fetchRefMe() {
+        if (!isRefEligible() || refState.loading) return null;
+        const initData = getTgInitData();
+        if (!initData) return null;
+        const seqAtStart = refMutationSeq;
+        refState.loading = true;
+        updateRefUi();
+        try {
+            const res = await unlockApi('/api/ref/me', { init_data: initData });
+            if (res && res.ok) {
+                refState.loaded = true;
+                refState.userId = String(res.user_id || '');
+                if (refMutationSeq === seqAtStart) {
+                    refState.lives = Math.max(0, parseInt(res.lives, 10) || 0);
+                }
+                refState.referralLink = safeUrl(res.referral_link);
+                refState.referredActive = Math.max(0, parseInt(res.referred_active, 10) || 0);
+                refState.referredPending = Math.max(0, parseInt(res.referred_pending, 10) || 0);
+                const lpr = parseInt(res.lives_per_referral, 10);
+                refState.livesPerReferral = (!isNaN(lpr) && lpr > 0) ? lpr : 3;
+            }
+            return res;
+        } catch (e) {
+            console.warn("Referral profile load failed:", e && e.message ? e.message : e);
+            return null;
+        } finally {
+            refState.loading = false;
+            updateRefUi();
+        }
+    }
+
+    function triggerRefActivate() {
+        if (!isRefEligible() || refActivatedOnce) return;
+        const initData = getTgInitData();
+        if (!initData) return;
+        unlockApi('/api/ref/activate', { init_data: initData })
+            .then(res => {
+                if (res && typeof res.lives === 'number') {
+                    refMutationSeq++;
+                    refState.lives = Math.max(0, Math.floor(res.lives));
+                    updateRefUi();
+                }
+                if (res && res.activated) {
+                    refActivatedOnce = true;
+                    fetchRefMe();
+                }
+            })
+            .catch(e => {
+                console.warn("Referral activate skipped/failed:", e && e.message ? e.message : e);
+            });
+    }
+
+    function openReferralModal() {
+        if (!isRefEligible()) return;
+        const modal = document.getElementById('referralModal');
+        if (modal) modal.style.display = 'flex';
+        updateRefUi();
+        if (!refState.loaded && !refState.loading) {
+            fetchRefMe();
+        }
+    }
+
+    function closeReferralModal() {
+        const modal = document.getElementById('referralModal');
+        if (modal) modal.style.display = 'none';
+    }
+
+    function copyReferralLink() {
+        if (!refState.referralLink) {
+            showToast("রেফারেল লিংক লোড হচ্ছে, একটু অপেক্ষা করুন...", "error");
+            fetchRefMe();
+            return;
+        }
+        const link = refState.referralLink;
+        const fallbackCopy = () => {
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = link;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                const ok = document.execCommand('copy');
+                ta.remove();
+                if (ok) showToast("✅ রেফারেল লিংক কপি হয়েছে!", "success");
+                else showToast("কপি করা যায়নি, লিংকটি চেপে ধরে কপি করুন", "error");
+            } catch (e) {
+                showToast("কপি করা যায়নি, লিংকটি চেপে ধরে কপি করুন", "error");
+            }
+        };
+        if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            navigator.clipboard.writeText(link)
+                .then(() => showToast("✅ রেফারেল লিংক কপি হয়েছে!", "success"))
+                .catch(fallbackCopy);
+        } else {
+            fallbackCopy();
+        }
+    }
+
+    function shareReferralLink() {
+        if (!refState.referralLink) {
+            showToast("রেফারেল লিংক লোড হচ্ছে, একটু অপেক্ষা করুন...", "error");
+            fetchRefMe();
+            return;
+        }
+        const shareText = "🎬 সেরা সব প্রিমিয়াম ভিডিও দেখুন আমাদের মিনি অ্যাপে! নিচের লিংকে ক্লিক করে ওপেন করুন 👇";
+        const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(refState.referralLink)}&text=${encodeURIComponent(shareText)}`;
+        try {
+            if (window.Telegram?.WebApp?.openTelegramLink) {
+                window.Telegram.WebApp.openTelegramLink(shareUrl);
+            } else if (window.Telegram?.WebApp?.openLink) {
+                window.Telegram.WebApp.openLink(shareUrl);
+            } else {
+                window.open(shareUrl, '_blank');
+            }
+        } catch (e) {
+            window.open(shareUrl, '_blank');
+        }
+    }
+
+    function openLifeChoiceModal(id, url, normalAdFlowFn) {
+        if (lifeUseInFlight || adInProgress) return;
+        pendingLifeChoice = { id, url, normalAdFlowFn };
+        const modal = document.getElementById('lifeChoiceModal');
+        const useBtn = document.getElementById('btn-use-life');
+        const adBtn = document.getElementById('btn-watch-ad-choice');
+        if (useBtn) {
+            useBtn.disabled = false;
+            useBtn.textContent = `❤️ লাইফ ব্যবহার করুন (বাকি ${refState.lives})`;
+        }
+        if (adBtn) {
+            adBtn.disabled = false;
+            adBtn.textContent = '📺 অ্যাড দেখুন';
+        }
+        if (modal) modal.style.display = 'flex';
+    }
+
+    function closeLifeChoiceModal() {
+        if (lifeUseInFlight) return;
+        pendingLifeChoice = null;
+        const modal = document.getElementById('lifeChoiceModal');
+        if (modal) modal.style.display = 'none';
+    }
+
+    function chooseWatchAdInstead() {
+        if (lifeUseInFlight || adInProgress) return;
+        const choice = pendingLifeChoice;
+        pendingLifeChoice = null;
+        const modal = document.getElementById('lifeChoiceModal');
+        if (modal) modal.style.display = 'none';
+        if (choice && typeof choice.normalAdFlowFn === 'function') {
+            choice.normalAdFlowFn();
+        }
+    }
+
+    async function chooseUseLife() {
+        if (lifeUseInFlight || adInProgress || !pendingLifeChoice) return;
+        const choice = pendingLifeChoice;
+        const initData = getTgInitData();
+        if (!initData) {
+            pendingLifeChoice = null;
+            const modal = document.getElementById('lifeChoiceModal');
+            if (modal) modal.style.display = 'none';
+            if (typeof choice.normalAdFlowFn === 'function') choice.normalAdFlowFn();
+            return;
+        }
+
+        lifeUseInFlight = true;
+        refMutationSeq++;
+        const useBtn = document.getElementById('btn-use-life');
+        const adBtn = document.getElementById('btn-watch-ad-choice');
+        if (useBtn) {
+            useBtn.disabled = true;
+            useBtn.textContent = '⏳ যাচাই করা হচ্ছে...';
+        }
+        if (adBtn) adBtn.disabled = true;
+
+        try {
+            const res = await unlockApi('/api/ref/use_life', {
+                init_data: initData,
+                video_id: String(choice.id)
+            });
+            refMutationSeq++;
+            if (res && typeof res.lives === 'number') {
+                refState.lives = Math.max(0, Math.floor(res.lives));
+            } else {
+                refState.lives = Math.max(0, refState.lives - 1);
+            }
+            updateRefUi();
+            lifeUseInFlight = false;
+            pendingLifeChoice = null;
+            const modal = document.getElementById('lifeChoiceModal');
+            if (modal) modal.style.display = 'none';
+
+            if (!hasViewed(choice.id)) {
+                db.ref('videos/' + choice.id + '/views').transaction(v => (v || 0) + 1);
+                markViewed(choice.id);
+            }
+            showToast("❤️ ১টি লাইফ ব্যবহৃত হয়েছে! অ্যাড ছাড়াই ভিডিও ওপেন হচ্ছে...", "success");
+            openTargetLink(choice.url);
+        } catch (err) {
+            if (err && err.status === 403) {
+                refMutationSeq++;
+                refState.lives = 0;
+                updateRefUi();
+            } else {
+                fetchRefMe();
+            }
+            lifeUseInFlight = false;
+            pendingLifeChoice = null;
+            const modal = document.getElementById('lifeChoiceModal');
+            if (modal) modal.style.display = 'none';
+            showToast((err && err.message) ? err.message : "লাইফ ব্যবহার করা যায়নি, অ্যাড দেখানো হচ্ছে...", "error");
+            if (typeof choice.normalAdFlowFn === 'function') {
+                choice.normalAdFlowFn();
+            }
+        }
+    }
+
+    if (isRefEligible()) {
+        updateRefUi();
+        fetchRefMe().then(res => {
+            if (!res && !refState.loaded) {
+                setTimeout(() => {
+                    if (!refState.loaded) fetchRefMe();
+                }, 3000);
+            }
+        });
     }
 
     function showDownloadUnlockModal(fileKey) {
@@ -2751,7 +3277,7 @@
         }
 
         if (!/^[A-Za-z0-9]{1,32}$/.test(fileKey)) return;
-        if (adInProgress) return;
+        if (adInProgress || lifeUseInFlight) return;
         const initData = window.Telegram?.WebApp?.initData || '';
         if (!initData) {
             showToast("টেলিগ্রাম অ্যাপের ভেতর থেকে খুলুন", "error");
