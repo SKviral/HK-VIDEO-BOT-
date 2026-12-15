@@ -635,49 +635,58 @@ def _scheduled_post_worker():
                     user["pending_web_video_id"] = item.get("web_video_id", "")
                     user["pending_web_post_link"] = item.get("web_post_link", "")
                     user["pending_web_ads"] = item.get("web_ads", 1)
+                    if item.get("post_header_override") is not None:
+                        user["post_header"] = item.get("post_header_override", "")
 
                     sched_silent = bool(get_setting("schedule_silent_mode", 0))
                     silent_note = "\n🔕 সাইলেন্ট মোড: চালু" if sched_silent else ""
+                    is_repost = bool(item.get("is_repost"))
 
                     if cat_id:
                         cat = get_category(cat_id)
-                        if not user.get("pending_web_post_link"):
+                        if not user.get("pending_web_post_link") and not is_repost:
                             user["pending_web_post_link"] = create_web_video_entry(user, cat.get("name", "Others") if cat else "Others", persist_to_user=False)
                         count = _post_to_category(cat_id, mtype, mid_, user, d_link, s_link, is_scheduled=True)
                         cat_name = _html.escape(str(cat['name'])) if cat else "Unknown"
-                        try: bot.send_message(admin_id, f"⏰ <b>সিডিউল পোস্ট সম্পন্ন!</b>\n📂 ক্যাটাগরি: <b>{cat_name}</b>\n📤 {count}টি চ্যানেলে পোস্ট হয়েছে।{silent_note}")
+                        title_tag = "🔁 <b>সিডিউল রিপোস্ট সম্পন্ন!</b>" if is_repost else "⏰ <b>সিডিউল পোস্ট সম্পন্ন!</b>"
+                        try: bot.send_message(admin_id, f"{title_tag}\n📂 ক্যাটাগরি: <b>{cat_name}</b>\n📤 {count}টি চ্যানেলে পোস্ট হয়েছে।{silent_note}")
                         except: pass
                     else:
-                        if not user.get("pending_web_post_link"):
+                        if not user.get("pending_web_post_link") and not is_repost:
                             user["pending_web_post_link"] = create_web_video_entry(user, "Others", persist_to_user=False)
-                        ph = apply_filters(user.get('post_header',''), admin_id)
-                        pf = apply_filters(user.get('post_footer',''), admin_id)
-                        ph_t = f"{ph}\n\n" if ph else ""
-                        pf_t = f"\n\n{pf}" if pf else ""
-                        protect = bool(get_setting("protect_content", 0))
-                        rpt = max(1, min(user.get("link_repeat_count",1),5))
-                        file_count = _get_file_count_from_link(d_link)
-                        fc_txt = f"📁 <b>মোট ফাইল: {file_count}টি</b>\n" if file_count > 0 else ""
+                        if is_repost:
+                            count = _do_post_all_channels(admin_id, user, mtype, mid_, d_link, s_link, reset_state=False, is_scheduled=True)
+                            try: bot.send_message(admin_id, f"🔁 <b>সিডিউল রিপোস্ট সম্পন্ন!</b>\n📤 {count}টি চ্যানেলে পোস্ট হয়েছে।{silent_note}")
+                            except: pass
+                        else:
+                            ph = apply_filters(user.get('post_header',''), admin_id)
+                            pf = apply_filters(user.get('post_footer',''), admin_id)
+                            ph_t = f"{ph}\n\n" if ph else ""
+                            pf_t = f"\n\n{pf}" if pf else ""
+                            protect = bool(get_setting("protect_content", 0))
+                            rpt = max(1, min(user.get("link_repeat_count",1),5))
+                            file_count = _get_file_count_from_link(d_link)
+                            fc_txt = f"📁 <b>মোট ফাইল: {file_count}টি</b>\n" if file_count > 0 else ""
 
-                        ad_cap = f"{ph_t}{fc_txt}⬇️ ভিডিও ডাউনলোড করতে নিচের বাটনে ক্লিক করুন{pf_t}".strip()
-                        dl_share_link = user.get("pending_web_post_link") or s_link
-                        ad_share = clean_html(ad_cap) + f"\n\n⬇️ ডাউনলোড করুন:\n{dl_share_link}"
-                        ad_mk = _build_post_markup(user, s_link, ad_share)
-                        
-                        pr_links = "\n".join([d_link]*rpt)
-                        pr_cap = f"{ph_t}{fc_txt}🔗 <b>Direct Download:</b>\n{pr_links}{pf_t}".strip() if user.get("btn_link_in_caption",1) else f"{ph_t}{fc_txt}{pf_t}".strip()
-                        pr_share = clean_html(pr_cap)
-                        pr_mk = _build_post_markup(user, d_link, pr_share, is_premium=True)
-                        _set_post_ctx(user, d_link)
-                        count = 0
-                        for ch in auto_channels_col.find({"type":"ad","status":"on"}):
-                            try: _send_media(ch['channel_id'], mtype, mid_, ad_cap, ad_mk, protect, disable_notification=sched_silent); count+=1
+                            ad_cap = f"{ph_t}{fc_txt}⬇️ ভিডিও ডাউনলোড করতে নিচের বাটনে ক্লিক করুন{pf_t}".strip()
+                            dl_share_link = user.get("pending_web_post_link") or s_link
+                            ad_share = clean_html(ad_cap) + f"\n\n⬇️ ডাউনলোড করুন:\n{dl_share_link}"
+                            ad_mk = _build_post_markup(user, s_link, ad_share)
+                            
+                            pr_links = "\n".join([d_link]*rpt)
+                            pr_cap = f"{ph_t}{fc_txt}🔗 <b>Direct Download:</b>\n{pr_links}{pf_t}".strip() if user.get("btn_link_in_caption",1) else f"{ph_t}{fc_txt}{pf_t}".strip()
+                            pr_share = clean_html(pr_cap)
+                            pr_mk = _build_post_markup(user, d_link, pr_share, is_premium=True)
+                            _set_post_ctx(user, d_link)
+                            count = 0
+                            for ch in auto_channels_col.find({"type":"ad","status":"on"}):
+                                try: _send_media(ch['channel_id'], mtype, mid_, ad_cap, ad_mk, protect, disable_notification=sched_silent); count+=1
+                                except: pass
+                            for ch in auto_channels_col.find({"type":"premium","status":"on"}):
+                                try: _send_media(ch['channel_id'], mtype, mid_, pr_cap, pr_mk, protect, disable_notification=sched_silent); count+=1
+                                except: pass
+                            try: bot.send_message(admin_id, f"⏰ <b>সিডিউল পোস্ট সম্পন্ন!</b>\n📤 {count}টি চ্যানেলে পোস্ট হয়েছে।{silent_note}")
                             except: pass
-                        for ch in auto_channels_col.find({"type":"premium","status":"on"}):
-                            try: _send_media(ch['channel_id'], mtype, mid_, pr_cap, pr_mk, protect, disable_notification=sched_silent); count+=1
-                            except: pass
-                        try: bot.send_message(admin_id, f"⏰ <b>সিডিউল পোস্ট সম্পন্ন!</b>\n📤 {count}টি চ্যানেলে পোস্ট হয়েছে।{silent_note}")
-                        except: pass
 
                     scheduled_col.update_one(
                         {"_id": item["_id"]},
@@ -1123,10 +1132,34 @@ def _send_media(ch_id, mtype, mid, caption, markup, protect=False, track=True, d
     if disable_notification and not pv:
         kw["disable_notification"] = True
     try:
-        if mtype == 'photo': msg = bot.send_photo(ch_id, mid, **kw)
+        if mtype == 'photo':
+            photo_src = mid
+            if isinstance(mid, str) and mid.startswith(('http://', 'https://')):
+                cached_fid = ctx.get("_cached_photo_fid")
+                if cached_fid:
+                    photo_src = cached_fid
+            try:
+                msg = bot.send_photo(ch_id, photo_src, **kw)
+            except Exception as pe:
+                # এক্সটার্নাল থাম্বনেইল URL টেলিগ্রাম সরাসরি ফেচ করতে না পারলে ডাউনলোড করে পাঠানো
+                if isinstance(photo_src, str) and photo_src.startswith(('http://', 'https://')):
+                    resp_img = requests.get(photo_src, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+                    resp_img.raise_for_status()
+                    bio_img = io.BytesIO(resp_img.content)
+                    bio_img.name = "thumb.jpg"
+                    msg = bot.send_photo(ch_id, bio_img, **kw)
+                else:
+                    raise pe
+            if msg and getattr(msg, "photo", None) and isinstance(mid, str) and mid.startswith(('http://', 'https://')) and ctx:
+                ctx["_cached_photo_fid"] = msg.photo[-1].file_id
         elif mtype == 'video': msg = bot.send_video(ch_id, mid, **kw)
         elif mtype == 'document': msg = bot.send_document(ch_id, mid, **kw)
         elif mtype == 'audio': msg = bot.send_audio(ch_id, mid, **kw)
+        elif mtype == 'text' or not mid:
+            msg_kw = {"reply_markup": markup, "disable_web_page_preview": True}
+            if disable_notification and not pv:
+                msg_kw["disable_notification"] = True
+            msg = bot.send_message(ch_id, caption or "🎬", **msg_kw)
         else: return None
     except Exception as e:
         if not pv: _handle_post_failure(ch_id, e)
@@ -1364,6 +1397,7 @@ def _main_menu():
     m.row(_btn("📢 ব্রডকাস্ট", "broadcast"), _btn("⏰ সিডিউল", "menu_schedule"))
     m.row(_btn("📂 ক্যাটাগরি", "menu_categories"), _btn("ℹ️ হেল্প", "help_menu"))
     m.row(_btn("📊 পোল সিস্টেম", "menu_poll"), _btn("🕒 Temp Post", "menu_temp_post"))
+    m.add(_btn("🔁 পুরনো পোস্ট রিপোস্ট", "menu_repost"))
     return m
 
 def _admin_reply_keyboard():
@@ -3424,6 +3458,582 @@ def _handle_poll_message(message, cid, user, step):
     return False
 
 
+# ══════════════════════════════════════════════════
+#  🔁 পুরনো ভিডিও রিপোস্ট ও সিডিউল সিস্টেম
+#  Firebase-এর পুরনো ভিডিও ওয়েবসাইটে নতুন কপি না বানিয়েই
+#  বর্তমান বাটন, ভিডিও দেখার নিয়ম ও চ্যানেল সেটিংসসহ
+#  চ্যানেলে রিপোস্ট অথবা সিডিউল করার সিস্টেম।
+# ══════════════════════════════════════════════════
+_repost_fb_cache = {"ts": 0.0, "items": []}
+_repost_fb_lock = threading.Lock()
+_repost_page_cache = {}   # cid -> [video_id, ...]
+
+
+def _norm_fb_video_item(vid_id, v):
+    if not isinstance(v, dict):
+        return None
+    vid_key = str(vid_id or "").strip()
+    if not vid_key:
+        return None
+    try:
+        ts_val = int(v.get("timestamp") or 0)
+    except (ValueError, TypeError):
+        ts_val = 0
+    try:
+        views_val = int(v.get("views") or 0)
+    except (ValueError, TypeError):
+        views_val = 0
+    try:
+        likes_val = int(v.get("likes") or 0)
+    except (ValueError, TypeError):
+        likes_val = 0
+    try:
+        ads_val = max(1, int(v.get("watchAds") or 1))
+    except (ValueError, TypeError):
+        ads_val = 1
+    return {
+        "video_id": vid_key,
+        "title": str(v.get("title") or "Untitled Video").strip(),
+        "category": str(v.get("category") or "Others").strip() or "Others",
+        "thumb": str(v.get("thumb") or "").strip(),
+        "url": str(v.get("url") or "").strip(),
+        "views": views_val,
+        "likes": likes_val,
+        "watchAds": ads_val,
+        "timestamp": ts_val,
+        "web_post_link": _web_app_post_link(vid_key),
+    }
+
+
+def _fetch_firebase_videos_list(force_refresh=False):
+    """Firebase /videos থেকে পুরনো ভিডিও তালিকা আনে (২৫ সেকেন্ড ক্যাশসহ)।"""
+    if not FIREBASE_DB_URL:
+        return []
+    now = time.time()
+    with _repost_fb_lock:
+        if not force_refresh and _repost_fb_cache["items"] and (now - _repost_fb_cache["ts"] < 25):
+            return list(_repost_fb_cache["items"])
+    try:
+        clean_url = FIREBASE_DB_URL.rstrip("/")
+        resp = requests.get(f"{clean_url}/videos.json", timeout=15)
+        resp.raise_for_status()
+        raw = resp.json()
+        items = []
+        if isinstance(raw, dict):
+            for k, v in raw.items():
+                norm = _norm_fb_video_item(k, v)
+                if norm:
+                    items.append(norm)
+        elif isinstance(raw, list):
+            for idx, v in enumerate(raw):
+                norm = _norm_fb_video_item(str(idx), v)
+                if norm:
+                    items.append(norm)
+        items.sort(key=lambda x: (x["timestamp"], x["video_id"]), reverse=True)
+        with _repost_fb_lock:
+            _repost_fb_cache["ts"] = time.time()
+            _repost_fb_cache["items"] = items
+        return list(items)
+    except Exception as e:
+        logger.warning(f"Repost Firebase list error: {e}")
+        with _repost_fb_lock:
+            return list(_repost_fb_cache["items"])
+
+
+def _fetch_firebase_video_by_id(video_id):
+    """একটি নির্দিষ্ট Firebase ভিডিওর তথ্য আনে।"""
+    vid = str(video_id or "").strip()
+    if not vid or not FIREBASE_DB_URL:
+        return None
+    try:
+        clean_url = FIREBASE_DB_URL.rstrip("/")
+        resp = requests.get(f"{clean_url}/videos/{quote(vid, safe='')}.json", timeout=12)
+        if resp.ok:
+            data = resp.json()
+            norm = _norm_fb_video_item(vid, data)
+            if norm:
+                return norm
+    except Exception as e:
+        logger.warning(f"Repost Firebase single fetch [{vid}]: {e}")
+    return None
+
+
+def _resolve_repost_media(d_link, thumb_url):
+    """রিপোস্টের জন্য থাম্বনেইল মিডিয়া নির্ধারণ করে: আগে URL/Telegram thumb_file_id, না থাকলে টেক্সট।"""
+    t_url = str(thumb_url or "").strip()
+    if t_url.startswith(("http://", "https://")):
+        return "photo", t_url
+    # যদি Firebase-এ থাম্বনেইল না থাকে তবে MongoDB files কালেকশন থেকে খোঁজা
+    if d_link:
+        m = re.search(r'[?&]start=([A-Za-z0-9]+)', str(d_link))
+        if m:
+            key = m.group(1)
+            fdoc = files_col.find_one({"$or": [{"file_key": key}, {"batch_id": key}]})
+            if fdoc:
+                if fdoc.get("thumb_file_id"):
+                    return "photo", fdoc["thumb_file_id"]
+                if fdoc.get("auto_thumb_url") and str(fdoc["auto_thumb_url"]).startswith(("http://", "https://")):
+                    return "photo", str(fdoc["auto_thumb_url"]).strip()
+    return "text", ""
+
+
+def _execute_old_video_repost(admin_id, video_id, mode="now", category_id="", scheduled_at_bd="", custom_title=None, fallback_video=None):
+    """
+    পুরনো ভিডিও চ্যানেলে রিপোস্ট বা সিডিউল করে।
+    • ওয়েবসাইট / Firebase-এ নতুন এন্ট্রি তৈরি করে না (পুরনো লিংকই থাকে)।
+    • বর্তমান বটের বাটন, ভিডিও দেখার নিয়ম (টিউটোরিয়াল), কাস্টম বাটন, ফুটার ও সাইলেন্ট মোড ব্যবহার করে।
+    """
+    vid = str(video_id or "").strip()
+    if not vid:
+        return {"ok": False, "error": "ভিডিও আইডি দেওয়া হয়নি"}
+
+    v = _fetch_firebase_video_by_id(vid)
+    if not v and isinstance(fallback_video, dict):
+        v = _norm_fb_video_item(vid, fallback_video)
+    if not v:
+        return {"ok": False, "error": "Firebase-এ ভিডিওটি পাওয়া যায়নি"}
+
+    d_link = (v.get("url") or "").strip()
+    web_post_link = _web_app_post_link(vid)
+    s_link = get_short_link(d_link) if d_link else web_post_link
+    raw_title = (v.get("title") or "Untitled Video").strip()
+
+    if isinstance(custom_title, str) and custom_title.strip():
+        caption_header = custom_title.strip()
+    else:
+        caption_header = "" if raw_title.lower() in ("untitled video", "untitled") else raw_title
+
+    mtype, mid_val = _resolve_repost_media(d_link, v.get("thumb", ""))
+    cat_clean = "" if str(category_id or "").strip() in ("", "all") else str(category_id).strip()
+
+    if cat_clean and not get_category(cat_clean):
+        return {"ok": False, "error": "নির্বাচিত ক্যাটাগরি পাওয়া যায়নি"}
+
+    # বর্তমান অ্যাডমিন সেটিংস নিয়ে টেম্পোরারি কনটেক্সট (DB-তে অ্যাডমিনের সেটিংস বদলাবে না)
+    user_ctx = dict(get_user(admin_id))
+    user_ctx["pending_link"] = d_link
+    user_ctx["pending_short_link"] = s_link
+    user_ctx["pending_web_video_id"] = vid
+    user_ctx["pending_web_post_link"] = web_post_link
+    user_ctx["pending_web_title"] = raw_title
+    user_ctx["pending_thumb_url"] = v.get("thumb", "")
+    user_ctx["pending_web_ads"] = int(v.get("watchAds") or 1)
+    user_ctx["post_header"] = caption_header
+
+    mode = str(mode or "now").strip().lower()
+
+    if mode == "now":
+        if cat_clean:
+            count = _post_to_category(cat_clean, mtype, mid_val, user_ctx, d_link, s_link, is_scheduled=False)
+        else:
+            count = _do_post_all_channels(admin_id, user_ctx, mtype, mid_val, d_link, s_link, reset_state=False, is_scheduled=False)
+        _inc_stat("uploads")
+        return {
+            "ok": True,
+            "mode": "now",
+            "count": count,
+            "video_id": vid,
+            "title": raw_title,
+            "web_post_link": web_post_link,
+            "silent": bool(get_setting("direct_silent_mode", 0)),
+        }
+
+    if mode in ("schedule", "draft"):
+        raw_time = str(scheduled_at_bd or "").strip().replace("T", " ")
+        if mode == "draft" or not raw_time:
+            dt_iso = (datetime.utcnow() + timedelta(days=3650)).isoformat()
+            time_set = False
+            time_label = "অনির্ধারিত (ড্রাফট কিউ)"
+        else:
+            try:
+                dt_bd = datetime.strptime(raw_time[:16], "%Y-%m-%d %H:%M")
+                dt_utc = dt_bd - timedelta(hours=6)
+                dt_iso = dt_utc.isoformat()
+                time_set = True
+                time_label = dt_bd.strftime("%Y-%m-%d %H:%M")
+            except ValueError:
+                return {"ok": False, "error": "সময়ের ফরম্যাট সঠিক নয়! ফরম্যাট: YYYY-MM-DD HH:MM"}
+
+        sched_id = str(uuid.uuid4().hex)[:10]
+        scheduled_col.insert_one({
+            "sched_id": sched_id,
+            "admin_id": str(admin_id),
+            "media_type": mtype,
+            "media_id": mid_val,
+            "d_link": d_link,
+            "s_link": s_link,
+            "category_id": cat_clean,
+            "web_title": raw_title,
+            "post_header_override": caption_header,
+            "thumb_url": v.get("thumb", ""),
+            "web_video_id": vid,
+            "web_post_link": web_post_link,
+            "web_ads": int(v.get("watchAds") or 1),
+            "is_repost": True,
+            "scheduled_at": dt_iso,
+            "time_set": time_set,
+            "status": "pending",
+            "created_at": datetime.now().isoformat(),
+        })
+        return {
+            "ok": True,
+            "mode": mode,
+            "sched_id": sched_id,
+            "time_label": time_label,
+            "video_id": vid,
+            "title": raw_title,
+            "web_post_link": web_post_link,
+            "silent": bool(get_setting("schedule_silent_mode", 0)),
+        }
+
+    return {"ok": False, "error": "অবৈধ মোড (now / schedule / draft দিন)"}
+
+
+def _repost_fmt_date(ts_ms):
+    if not ts_ms:
+        return "—"
+    try:
+        dt = datetime.fromtimestamp(int(ts_ms) / 1000.0, timezone(timedelta(hours=6)))
+        return dt.strftime("%d %b %Y")
+    except Exception:
+        return "—"
+
+
+def _repost_render_list(cid, mid, sort_key="new", page=0, query=""):
+    items = _fetch_firebase_videos_list(force_refresh=False)
+    q = str(query or "").strip().lower()
+    if q:
+        items = [x for x in items if q in x["title"].lower() or q in x["category"].lower() or q in x["video_id"].lower()]
+
+    if sort_key == "old":
+        items = sorted(items, key=lambda x: (x["timestamp"], x["video_id"]))
+        heading = "🕰️ পুরনো ভিডিও (পুরনো → নতুন)"
+    elif sort_key == "top":
+        items = sorted(items, key=lambda x: (x["views"], x["likes"]), reverse=True)
+        heading = "🔥 সর্বাধিক দেখা ভিডিও"
+    else:
+        items = sorted(items, key=lambda x: (x["timestamp"], x["video_id"]), reverse=True)
+        heading = "📋 সাম্প্রতিক ভিডিও (নতুন → পুরনো)"
+
+    if q:
+        heading = f"🔍 সার্চ ফলাফল: \"{_html.escape(query[:30])}\""
+
+    per_page = 8
+    total = len(items)
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = max(0, min(page, total_pages - 1))
+    slice_items = items[page * per_page : (page + 1) * per_page]
+
+    _repost_page_cache[cid] = [x["video_id"] for x in slice_items]
+
+    m = _mk()
+    if not slice_items:
+        txt = f"<b>{heading}</b>\n{'─'*26}\nকোনো ভিডিও পাওয়া যায়নি।"
+    else:
+        lines = [f"<b>{heading}</b>", f"মোট: <b>{total}</b>টি | পেজ: <b>{page+1}/{total_pages}</b>", "─" * 26]
+        for idx, it in enumerate(slice_items):
+            t_short = it["title"][:28] + ("…" if len(it["title"]) > 28 else "")
+            lines.append(f"{page*per_page + idx + 1}. <b>{_html.escape(t_short)}</b> — 👁️ {it['views']} | 📂 {_html.escape(it['category'])}")
+            m.add(_btn(f"🎬 {t_short[:24]} (👁️{it['views']})", f"rp_pick_{idx}"))
+        txt = "\n".join(lines)
+
+    if total_pages > 1 and not q:
+        nav = []
+        if page > 0:
+            nav.append(_btn("◀️ আগের", f"rp_list_{sort_key}_{page-1}"))
+        nav.append(_btn(f"{page+1}/{total_pages}", "noop"))
+        if page < total_pages - 1:
+            nav.append(_btn("পরের ▶️", f"rp_list_{sort_key}_{page+1}"))
+        m.row(*nav)
+
+    m.add(_btn("🔍 নতুন সার্চ", "rp_search"))
+    m.add(_back("menu_repost"))
+    if mid:
+        try: bot.edit_message_text(txt, cid, mid, reply_markup=m)
+        except Exception: bot.send_message(cid, txt, reply_markup=m)
+    else:
+        bot.send_message(cid, txt, reply_markup=m)
+
+
+def _repost_show_video_card(cid, mid, video_id, custom_title=None):
+    v = _fetch_firebase_video_by_id(video_id)
+    if not v:
+        if mid:
+            try: bot.edit_message_text("⚠️ ভিডিওটি Firebase-এ পাওয়া যায়নি।", cid, mid, reply_markup=_mk().add(_back("menu_repost")))
+            except Exception: pass
+        else:
+            bot.send_message(cid, "⚠️ ভিডিওটি Firebase-এ পাওয়া যায়নি।")
+        return
+
+    update_user(cid, {
+        "repost_vid": video_id,
+        "repost_custom_title": (custom_title if custom_title is not None else ""),
+        "step": "none",
+    })
+    shown_title = (custom_title.strip() if isinstance(custom_title, str) and custom_title.strip() else v["title"])
+    thumb_st = "✅ আছে" if v["thumb"] else "⚠️ নেই (টেক্সট/অটো ফলব্যাক)"
+    d_silent = get_setting("direct_silent_mode", 0)
+    s_silent = get_setting("schedule_silent_mode", 0)
+
+    txt = (
+        f"🔁 <b>পুরনো ভিডিও রিপোস্ট প্রিভিউ</b>\n"
+        f"{'─'*26}\n"
+        f"🎬 <b>শিরোনাম:</b> {_html.escape(shown_title)}\n"
+        f"📂 <b>আগের ক্যাটাগরি:</b> {_html.escape(v['category'])}\n"
+        f"👁️ <b>ভিউ:</b> <b>{v['views']}</b> | ❤️ <b>লাইক:</b> {v['likes']}\n"
+        f"📅 <b>আপলোড তারিখ:</b> {_repost_fmt_date(v['timestamp'])}\n"
+        f"🖼️ <b>থাম্বনেইল:</b> {thumb_st}\n"
+        f"🔗 <b>লিংক:</b> <code>{_html.escape(v['web_post_link'])}</code>\n"
+        f"{'─'*26}\n"
+        f"🔕 ডিরেক্ট সাইলেন্ট: {_ico(d_silent)} | সিডিউল সাইলেন্ট: {_ico(s_silent)}\n"
+        f"💡 <i>ওয়েবসাইটে নতুন কপি তৈরি হবে না — শুধু চ্যানেলে বর্তমান বাটন ও ভিডিও দেখার নিয়মসহ রিপোস্ট হবে।</i>"
+    )
+    m = _mk()
+    m.add(_sbtn("🚀 এখনই চ্যানেলে রিপোস্ট করুন", "rp_mode_now", "success"))
+    m.add(_sbtn("⏰ সিডিউল করে রাখুন", "rp_mode_sched", "primary"))
+    m.add(_btn("✏️ ক্যাপশন পরিবর্তন (ঐচ্ছিক)", "rp_edit_title"))
+    m.add(_back("menu_repost"))
+    if mid:
+        try: bot.edit_message_text(txt, cid, mid, reply_markup=m, disable_web_page_preview=True)
+        except Exception: bot.send_message(cid, txt, reply_markup=m, disable_web_page_preview=True)
+    else:
+        bot.send_message(cid, txt, reply_markup=m, disable_web_page_preview=True)
+
+
+def _handle_repost_callback(call, cid, mid, data):
+    user = get_user(cid)
+
+    if data in ("menu_repost", "rp_refresh"):
+        try: bot.answer_callback_query(call.id, "🔄 লোড হচ্ছে..." if data == "rp_refresh" else "")
+        except Exception: pass
+        update_step(cid, "none")
+        items = _fetch_firebase_videos_list(force_refresh=(data == "rp_refresh"))
+        m = _mk()
+        m.add(_sbtn("🔍 নাম বা আইডি দিয়ে খুঁজুন", "rp_search", "primary"))
+        m.add(_btn("📋 সাম্প্রতিক ভিডিও (নতুন → পুরনো)", "rp_list_new_0"))
+        m.add(_btn("🕰️ পুরনো ভিডিও (পুরনো → নতুন)", "rp_list_old_0"))
+        m.add(_btn("🔥 সর্বাধিক দেখা ভিডিও", "rp_list_top_0"))
+        m.add(_btn("🔄 লিস্ট রিফ্রেশ", "rp_refresh"))
+        m.add(_back("main_menu"))
+        txt = (
+            "🔁 <b>পুরনো পোস্ট রিপোস্ট ও সিডিউল</b>\n"
+            f"{'─'*26}\n"
+            f"🎬 ওয়েব পোর্টালে মোট ভিডিও: <b>{len(items)}</b>টি\n"
+            f"{'─'*26}\n"
+            "✨ <i>আগের যেকোনো ভিডিও বেছে নিয়ে চ্যানেলে ক্যাটাগরি অনুযায়ী পুনরায় পোস্ট বা সিডিউল করুন। "
+            "ওয়েবসাইটে নতুন কপি তৈরি হবে না — পুরনো লিংকই থাকবে, আর বাটন ও ভিডিও দেখার নিয়ম বর্তমান সেটিংস অনুযায়ী যাবে!</i>"
+        )
+        try: bot.edit_message_text(txt, cid, mid, reply_markup=m)
+        except Exception: bot.send_message(cid, txt, reply_markup=m)
+        return
+
+    if data == "rp_search":
+        try: bot.answer_callback_query(call.id)
+        except Exception: pass
+        update_step(cid, "wait_repost_search")
+        m = _mk(); m.add(_back("menu_repost"))
+        bot.send_message(cid, "🔍 <b>কোন পুরনো ভিডিওটি খুঁজছেন?</b>\n\nভিডিওর শিরোনামের অংশ, ক্যাটাগরি অথবা ভিডিও আইডি লিখে পাঠান:", reply_markup=m)
+        return
+
+    if data.startswith("rp_list_"):
+        try: bot.answer_callback_query(call.id)
+        except Exception: pass
+        parts = data[8:].split("_")
+        sort_key = parts[0] if parts else "new"
+        try: page = int(parts[1]) if len(parts) > 1 else 0
+        except ValueError: page = 0
+        _repost_render_list(cid, mid, sort_key=sort_key, page=page)
+        return
+
+    if data.startswith("rp_pick_"):
+        try: idx = int(data[8:])
+        except ValueError: return
+        cached = _repost_page_cache.get(cid) or []
+        if not (0 <= idx < len(cached)):
+            bot.answer_callback_query(call.id, "⚠️ লিস্টের সময় শেষ — আবার ওপেন করুন।", show_alert=True)
+            return
+        try: bot.answer_callback_query(call.id)
+        except Exception: pass
+        _repost_show_video_card(cid, mid, cached[idx])
+        return
+
+    if data == "rp_edit_title":
+        try: bot.answer_callback_query(call.id)
+        except Exception: pass
+        if not user.get("repost_vid"):
+            bot.send_message(cid, "⚠️ সেশন শেষ! আবার ভিডিও সিলেক্ট করুন।", reply_markup=_main_menu()); return
+        update_step(cid, "wait_repost_custom_title")
+        bot.send_message(cid, "✏️ এই রিপোস্টের জন্য নতুন ক্যাপশন/শিরোনাম লিখুন (আগেরটাই রাখতে চাইলে <code>/skip</code> লিখুন):")
+        return
+
+    if data in ("rp_mode_now", "rp_mode_sched"):
+        try: bot.answer_callback_query(call.id)
+        except Exception: pass
+        vid = user.get("repost_vid")
+        if not vid:
+            bot.answer_callback_query(call.id, "⚠️ ভিডিও সিলেক্ট করা নেই!", show_alert=True); return
+        is_sched = (data == "rp_mode_sched")
+        prefix = "rp_sc_" if is_sched else "rp_go_"
+        cats = get_categories()
+        m = _mk()
+        for c in cats:
+            m.add(_btn(f"📂 {c['name']}", f"{prefix}{c['cat_id']}"))
+        m.add(_sbtn("🌐 সব চ্যানেলে " + ("সিডিউল করুন" if is_sched else "রিপোস্ট করুন"), f"{prefix}all", "success"))
+        m.add(_back("menu_repost"))
+        title_txt = "⏰ <b>কোন ক্যাটাগরিতে সিডিউল করবেন?</b>" if is_sched else "🚀 <b>কোন ক্যাটাগরিতে এখনই রিপোস্ট করবেন?</b>"
+        try: bot.edit_message_text(f"{title_txt}\n\nবর্তমান বাটন ও ভিডিও দেখার নিয়মসহ পোস্ট হবে (ওয়েবসাইটে ডুপ্লিকেট হবে না)।", cid, mid, reply_markup=m)
+        except Exception: bot.send_message(cid, title_txt, reply_markup=m)
+        return
+
+    if data.startswith("rp_go_"):
+        cat_target = data[6:]
+        vid = user.get("repost_vid")
+        if not vid:
+            bot.answer_callback_query(call.id, "⚠️ সেশন শেষ! আবার শুরু করুন।", show_alert=True); return
+        try: bot.answer_callback_query(call.id, "🚀 চ্যানেলে রিপোস্ট হচ্ছে...")
+        except Exception: pass
+        try: bot.edit_message_text("⏳ <b>চ্যানেলে রিপোস্ট করা হচ্ছে...</b>", cid, mid)
+        except Exception: pass
+        res = _execute_old_video_repost(
+            cid, vid, mode="now", category_id=cat_target,
+            custom_title=user.get("repost_custom_title") or None,
+        )
+        update_user(cid, {"repost_vid": "", "repost_custom_title": "", "step": "none"})
+        m_end = _mk()
+        m_end.add(_btn("🔁 আরও ভিডিও রিপোস্ট", "menu_repost"))
+        m_end.add(_back("main_menu"))
+        if res.get("ok"):
+            cat_obj = get_category(cat_target) if cat_target != "all" else None
+            cat_lbl = _html.escape(str(cat_obj["name"])) if cat_obj else "🌐 সব চ্যানেল"
+            txt_ok = (
+                f"✅ <b>পুরনো ভিডিও রিপোস্ট সম্পন্ন!</b>\n"
+                f"{'─'*26}\n"
+                f"🎬 <b>{_html.escape(str(res.get('title','')))}</b>\n"
+                f"📂 ক্যাটাগরি: <b>{cat_lbl}</b>\n"
+                f"📤 পোস্ট হয়েছে: <b>{res.get('count', 0)}</b>টি চ্যানেলে\n"
+                f"🔕 সাইলেন্ট মোড: {_ico(res.get('silent'))}\n"
+                f"🌐 ওয়েবসাইটে ডুপ্লিকেট: <b>না (পুরনো লিংক ব্যবহৃত)</b>"
+            )
+            try: bot.edit_message_text(txt_ok, cid, mid, reply_markup=m_end)
+            except Exception: bot.send_message(cid, txt_ok, reply_markup=m_end)
+        else:
+            err_msg = f"❌ রিপোস্ট ব্যর্থ: {_html.escape(str(res.get('error', 'Unknown error')))}"
+            try: bot.edit_message_text(err_msg, cid, mid, reply_markup=m_end)
+            except Exception: bot.send_message(cid, err_msg, reply_markup=m_end)
+        return
+
+    if data.startswith("rp_sc_"):
+        sub = data[6:]
+        vid = user.get("repost_vid")
+        if not vid:
+            bot.answer_callback_query(call.id, "⚠️ সেশন শেষ! আবার শুরু করুন।", show_alert=True); return
+        if sub == "save_draft":
+            try: bot.answer_callback_query(call.id, "⏳ ড্রাফট কিউতে সেভ হচ্ছে...")
+            except Exception: pass
+            res = _execute_old_video_repost(
+                cid, vid, mode="draft", category_id=user.get("repost_sched_cat", "all"),
+                custom_title=user.get("repost_custom_title") or None,
+            )
+            update_user(cid, {"repost_vid": "", "repost_custom_title": "", "repost_sched_cat": "", "step": "none"})
+            m_end = _mk()
+            m_end.add(_btn("⏰ সিডিউল মেনু", "menu_schedule"))
+            m_end.add(_btn("🔁 আরও ভিডিও রিপোস্ট", "menu_repost"))
+            if res.get("ok"):
+                txt_ok = (
+                    f"⏰ <b>রিপোস্ট সিডিউল ড্রাফটে সেভ হয়েছে!</b>\n"
+                    f"{'─'*26}\n"
+                    f"🎬 <b>{_html.escape(str(res.get('title','')))}</b>\n"
+                    f"🆔 ID: <code>{res.get('sched_id')}</code>\n"
+                    f"📅 সময়: <b>{res.get('time_label')}</b>\n"
+                    f"🔕 সিডিউল সাইলেন্ট: {_ico(res.get('silent'))}\n\n"
+                    f"💡 <i>সিডিউল প্যানেল বা মেনু থেকে যেকোনো সময় টাইম/বাল্ক ইনটারভাল সেট করতে পারবেন।</i>"
+                )
+                try: bot.edit_message_text(txt_ok, cid, mid, reply_markup=m_end)
+                except Exception: bot.send_message(cid, txt_ok, reply_markup=m_end)
+            else:
+                bot.send_message(cid, f"❌ সেভ ব্যর্থ: {_html.escape(str(res.get('error')))}", reply_markup=m_end)
+            return
+
+        if sub == "ask_time":
+            try: bot.answer_callback_query(call.id)
+            except Exception: pass
+            update_step(cid, "wait_repost_sched_time")
+            bot.send_message(cid, "⏰ <b>রিপোস্ট সিডিউল সময় দিন (বাংলাদেশ সময়):</b>\n\nফরম্যাট: <code>YYYY-MM-DD HH:MM</code>\n(যেমন: <code>2026-12-16 21:30</code>)")
+            return
+
+        # ক্যাটাগরি সিলেক্ট হয়েছে → ড্রাফট নাকি নির্দিষ্ট সময় জিজ্ঞাসা
+        try: bot.answer_callback_query(call.id)
+        except Exception: pass
+        update_user(cid, {"repost_sched_cat": sub})
+        cat_obj = get_category(sub) if sub != "all" else None
+        cat_lbl = _html.escape(str(cat_obj["name"])) if cat_obj else "🌐 সব চ্যানেল"
+        m = _mk()
+        m.add(_sbtn("⏳ সিডিউল ড্রাফট কিউতে রাখুন (১ ক্লিক)", "rp_sc_save_draft", "success"))
+        m.add(_sbtn("📅 নির্দিষ্ট সময় সেট করুন (BDT)", "rp_sc_ask_time", "primary"))
+        m.add(_back("rp_mode_sched"))
+        try:
+            bot.edit_message_text(
+                f"⏰ <b>রিপোস্ট সিডিউল অপশন</b>\n📂 ক্যাটাগরি: <b>{cat_lbl}</b>\n\nএখনই নির্দিষ্ট সময় দেবেন নাকি ড্রাফট কিউতে রেখে প্যানেল থেকে বাল্ক সিডিউল করবেন?",
+                cid, mid, reply_markup=m
+            )
+        except Exception:
+            bot.send_message(cid, f"⏰ <b>রিপোস্ট সিডিউল অপশন</b>\n📂 ক্যাটাগরি: <b>{cat_lbl}</b>", reply_markup=m)
+        return
+
+
+def _handle_repost_message(message, cid, user, step):
+    text = (message.text or "").strip()
+    if not text:
+        return False
+
+    if step == "wait_repost_search":
+        update_step(cid, "none")
+        _repost_render_list(cid, None, sort_key="new", page=0, query=text)
+        return True
+
+    if step == "wait_repost_custom_title":
+        vid = user.get("repost_vid")
+        if not vid:
+            update_step(cid, "none")
+            return True
+        custom_val = "" if text.lower() in ("/skip", "skip") else text
+        _repost_show_video_card(cid, None, vid, custom_title=custom_val)
+        return True
+
+    if step == "wait_repost_sched_time":
+        vid = user.get("repost_vid")
+        if not vid:
+            update_step(cid, "none")
+            bot.send_message(cid, "⚠️ সেশন শেষ! আবার রিপোস্ট মেনু থেকে শুরু করুন।")
+            return True
+        res = _execute_old_video_repost(
+            cid, vid, mode="schedule",
+            category_id=user.get("repost_sched_cat", "all"),
+            scheduled_at_bd=text,
+            custom_title=user.get("repost_custom_title") or None,
+        )
+        if not res.get("ok"):
+            bot.send_message(cid, f"⚠️ {_html.escape(str(res.get('error')))}\nআবার সঠিক ফরম্যাটে দিন: <code>YYYY-MM-DD HH:MM</code>")
+            return True
+        update_user(cid, {"repost_vid": "", "repost_custom_title": "", "repost_sched_cat": "", "step": "none"})
+        m_end = _mk()
+        m_end.add(_btn("⏰ সিডিউল মেনু", "menu_schedule"))
+        m_end.add(_btn("🔁 আরও ভিডিও রিপোস্ট", "menu_repost"))
+        bot.send_message(
+            cid,
+            f"✅ <b>পুরনো ভিডিও রিপোস্ট সিডিউল হয়েছে!</b>\n{'─'*26}\n"
+            f"🎬 <b>{_html.escape(str(res.get('title','')))}</b>\n"
+            f"📅 সময় (BDT): <b>{res.get('time_label')}</b>\n"
+            f"🆔 ID: <code>{res.get('sched_id')}</code>\n"
+            f"🔕 সিডিউল সাইলেন্ট: {_ico(res.get('silent'))}\n"
+            f"🌐 ওয়েবসাইটে ডুপ্লিকেট হবে না।",
+            reply_markup=m_end,
+        )
+        return True
+
+    return False
+
+
 
 
 @bot.callback_query_handler(func=lambda call: True)
@@ -3484,6 +4094,9 @@ def _cb_inner(call):
 
     if data == "menu_poll" or data.startswith("poll_"):
         _handle_poll_callback(call, cid, mid, data); return
+
+    if data == "menu_repost" or data.startswith("rp_"):
+        _handle_repost_callback(call, cid, mid, data); return
 
     if data == "autogen_thumb":
         user = get_user(cid)
@@ -4007,15 +4620,18 @@ def _cb_inner(call):
             user["pending_web_video_id"] = item.get("web_video_id", "")
             user["pending_web_post_link"] = item.get("web_post_link", "")
             user["pending_web_ads"] = item.get("web_ads", 1)
+            if item.get("post_header_override") is not None:
+                user["post_header"] = item.get("post_header_override", "")
+            is_repost = bool(item.get("is_repost"))
 
             count = 0
             if cat_id:
                 cat = get_category(cat_id)
-                if not user.get("pending_web_post_link"):
+                if not user.get("pending_web_post_link") and not is_repost:
                     user["pending_web_post_link"] = create_web_video_entry(user, cat.get("name", "Others") if cat else "Others", persist_to_user=False)
                 count = _post_to_category(cat_id, mtype, mid_, user, d_link, s_link, is_scheduled=True)
             else:
-                if not user.get("pending_web_post_link"):
+                if not user.get("pending_web_post_link") and not is_repost:
                     user["pending_web_post_link"] = create_web_video_entry(user, "Others", persist_to_user=False)
                 count = _do_post_all_channels(admin_id, user, mtype, mid_, d_link, s_link, reset_state=False, is_scheduled=True)
 
@@ -5031,6 +5647,9 @@ def _handle_message_inner(message):
 
     if step in ("wait_poll_content", "wait_poll_options"):
         if _handle_poll_message(message, cid, user, step): return
+
+    if step in ("wait_repost_search", "wait_repost_sched_time", "wait_repost_custom_title"):
+        if _handle_repost_message(message, cid, user, step): return
 
     # ── Custom DL Text/Link Steps (Button Settings) ──
     if step == "wait_set_ct1" and text:
@@ -6065,15 +6684,18 @@ def api_post_now_sched(sched_id):
         user["pending_web_video_id"] = item.get("web_video_id", "")
         user["pending_web_post_link"] = item.get("web_post_link", "")
         user["pending_web_ads"] = item.get("web_ads", 1)
+        if item.get("post_header_override") is not None:
+            user["post_header"] = item.get("post_header_override", "")
+        is_repost = bool(item.get("is_repost"))
 
         count = 0
         if cat_id:
             cat = get_category(cat_id)
-            if not user.get("pending_web_post_link"):
+            if not user.get("pending_web_post_link") and not is_repost:
                 user["pending_web_post_link"] = create_web_video_entry(user, cat.get("name", "Others") if cat else "Others", persist_to_user=False)
             count = _post_to_category(cat_id, mtype, mid_, user, d_link, s_link, is_scheduled=True)
         else:
-            if not user.get("pending_web_post_link"):
+            if not user.get("pending_web_post_link") and not is_repost:
                 user["pending_web_post_link"] = create_web_video_entry(user, "Others", persist_to_user=False)
             count = _do_post_all_channels(admin_id, user, mtype, mid_, d_link, s_link, reset_state=False, is_scheduled=True)
 
@@ -6486,6 +7108,70 @@ def api_add_forcesub():
         "status": "on"
     })
     return jsonify({"ok": True})
+
+
+@shortener_bp.route('/api/repost/videos', methods=['GET', 'OPTIONS'])
+@require_auth
+def api_repost_videos():
+    q = str(request.args.get("q") or "").strip().lower()
+    cat_f = str(request.args.get("cat") or "").strip()
+    sort_by = str(request.args.get("sort") or "newest").strip().lower()
+    refresh = str(request.args.get("refresh") or "") in ("1", "true", "yes")
+    try:
+        limit = max(1, min(int(request.args.get("limit") or 120), 500))
+    except ValueError:
+        limit = 120
+
+    items = _fetch_firebase_videos_list(force_refresh=refresh)
+    if cat_f and cat_f != "__ALL__":
+        items = [x for x in items if x["category"] == cat_f]
+    if q:
+        items = [x for x in items if q in x["title"].lower() or q in x["category"].lower() or q in x["video_id"].lower()]
+
+    if sort_by == "oldest":
+        items.sort(key=lambda x: (x["timestamp"], x["video_id"]))
+    elif sort_by == "views":
+        items.sort(key=lambda x: (x["views"], x["likes"]), reverse=True)
+    else:
+        items.sort(key=lambda x: (x["timestamp"], x["video_id"]), reverse=True)
+
+    return jsonify({"ok": True, "total": len(items), "videos": items[:limit]})
+
+
+@shortener_bp.route('/api/repost/execute', methods=['POST', 'OPTIONS'])
+@require_auth
+def api_repost_execute():
+    data = _json_dict()
+    video_id = str(data.get("video_id") or "").strip()
+    mode = str(data.get("mode") or "now").strip().lower()
+    category_id = str(data.get("category_id") or "").strip()
+    scheduled_at = str(data.get("scheduled_at") or "").strip()
+    custom_title = data.get("custom_title")
+    fallback_video = {
+        "title": data.get("title") or "",
+        "category": data.get("category") or "Others",
+        "thumb": data.get("thumb") or "",
+        "url": data.get("url") or "",
+        "watchAds": data.get("watchAds") or 1,
+    } if data.get("url") or data.get("title") else None
+
+    if not video_id:
+        return jsonify({"ok": False, "error": "video_id প্রয়োজন"}), 400
+
+    try:
+        res = _execute_old_video_repost(
+            admin_id=str(MAIN_ADMIN_ID),
+            video_id=video_id,
+            mode=mode,
+            category_id=category_id,
+            scheduled_at_bd=scheduled_at,
+            custom_title=custom_title if isinstance(custom_title, str) else None,
+            fallback_video=fallback_video,
+        )
+        return jsonify(res), (200 if res.get("ok") else 400)
+    except Exception as e:
+        logger.error(f"api_repost_execute error [{video_id}]: {e}")
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 def run_bot():
     if not BOT_TOKEN or BOT_TOKEN == "DUMMY_TOKEN":

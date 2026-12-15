@@ -412,6 +412,7 @@ select.fc{cursor:pointer}
     <div class="ns">মেইন</div>
     <button class="ni active" onclick="go('dashboard',this)"><span class="ico"><span class="svg-ico"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg></span></span>ড্যাশবোর্ড</button>
     <button class="ni" onclick="go('scheduled',this)"><span class="ico"><span class="svg-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span></span>সিডিউল পোস্ট<span class="nbadge" id="sb-badge-d">0</span></button>
+    <button class="ni" onclick="go('repost',this)"><span class="ico"><span class="svg-ico"><svg viewBox="0 0 24 24"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg></span></span>পুরনো রিপোস্ট</button>
     <button class="ni" onclick="go('categories',this)"><span class="ico"><span class="svg-ico"><svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span></span>ক্যাটাগরি</button>
     <div class="ns">ম্যানেজমেন্ট</div>
     <button class="ni" onclick="go('channels',this)"><span class="ico"><span class="svg-ico"><svg viewBox="0 0 24 24"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg></span></span>চ্যানেল</button>
@@ -448,6 +449,7 @@ select.fc{cursor:pointer}
     <div class="ns">মেইন</div>
     <button class="ni active" onclick="go('dashboard',this);closeDrawer()"><span class="ico"><span class="svg-ico"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg></span></span>ড্যাশবোর্ড</button>
     <button class="ni" onclick="go('scheduled',this);closeDrawer()"><span class="ico"><span class="svg-ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span></span>সিডিউল পোস্ট<span class="nbadge" id="sb-badge">0</span></button>
+    <button class="ni" onclick="go('repost',this);closeDrawer()"><span class="ico"><span class="svg-ico"><svg viewBox="0 0 24 24"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg></span></span>পুরনো রিপোস্ট</button>
     <button class="ni" onclick="go('categories',this);closeDrawer()"><span class="ico"><span class="svg-ico"><svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span></span>ক্যাটাগরি</button>
     <div class="ns">ম্যানেজমেন্ট</div>
     <button class="ni" onclick="go('channels',this);closeDrawer()"><span class="ico"><span class="svg-ico"><svg viewBox="0 0 24 24"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg></span></span>চ্যানেল</button>
@@ -601,6 +603,27 @@ select.fc{cursor:pointer}
   <div class="page" id="page-forcesub">
     <button class="btn btn-p btn-full" style="margin-bottom:14px" onclick="openM('m-fs')"><span class="svg-ico"><svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></span> Force Sub চ্যানেল যোগ</button>
     <div id="fs-list"><div class="empty"><span class="svg-ico ico-xl"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span><p>লোড হচ্ছে…</p></div></div>
+  </div>
+
+  <!-- OLD VIDEO REPOST -->
+  <div class="page" id="page-repost">
+    <div class="card" style="padding:14px;margin-bottom:14px;border-left:4px solid var(--green);">
+      <div style="font-size:13px;font-weight:700;margin-bottom:4px;">🔁 পুরনো ভিডিও চ্যানেলে রিপোস্ট ও সিডিউল</div>
+      <div style="font-size:12px;color:var(--text3);line-height:1.5;">ওয়েবসাইটে নতুন কপি তৈরি না করেই পুরনো ভিডিওর ডাউনলোড লিংক ও বর্তমান বাটন/নিয়মসহ ক্যাটাগরি অনুযায়ী চ্যানেলে রিপোস্ট বা সিডিউল ড্রাফটে যোগ করুন।</div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:12px;">
+      <input type="search" id="rp-search-inp" placeholder="ভিডিওর নাম বা ক্যাটাগরি খুঁজুন…" oninput="filterPanelReposts()" style="padding:10px 12px;border-radius:var(--rs);border:1px solid var(--border2);background:var(--bg3);color:var(--text);">
+      <select id="rp-sort-sel" onchange="loadRepost(false)" style="padding:10px 12px;border-radius:var(--rs);border:1px solid var(--border2);background:var(--bg3);color:var(--text);">
+        <option value="newest">নতুন আগে (Newest)</option>
+        <option value="oldest">পুরনো আগে (Oldest)</option>
+        <option value="views">সবচেয়ে বেশি ভিউ</option>
+      </select>
+      <select id="rp-target-cat" style="padding:10px 12px;border-radius:var(--rs);border:1px solid var(--border2);background:var(--bg3);color:var(--text);">
+        <option value="all">🌐 টার্গেট: সব চ্যানেল</option>
+      </select>
+      <button class="btn btn-g btn-sm" onclick="loadRepost(true)">🔄 রিফ্রেশ</button>
+    </div>
+    <div id="rp-video-list"><div class="empty"><p>লোড হচ্ছে…</p></div></div>
   </div>
 
 </div><!-- /main -->
@@ -1153,7 +1176,7 @@ async function api(path, method, body){
 }
 
 // ══════════ NAVIGATION ══════════
-const TITLES={dashboard:'ড্যাশবোর্ড',scheduled:'সিডিউল পোস্ট',categories:'ক্যাটাগরি',channels:'চ্যানেল',admins:'এডমিন',users:'ইউজার',files:'ফাইল',settings:'সেটিংস',forcesub:'Force Subscribe'};
+const TITLES={dashboard:'ড্যাশবোর্ড',scheduled:'সিডিউল পোস্ট',repost:'পুরনো ভিডিও রিপোস্ট',categories:'ক্যাটাগরি',channels:'চ্যানেল',admins:'এডমিন',users:'ইউজার',files:'ফাইল',settings:'সেটিংস',forcesub:'Force Subscribe'};
 
 function go(id,el){
   const pg = document.getElementById('page-'+id);
@@ -1178,6 +1201,7 @@ function go(id,el){
 function loadPage(id){
   if(id==='dashboard') loadDash();
   if(id==='scheduled') loadSched();
+  if(id==='repost') loadRepost(false);
   if(id==='categories') loadCats();
   if(id==='channels') loadChs();
   if(id==='admins') loadAdms();
@@ -2029,6 +2053,68 @@ function slbl(s){
 }
 function ft(iso){if(!iso)return'—';if(String(iso).startsWith('203'))return'অনির্ধারিত (ক্লিক করে সেট করুন)';try{const d=_toUtcDate(iso);if(isNaN(d.getTime()))throw 0;return d.toLocaleString('bn-BD',{timeZone:'Asia/Dhaka',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}catch{return String(iso).slice(0,16).replace('T',' ')}}
 function fd(iso){if(!iso)return'—';try{const d=new Date(String(iso).trim().replace(' ','T'));if(isNaN(d.getTime()))throw 0;return d.toLocaleDateString('bn-BD')}catch{return String(iso).slice(0,10)}}
+
+// ══════════ OLD VIDEO REPOST ══════════
+let _rpVideos = [];
+async function loadRepost(forceRefresh){
+  const sort = $('rp-sort-sel')?.value || 'newest';
+  const [res, cats] = await Promise.all([
+    api(`/api/repost/videos?sort=${encodeURIComponent(sort)}&limit=200${forceRefresh ? '&refresh=1' : ''}`),
+    D.categories.length ? Promise.resolve(D.categories) : api('/api/categories')
+  ]);
+  if(Array.isArray(cats)){
+    D.categories = cats;
+    const sel = $('rp-target-cat');
+    if(sel){
+      const prev = sel.value || 'all';
+      sel.innerHTML = '<option value="all">🌐 টার্গেট: সব চ্যানেল</option>' +
+        cats.map(c => `<option value="${esc(c.cat_id || c._id)}">📂 ${esc(c.name)}</option>`).join('');
+      if(Array.from(sel.options).some(o => o.value === prev)) sel.value = prev;
+    }
+  }
+  _rpVideos = (res && Array.isArray(res.videos)) ? res.videos : [];
+  filterPanelReposts();
+}
+
+function filterPanelReposts(){
+  const el = $('rp-video-list');
+  if(!el) return;
+  const q = ($('rp-search-inp')?.value || '').trim().toLowerCase();
+  const list = q
+    ? _rpVideos.filter(v => (v.title||'').toLowerCase().includes(q) || (v.category||'').toLowerCase().includes(q) || (v.video_id||'').toLowerCase().includes(q))
+    : _rpVideos;
+  if(!list.length){
+    el.innerHTML = '<div class="empty"><p>কোনো পুরনো ভিডিও পাওয়া যায়নি</p></div>';
+    return;
+  }
+  el.innerHTML = list.slice(0, 100).map(v => {
+    const vidJs = escJs(v.video_id);
+    const thumb = v.thumb && /^https?:\/\//i.test(v.thumb) ? `<img src="${esc(v.thumb)}" style="width:62px;height:44px;object-fit:cover;border-radius:8px;flex-shrink:0;" loading="lazy" onerror="this.style.display='none'">` : '';
+    return `<div class="si" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+      ${thumb}
+      <div style="flex:1;min-width:180px;">
+        <div style="font-weight:700;font-size:13.5px;margin-bottom:4px;">${esc(v.title || 'Untitled')}</div>
+        <div style="font-size:11.5px;color:var(--text3);">📂 ${esc(v.category || 'Others')} • 👁️ ${n(v.views)} ভিউ • 🆔 ${esc(v.video_id)}</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-p btn-sm" onclick="doPanelRepost('${vidJs}','now')">🚀 এখনই রিপোস্ট</button>
+        <button class="btn btn-g btn-sm" onclick="doPanelRepost('${vidJs}','draft')">⏰ ড্রাফটে সিডিউল</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+async function doPanelRepost(vidId, mode){
+  const catId = $('rp-target-cat')?.value || 'all';
+  const targetLbl = $('rp-target-cat')?.selectedOptions?.[0]?.textContent || 'সব চ্যানেল';
+  if(mode === 'now' && !confirm(`এই পুরনো ভিডিওটি এখনই (${targetLbl}) চ্যানেলে রিপোস্ট করবেন?`)) return;
+  const r = await api('/api/repost/execute', 'POST', { video_id: vidId, mode, category_id: catId });
+  if(r?.ok){
+    toast(mode === 'now' ? `✅ ${r.count || 0}টি চ্যানেলে রিপোস্ট হয়েছে!` : `⏰ সিডিউল ড্রাফট কিউতে সেভ হয়েছে!`, 'success');
+  } else {
+    toast('ব্যর্থ: ' + (r?.error || 'অজানা ত্রুটি'), 'danger');
+  }
+}
 </script>
 </body>
 </html>

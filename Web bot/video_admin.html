@@ -634,6 +634,47 @@
         .toast-success .toast-icon { background: var(--success-dim); color: var(--success); }
         .toast-error { border-bottom-color: var(--danger); }
         .toast-error .toast-icon { background: var(--danger-dim); color: var(--danger); }
+
+        /* ===== Repost Modal ===== */
+        .rp-preview {
+            display: flex; gap: 12px; align-items: center;
+            background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border);
+            border-radius: 14px; padding: 12px; margin-bottom: 16px;
+        }
+        .rp-thumb {
+            width: 76px; height: 54px; border-radius: 9px; overflow: hidden; flex-shrink: 0;
+            background: linear-gradient(135deg, rgba(139,92,246,0.22), rgba(251,58,104,0.22));
+            display: flex; align-items: center; justify-content: center; color: var(--text-muted);
+        }
+        .rp-thumb img { width: 100%; height: 100%; object-fit: cover; }
+        .rp-info { flex: 1; min-width: 0; }
+        .rp-title { font-size: 13.5px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .rp-sub { font-size: 11px; color: var(--text-muted); margin-top: 3px; }
+        .rp-note {
+            font-size: 11.5px; color: var(--success); background: var(--success-dim);
+            border: 1px solid rgba(31, 217, 168, 0.25); border-radius: 10px;
+            padding: 9px 12px; margin-bottom: 15px; line-height: 1.45;
+        }
+        .rp-modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 15px; }
+        @media (max-width: 520px) { .rp-modes { grid-template-columns: 1fr; } }
+        .rp-mode-btn {
+            background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border);
+            border-radius: 12px; padding: 11px 10px; color: var(--text-muted);
+            cursor: pointer; text-align: center; transition: all 0.2s ease;
+            display: flex; flex-direction: column; align-items: center; gap: 4px;
+        }
+        .rp-mode-btn i { font-size: 16px; }
+        .rp-mode-btn strong { font-size: 12px; color: #fff; }
+        .rp-mode-btn span { font-size: 10px; color: var(--text-dim); }
+        .rp-mode-btn.active {
+            background: linear-gradient(135deg, rgba(251,58,104,0.22), rgba(139,92,246,0.22));
+            border-color: var(--primary); color: #fff;
+            box-shadow: 0 6px 18px rgba(251, 58, 104, 0.2);
+        }
+        .rp-key-box {
+            background: rgba(255, 182, 72, 0.08); border: 1px solid rgba(255, 182, 72, 0.3);
+            border-radius: 12px; padding: 12px; margin-bottom: 15px;
+        }
     </style>
 </head>
 <body>
@@ -1391,6 +1432,85 @@
     </div>
 </div>
 
+<!-- Repost & Schedule Old Video Modal -->
+<div id="repostModal" class="modal" onclick="if(event.target===this)closeRepostModal()">
+    <div class="modal-content">
+        <i class="fa-solid fa-xmark close-btn" role="button" tabindex="0" aria-label="বন্ধ করুন" onclick="closeRepostModal()"></i>
+        <div class="modal-title"><i class="fa-solid fa-repeat"></i> চ্যানেলে রিপোস্ট / সিডিউল করুন</div>
+        <input type="hidden" id="rp-video-id">
+
+        <div class="rp-preview">
+            <div class="rp-thumb" id="rp-preview-thumb"><i class="fa-solid fa-clapperboard"></i></div>
+            <div class="rp-info">
+                <div class="rp-title" id="rp-preview-title">—</div>
+                <div class="rp-sub" id="rp-preview-sub">—</div>
+            </div>
+        </div>
+
+        <div class="rp-note">
+            <i class="fa-solid fa-shield-check"></i> ওয়েবসাইটে নতুন কোনো ডুপ্লিকেট পোস্ট তৈরি হবে না। শুধু এই পুরনো পোস্টের ডাউনলোড লিংকটি নিয়ে বটের <b>বর্তমান বাটন, ভিডিও দেখার নিয়ম ও চ্যানেল সেটিংস</b> অনুযায়ী চ্যানেলে রিপোস্ট/সিডিউল হবে।
+        </div>
+
+        <!-- One-time Admin Key Box (shown only if not authenticated with Shortener Bot API yet) -->
+        <div class="rp-key-box" id="rp-auth-box" style="display:none;">
+            <div style="font-size:12px;font-weight:700;color:var(--warning);margin-bottom:8px;">
+                <i class="fa-solid fa-key"></i> শর্টনার বট API সংযোগ (একবার সেট করলেই হবে)
+            </div>
+            <div class="grid-2" style="gap:8px;margin-bottom:8px;">
+                <div class="input-wrapper"><i class="fa-solid fa-server"></i><input type="text" id="rp-api-url" placeholder="https://your-bot-domain.onrender.com"></div>
+                <div class="input-wrapper"><i class="fa-solid fa-lock"></i><input type="password" id="rp-api-key" placeholder="PANEL_SECRET Key দিন"></div>
+            </div>
+            <button class="btn btn-primary btn-sm" style="width:100%;" onclick="saveRepostApiCfg()"><i class="fa-solid fa-plug"></i> কানেক্ট করুন ও ক্যাটাগরি লোড করুন</button>
+        </div>
+
+        <div class="input-group">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                <label style="margin:0;">টার্গেট চ্যানেল ক্যাটাগরি</label>
+                <button type="button" style="background:none;border:none;color:var(--info);font-size:11px;font-weight:700;cursor:pointer;" onclick="toggleRepostAuthBox()"><i class="fa-solid fa-key"></i> API Key সেটিং</button>
+            </div>
+            <div class="input-wrapper">
+                <i class="fa-solid fa-folder-tree"></i>
+                <select id="rp-category">
+                    <option value="all">🌐 সব চ্যানেল (All Active Channels)</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="input-group">
+            <label>পোস্ট ক্যাপশন / শিরোনাম (ঐচ্ছিক পরিবর্তন)</label>
+            <div class="input-wrapper"><i class="fa-solid fa-pen-to-square"></i><input type="text" id="rp-custom-title" placeholder="খালি রাখলে ভিডিওর মূল শিরোনাম থাকবে"></div>
+        </div>
+
+        <div class="input-group" style="margin-bottom:8px;">
+            <label>পোস্ট মোড বেছে নিন</label>
+        </div>
+        <div class="rp-modes">
+            <button type="button" class="rp-mode-btn active" id="rp-mode-now" onclick="setRepostMode('now')">
+                <i class="fa-solid fa-paper-plane" style="color:var(--success);"></i>
+                <strong>এখনই রিপোস্ট</strong>
+                <span>সরাসরি চ্যানেলে পোস্ট</span>
+            </button>
+            <button type="button" class="rp-mode-btn" id="rp-mode-schedule" onclick="setRepostMode('schedule')">
+                <i class="fa-solid fa-clock" style="color:var(--info);"></i>
+                <strong>সময় দিয়ে সিডিউল</strong>
+                <span>নির্দিষ্ট সময়ে অটো পোস্ট</span>
+            </button>
+            <button type="button" class="rp-mode-btn" id="rp-mode-draft" onclick="setRepostMode('draft')">
+                <i class="fa-solid fa-hourglass-half" style="color:var(--warning);"></i>
+                <strong>ড্রাফট কিউ</strong>
+                <span>বাল্ক সিডিউলের জন্য</span>
+            </button>
+        </div>
+
+        <div class="input-group" id="rp-schedule-time-wrap" style="display:none;">
+            <label>সিডিউল তারিখ ও সময় (বাংলাদেশ সময় BDT)</label>
+            <div class="input-wrapper"><i class="fa-regular fa-calendar-days"></i><input type="datetime-local" id="rp-sched-dt"></div>
+        </div>
+
+        <button class="btn btn-primary" id="rp-submit-btn" onclick="submitRepost()"><i class="fa-solid fa-paper-plane"></i> এখনই চ্যানেলে রিপোস্ট করুন</button>
+    </div>
+</div>
+
 <script>
     const firebaseConfig = {
         apiKey: "AIzaSyB_jnlb1nBmE97XXJoM5406mPO-XohEZBE",
@@ -2117,6 +2237,7 @@
                         ${v.fullCollectionUrl ? `<span class="badge badge-warning"><i class="fa-solid fa-layer-group"></i> FC</span>` : ''}
                     </div>
                     <div class="vcard-actions">
+                        <button class="btn btn-primary" style="flex:1.2;min-width:130px;padding:8.5px 11px;font-size:12px;" onclick="openRepostModal(${escJsAttr(id)})"><i class="fa-solid fa-repeat"></i> রিপোস্ট / সিডিউল</button>
                         <button class="btn btn-ghost" onclick="copyMiniAppLink(${escJsAttr(id)})"><i class="fa-solid fa-copy"></i> অ্যাপ লিংক</button>
                         <button class="btn btn-ghost" onclick="manageComments(${escJsAttr(id)})"><i class="fa-solid fa-comments"></i> কমেন্টস (${cCount})</button>
                         <button class="btn btn-ghost" onclick="openEditModal(${escJsAttr(id)})"><i class="fa-solid fa-pen"></i> এডিট</button>
@@ -2222,6 +2343,7 @@
                             </div>
                         </div>
                         <div class="rank-views"><i class="fa-solid fa-eye"></i> ${fmtNum(item.views)}</div>
+                        <button class="btn btn-ghost btn-sm" style="flex:none;min-width:auto;padding:6px 10px;" title="চ্যানেলে রিপোস্ট বা সিডিউল করুন" onclick="openRepostModal(${escJsAttr(item.id)})"><i class="fa-solid fa-repeat"></i></button>
                     </div>`;
             }).join('');
         };
@@ -2500,11 +2622,228 @@
         }
     }
 
+    // ── পুরনো ভিডিও চ্যানেলে রিপোস্ট / সিডিউল সিস্টেম ──
+    let repostMode = 'now';
+    let repostActiveVideo = null;
+    let botApiCategories = null;
+
+    function getRepostApiCfg() {
+        let url = window.location.origin;
+        let key = '';
+        try {
+            const bp = JSON.parse(localStorage.getItem('botpanel') || '{}');
+            if (bp && bp.key) key = String(bp.key).trim();
+            if (bp && bp.url && /^https?:\/\//i.test(bp.url)) url = String(bp.url).replace(/\/+$/, '');
+        } catch (e) {}
+        try {
+            const sk = localStorage.getItem('sx_repost_api_key');
+            const su = localStorage.getItem('sx_repost_api_url');
+            if (sk) key = sk.trim();
+            if (su && /^https?:\/\//i.test(su)) url = su.trim().replace(/\/+$/, '');
+        } catch (e) {}
+        return { url: url || window.location.origin, key };
+    }
+
+    function toggleRepostAuthBox(forceShow) {
+        const box = document.getElementById('rp-auth-box');
+        if (!box) return;
+        const show = (forceShow !== undefined) ? forceShow : (box.style.display === 'none');
+        box.style.display = show ? 'block' : 'none';
+        if (show) {
+            const cfg = getRepostApiCfg();
+            const uEl = document.getElementById('rp-api-url');
+            const kEl = document.getElementById('rp-api-key');
+            if (uEl) uEl.value = cfg.url;
+            if (kEl) kEl.value = cfg.key;
+        }
+    }
+
+    function saveRepostApiCfg() {
+        const u = (document.getElementById('rp-api-url')?.value || '').trim().replace(/\/+$/, '') || window.location.origin;
+        const k = (document.getElementById('rp-api-key')?.value || '').trim();
+        if (!k) return showToast("PANEL_SECRET Key দিন!", "error");
+        try {
+            localStorage.setItem('sx_repost_api_url', u);
+            localStorage.setItem('sx_repost_api_key', k);
+        } catch (e) {}
+        botApiCategories = null;
+        loadBotCategoriesForRepost(repostActiveVideo ? repostActiveVideo.category : '');
+    }
+
+    async function loadBotCategoriesForRepost(preferredCatName) {
+        const cfg = getRepostApiCfg();
+        const sel = document.getElementById('rp-category');
+        if (!cfg.key) {
+            toggleRepostAuthBox(true);
+            return false;
+        }
+        try {
+            const r = await fetch(cfg.url + '/api/categories', {
+                headers: { 'X-Admin-Key': cfg.key }
+            });
+            if (r.status === 401 || r.status === 503) {
+                toggleRepostAuthBox(true);
+                showToast("অ্যাডমিন API Key সঠিক নয় — সঠিক PANEL_SECRET দিন।", "error");
+                return false;
+            }
+            const cats = await r.json();
+            if (!Array.isArray(cats)) throw new Error('Invalid categories response');
+            botApiCategories = cats;
+            toggleRepostAuthBox(false);
+            populateRepostCategoryDropdown(cats, preferredCatName);
+            return true;
+        } catch (e) {
+            console.error('Repost categories load error:', e);
+            toggleRepostAuthBox(true);
+            showToast("শর্টনার বট সার্ভারের সাথে সংযোগ হয়নি — URL ও Key চেক করুন।", "error");
+            return false;
+        }
+    }
+
+    function populateRepostCategoryDropdown(cats, preferredCatName) {
+        const sel = document.getElementById('rp-category');
+        if (!sel) return;
+        let html = '<option value="all">🌐 সব চ্যানেল (All Active Channels)</option>';
+        let matchedCatId = '';
+        const prefLow = String(preferredCatName || '').trim().toLowerCase();
+        (cats || []).forEach(c => {
+            const cid = c.cat_id || c._id || '';
+            const cname = c.name || 'Unnamed';
+            const nch = Array.isArray(c.channels) ? c.channels.length : 0;
+            html += `<option value="${esc(cid)}">📂 ${esc(cname)} (${nch}টি চ্যানেল)</option>`;
+            if (!matchedCatId && prefLow && cname.trim().toLowerCase() === prefLow) {
+                matchedCatId = cid;
+            }
+        });
+        sel.innerHTML = html;
+        if (matchedCatId) sel.value = matchedCatId;
+    }
+
+    function setRepostMode(mode) {
+        repostMode = mode;
+        ['now', 'schedule', 'draft'].forEach(m => {
+            const b = document.getElementById('rp-mode-' + m);
+            if (b) b.classList.toggle('active', m === mode);
+        });
+        const timeWrap = document.getElementById('rp-schedule-time-wrap');
+        if (timeWrap) timeWrap.style.display = (mode === 'schedule') ? 'block' : 'none';
+        const btn = document.getElementById('rp-submit-btn');
+        if (btn) {
+            if (mode === 'now') btn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> এখনই চ্যানেলে রিপোস্ট করুন';
+            else if (mode === 'schedule') btn.innerHTML = '<i class="fa-solid fa-clock"></i> নির্দিষ্ট সময়ে সিডিউল করুন';
+            else btn.innerHTML = '<i class="fa-solid fa-hourglass-half"></i> সিডিউল ড্রাফট কিউতে সেভ করুন';
+        }
+    }
+
+    function openRepostModal(vidId) {
+        if (!vidId) return;
+        db.ref('videos/' + vidId).once('value').then(snap => {
+            const v = snap.val();
+            if (!v || typeof v !== 'object') return showToast("ভিডিওটি পাওয়া যায়নি!", "error");
+            repostActiveVideo = Object.assign({ video_id: vidId }, v);
+            document.getElementById('rp-video-id').value = vidId;
+            setText('rp-preview-title', v.title || '(শিরোনাম নেই)');
+            setText('rp-preview-sub', `📂 ${v.category || 'Others'} • 👁️ ${fmtNum(v.views || 0)} ভিউ • 🆔 ${vidId}`);
+            const thEl = document.getElementById('rp-preview-thumb');
+            const thUrl = safeUrl(v.thumb);
+            if (thEl) {
+                thEl.innerHTML = thUrl
+                    ? `<img src="${esc(thUrl)}" alt="" onerror="this.parentNode.innerHTML='<i class=\\'fa-solid fa-clapperboard\\'></i>'">`
+                    : '<i class="fa-solid fa-clapperboard"></i>';
+            }
+            document.getElementById('rp-custom-title').value = v.title || '';
+
+            // ডিফল্ট সিডিউল সময় = বর্তমান বাংলাদেশ সময় + ১ ঘণ্টা
+            const plus1h = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 16);
+            const dtEl = document.getElementById('rp-sched-dt');
+            if (dtEl) dtEl.value = plus1h;
+
+            setRepostMode('now');
+            document.getElementById('repostModal').style.display = 'flex';
+
+            if (Array.isArray(botApiCategories) && botApiCategories.length) {
+                populateRepostCategoryDropdown(botApiCategories, v.category || '');
+                toggleRepostAuthBox(false);
+            } else {
+                loadBotCategoriesForRepost(v.category || '');
+            }
+        }).catch(err => showToast("ভিডিও লোড করা যায়নি: " + (err.message || err), "error"));
+    }
+
+    function closeRepostModal() {
+        document.getElementById('repostModal').style.display = 'none';
+    }
+
+    async function submitRepost() {
+        const vidId = (document.getElementById('rp-video-id')?.value || '').trim();
+        if (!vidId || !repostActiveVideo) return showToast("ভিডিও সিলেক্ট করা নেই!", "error");
+        const cfg = getRepostApiCfg();
+        if (!cfg.key) {
+            toggleRepostAuthBox(true);
+            return showToast("আগে PANEL_SECRET Key দিয়ে কানেক্ট করুন!", "error");
+        }
+        const catId = document.getElementById('rp-category')?.value || 'all';
+        const customTitle = (document.getElementById('rp-custom-title')?.value || '').trim();
+        let schedStr = '';
+        if (repostMode === 'schedule') {
+            schedStr = (document.getElementById('rp-sched-dt')?.value || '').trim().replace('T', ' ');
+            if (!schedStr) return showToast("সিডিউলের তারিখ ও সময় দিন!", "error");
+        }
+
+        const btn = document.getElementById('rp-submit-btn');
+        const oldHtml = btn ? btn.innerHTML : '';
+        if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> প্রসেস হচ্ছে...'; }
+
+        try {
+            const resp = await fetch(cfg.url + '/api/repost/execute', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Admin-Key': cfg.key
+                },
+                body: JSON.stringify({
+                    video_id: vidId,
+                    mode: repostMode,
+                    category_id: catId,
+                    scheduled_at: schedStr,
+                    custom_title: customTitle,
+                    title: repostActiveVideo.title || '',
+                    category: repostActiveVideo.category || 'Others',
+                    thumb: repostActiveVideo.thumb || '',
+                    url: repostActiveVideo.url || '',
+                    watchAds: repostActiveVideo.watchAds || 1
+                })
+            });
+            const res = await resp.json().catch(() => ({}));
+            if (resp.status === 401) {
+                toggleRepostAuthBox(true);
+                showToast("API Key ভুল হয়েছে — সঠিক PANEL_SECRET দিন।", "error");
+                return;
+            }
+            if (!resp.ok || !res.ok) {
+                showToast("ব্যর্থ হয়েছে: " + (res.error || 'অজানা ত্রুটি'), "error");
+                return;
+            }
+            if (res.mode === 'now') {
+                showToast(`✅ ${res.count || 0}টি চ্যানেলে রিপোস্ট সম্পন্ন হয়েছে!`, "success");
+            } else {
+                showToast(`⏰ সিডিউল সেভ হয়েছে! (${res.time_label || 'ড্রাফট কিউ'})`, "success");
+            }
+            closeRepostModal();
+        } catch (e) {
+            console.error('submitRepost error:', e);
+            showToast("সার্ভারে সংযোগ ব্যর্থ: " + (e.message || e), "error");
+        } finally {
+            if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; }
+        }
+    }
+
     // মোডালের বাইরে ক্লিক বা ESC চাপলে বন্ধ হওয়া
     window.addEventListener('keydown', e => {
         if (e.key === 'Escape') {
             document.getElementById('editModal').style.display = 'none';
             closeCommentModal();
+            closeRepostModal();
         }
     });
 </script>
