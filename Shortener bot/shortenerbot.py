@@ -128,6 +128,8 @@ detected_ch_col   = db['detected_channels']   # বট অ্যাডমিন 
 post_archive_col  = db['post_archive']        # কোন পোস্ট কোন চ্যানেলে গেছে (অটো-ডিলিটের জন্য)
 ref_users_col     = db['ref_users']           # Mini App রেফারেল ও লাইফ ব্যালেন্স
 ref_life_log_col  = db['ref_life_log']        # লাইফ খরচের অডিট লগ
+polls_col         = db['polls']               # অ্যাডভান্সড ক্রস-চ্যানেল সিঙ্কড পোল
+poll_votes_col    = db['poll_votes']          # সব চ্যানেলের একত্রিত পোল ভোট ডাটা
 
 def _init_db_indexes():
     try:
@@ -149,6 +151,11 @@ def _init_db_indexes():
         ref_users_col.create_index("referred_by", background=True)
         ref_life_log_col.create_index("user_id", background=True)
         ref_life_log_col.create_index("at", background=True)
+        polls_col.create_index("poll_id", unique=True, background=True)
+        polls_col.create_index("status", background=True)
+        polls_col.create_index("created_at", background=True)
+        poll_votes_col.create_index([("poll_id", 1), ("user_id", 1)], unique=True, background=True)
+        poll_votes_col.create_index([("poll_id", 1), ("option_idx", 1)], background=True)
 
         if not admins_col.find_one({"chat_id": str(MAIN_ADMIN_ID)}):
             admins_col.insert_one({"chat_id": str(MAIN_ADMIN_ID), "role": "super_admin", "added_at": datetime.now().isoformat()})
@@ -1356,7 +1363,7 @@ def _main_menu():
     m.row(_btn("⚙️ সেটিংস", "settings"), _btn("📊 স্ট্যাটস", "show_stats"))
     m.row(_btn("📢 ব্রডকাস্ট", "broadcast"), _btn("⏰ সিডিউল", "menu_schedule"))
     m.row(_btn("📂 ক্যাটাগরি", "menu_categories"), _btn("ℹ️ হেল্প", "help_menu"))
-    m.add(_btn("🕒 Temp Post (অটো ডিলিট)", "menu_temp_post"))
+    m.row(_btn("📊 পোল সিস্টেম", "menu_poll"), _btn("🕒 Temp Post", "menu_temp_post"))
     return m
 
 def _admin_reply_keyboard():
@@ -2323,6 +2330,1100 @@ def _maintenance_worker():
 threading.Thread(target=_maintenance_worker, daemon=True).start()
 
 
+# ══════════════════════════════════════════════════
+#  📊 অ্যাডভান্সড ক্রস-চ্যানেল সিঙ্কড পোল সিস্টেম
+#  একটি পোল সব চ্যানেলে পোস্ট হয়; যেকোনো চ্যানেলে ভোট দিলে
+#  সব চ্যানেলের একত্রিত লাইভ ফলাফল অটোমেটিক সিঙ্ক হয়ে যায়।
+#  ছবি/ভিডিও + টেক্সট + কালারফুল প্রিমিয়াম বাটন (Green/Red/Blue)
+# ══════════════════════════════════════════════════
+_POLL_STYLE_CYCLE = ("success", "danger", "primary")
+_POLL_STYLE_META = {
+    "success": ("🟢", "সবুজ"),
+    "danger":  ("🔴", "লাল"),
+    "primary": ("🔵", "নীল"),
+}
+_POLL_PRESETS = {
+    "yn_bn": [
+        {"label": "✅ হ্যাঁ", "style": "success"},
+        {"label": "❌ না", "style": "danger"},
+    ],
+    "ynm_bn": [
+        {"label": "👍 হ্যাঁ", "style": "success"},
+        {"label": "👎 না", "style": "danger"},
+        {"label": "🤔 নিশ্চিত না", "style": "primary"},
+    ],
+    "yn_en": [
+        {"label": "✅ Yes", "style": "success"},
+        {"label": "❌ No", "style": "danger"},
+    ],
+    "rate_bn": [
+        {"label": "🔥 অসাধারণ", "style": "success"},
+        {"label": "👍 ভালো", "style": "primary"},
+        {"label": "👎 ভালো না", "style": "danger"},
+    ],
+}
+
+_poll_locks_guard = threading.Lock()
+_poll_locks = {}
+_poll_dirty_lock = threading.Lock()
+_poll_dirty = {}       # poll_id -> {"at": ts, "force": bool}
+_poll_sync_ev = threading.Event()
+_POLL_SYNC_DEBOUNCE = 1.0  # দ্রুত একাধিক ভোট এলে একসাথে ব্যাচ করে সব চ্যানেলে সিঙ্ক
+
+
+def _get_poll_lock(poll_id):
+    with _poll_locks_guard:
+        lk = _poll_locks.get(poll_id)
+        if lk is None:
+            lk = threading.Lock()
+            _poll_locks[poll_id] = lk
+        return lk
+
+
+def _poll_clear(cid):
+    update_user(cid, {
+        "step": "none",
+        "poll_text": "",
+        "poll_media_id": "",
+        "poll_media_type": "",
+        "poll_options": [],
+        "poll_allow_change": 1,
+        "poll_layout": "stack",
+        "poll_silent": -1,
+    })
+
+
+def _poll_channels_for(cat_id):
+    """পোলের জন্য চালু চ্যানেল তালিকা (লগ চ্যানেল বাদ, ডুপ্লিকেট বাদ)। [(name, target_chat_id)]"""
+    out, seen = [], set()
+    sources = []
+    if cat_id == "all":
+        sources.extend(list(auto_channels_col.find({"status": "on"})))
+        for cat in categories_col.find():
+            sources.extend(cat.get("channels") or [])
+    else:
+        cat = get_category(cat_id)
+        sources.extend((cat or {}).get("channels") or [])
+
+    for ch in sources:
+        if ch.get("status", "on") not in ["on", True, "active", 1, "1", "ON"]:
+            continue
+        if ch.get("type") == "log":
+            continue
+        raw = str(ch.get("channel_id", "")).strip()
+        if not raw or raw in seen:
+            continue
+        seen.add(raw)
+        try:
+            target = int(raw)
+        except ValueError:
+            target = raw
+        out.append((ch.get("name") or raw, target))
+    return out
+
+
+def _poll_bar(pct, width=10):
+    filled = int(round((pct / 100.0) * width)) if pct > 0 else 0
+    filled = max(0, min(width, filled))
+    return "▰" * filled + "▱" * (width - filled)
+
+
+def _poll_recount(poll_id, num_options):
+    """poll_votes কালেকশন থেকে নির্ভুল কাউন্ট গণনা করে polls কালেকশনে সেভ করে।"""
+    counts = [0] * num_options
+    pipeline = [
+        {"$match": {"poll_id": poll_id}},
+        {"$group": {"_id": "$option_idx", "c": {"$sum": 1}}},
+    ]
+    for row in poll_votes_col.aggregate(pipeline):
+        idx = row.get("_id")
+        if isinstance(idx, int) and 0 <= idx < num_options:
+            counts[idx] = int(row.get("c", 0))
+    total = sum(counts)
+    polls_col.update_one(
+        {"poll_id": poll_id},
+        {"$set": {"counts": counts, "total_votes": total}},
+    )
+    return counts, total
+
+
+def _poll_render_text(poll, escape_body=False):
+    """চ্যানেলে দেখানোর জন্য প্রিমিয়াম পোল টেক্সট/ক্যাপশন তৈরি করে (লিমিট-সেফ)।"""
+    body = (poll.get("text") or "").strip()
+    if escape_body:
+        body = _html.escape(body)
+    options = poll.get("options") or []
+    counts = list(poll.get("counts") or [0] * len(options))
+    while len(counts) < len(options):
+        counts.append(0)
+    total = sum(counts)
+    closed = (poll.get("status") == "closed")
+    has_media = bool(poll.get("media_id") and poll.get("media_type"))
+    max_len = 1000 if has_media else 3900
+
+    header = "🔒 <b>পোল বন্ধ হয়েছে — চূড়ান্ত ফলাফল</b>" if closed else "📊 <b>লাইভ ভোট ফলাফল</b>"
+    top_cnt = max(counts) if (closed and total > 0) else -1
+
+    # ফুল ফরম্যাট (প্রগ্রেস বারসহ)
+    full_lines = []
+    if body:
+        full_lines.append(body)
+        full_lines.append("")
+    full_lines.append("━━━━━━━━━━━━━━━━━━━━")
+    full_lines.append(header)
+    full_lines.append("")
+    for i, opt in enumerate(options):
+        lbl = _html.escape(str(opt.get("label", f"Option {i+1}")))
+        cnt = counts[i]
+        pct = int(round((cnt / total) * 100)) if total > 0 else 0
+        crown = "🏆 " if (closed and top_cnt > 0 and cnt == top_cnt) else ""
+        full_lines.append(f"{crown}<b>{lbl}</b> — <b>{pct}%</b> (<code>{cnt}</code>)")
+        full_lines.append(_poll_bar(pct, 10))
+    full_lines.append("")
+    footer_tail = " • 🏁 সম্পন্ন" if closed else " • 👇 নিচের বাটনে ভোট দিন"
+    full_lines.append(f"👥 মোট ভোট: <b>{total}</b>{footer_tail}")
+    full_txt = "\n".join(full_lines)
+    if len(full_txt) <= max_len:
+        return full_txt
+
+    # কম্প্যাক্ট ফরম্যাট (যদি টেক্সট লম্বা হয়)
+    comp_lines = []
+    if body:
+        comp_lines.append(body)
+        comp_lines.append("")
+    comp_lines.append("━━━━━━━━━━━━━━━━")
+    comp_lines.append(header)
+    for i, opt in enumerate(options):
+        lbl = _html.escape(str(opt.get("label", f"Option {i+1}")))
+        cnt = counts[i]
+        pct = int(round((cnt / total) * 100)) if total > 0 else 0
+        comp_lines.append(f"• <b>{lbl}</b>: {pct}% (<code>{cnt}</code>)")
+    comp_lines.append(f"👥 মোট ভোট: <b>{total}</b>")
+    comp_txt = "\n".join(comp_lines)
+    if len(comp_txt) <= max_len:
+        return comp_txt
+
+    # আল্ট্রা-কম্প্যাক্ট ফলব্যাক (ক্যাপশন লিমিট কখনো অতিক্রম করবে না)
+    foot = f"\n\n━━━━━━━━━━━━━━━━\n{header}\n👥 মোট ভোট: <b>{total}</b>"
+    keep = max(0, max_len - len(foot) - 3)
+    trimmed_body = (body[:keep] + "…") if keep > 0 and body else ""
+    return (trimmed_body + foot).strip()
+
+
+def _poll_build_markup(poll):
+    """কালারফুল প্রিমিয়াম ইনলাইন ভোট বাটন তৈরি করে (Telegram Bot API style সহ)।"""
+    poll_id = poll["poll_id"]
+    options = poll.get("options") or []
+    counts = list(poll.get("counts") or [0] * len(options))
+    while len(counts) < len(options):
+        counts.append(0)
+    total = sum(counts)
+    closed = (poll.get("status") == "closed")
+    top_cnt = max(counts) if (closed and total > 0) else -1
+    layout = poll.get("layout", "stack")
+
+    buttons = []
+    for i, opt in enumerate(options):
+        lbl = str(opt.get("label", f"Option {i+1}")).strip()
+        style = opt.get("style", "primary")
+        if style not in ("success", "danger", "primary"):
+            style = "primary"
+        cnt = counts[i]
+        pct = int(round((cnt / total) * 100)) if total > 0 else 0
+        crown = "🏆 " if (closed and top_cnt > 0 and cnt == top_cnt) else ""
+        if total > 0:
+            btn_label = f"{crown}{lbl}  •  {cnt} ({pct}%)"
+        else:
+            btn_label = f"{crown}{lbl}  •  0"
+        cb_key = f"pollc_{poll_id}_{i}" if closed else f"pollv_{poll_id}_{i}"
+        buttons.append(_sbtn(btn_label, cb_key, style=style))
+
+    mk = _mk()
+    if layout == "row" and len(buttons) >= 2:
+        for i in range(0, len(buttons), 2):
+            pair = buttons[i:i+2]
+            mk.row(*pair)
+    else:
+        for b in buttons:
+            mk.add(b)
+    return mk
+
+
+def _poll_schedule_sync(poll_id, immediate=False):
+    """পোলের সব চ্যানেলে আপডেট সিঙ্ক শিডিউল করে।"""
+    now = time.time()
+    with _poll_dirty_lock:
+        entry = _poll_dirty.get(poll_id)
+        if entry is None:
+            _poll_dirty[poll_id] = {"at": now, "force": bool(immediate)}
+        else:
+            if immediate:
+                entry["force"] = True
+    _poll_sync_ev.set()
+
+
+def _poll_extract_retry_after(err_text):
+    m = re.search(r"retry after (\d+)", str(err_text), re.IGNORECASE)
+    return min(int(m.group(1)), 30) if m else 0
+
+
+def _poll_sync_all_channels(poll_id):
+    """একটি পোলের সর্বশেষ একত্রিত ফলাফল সব চ্যানেলের মেসেজে আপডেট করে।"""
+    poll = polls_col.find_one({"poll_id": poll_id})
+    if not poll:
+        return 0, 0
+    msgs = list(poll.get("messages") or [])
+    if not msgs:
+        return 0, 0
+
+    has_media = bool(poll.get("media_id") and poll.get("media_type"))
+    txt = _poll_render_text(poll, escape_body=False)
+    mk = _poll_build_markup(poll)
+
+    ok_cnt, fail_cnt = 0, 0
+    dead = []
+
+    def _edit_one(chat_id, message_id, text_val):
+        if has_media:
+            bot.edit_message_caption(
+                caption=text_val,
+                chat_id=chat_id,
+                message_id=message_id,
+                reply_markup=mk,
+                parse_mode="HTML",
+            )
+        else:
+            bot.edit_message_text(
+                text=text_val,
+                chat_id=chat_id,
+                message_id=message_id,
+                reply_markup=mk,
+                parse_mode="HTML",
+                disable_web_page_preview=True,
+            )
+
+    for entry in msgs:
+        ch_id = entry.get("chat_id")
+        msg_id = entry.get("message_id")
+        if ch_id is None or msg_id is None:
+            continue
+        for attempt_no in range(2):
+            try:
+                _edit_one(ch_id, msg_id, txt)
+                ok_cnt += 1
+                break
+            except Exception as e:
+                low = str(e).lower()
+                if "message is not modified" in low:
+                    ok_cnt += 1
+                    break
+                if _tp_is_parse_error(e):
+                    try:
+                        esc_txt = _poll_render_text(poll, escape_body=True)
+                        _edit_one(ch_id, msg_id, esc_txt)
+                        ok_cnt += 1
+                        break
+                    except Exception as e2:
+                        if "message is not modified" in str(e2).lower():
+                            ok_cnt += 1
+                            break
+                        fail_cnt += 1
+                        break
+                retry_sec = _poll_extract_retry_after(e)
+                if retry_sec > 0 and attempt_no == 0:
+                    time.sleep(retry_sec + 0.5)
+                    continue
+                if any(k in low for k in ("message to edit not found", "message_id_invalid", "chat not found")):
+                    dead.append((ch_id, msg_id))
+                else:
+                    # ফলব্যাক: শুধু বাটন মার্কআপ আপডেট চেষ্টা
+                    try:
+                        bot.edit_message_reply_markup(chat_id=ch_id, message_id=msg_id, reply_markup=mk)
+                        ok_cnt += 1
+                        break
+                    except Exception:
+                        pass
+                fail_cnt += 1
+                logger.warning(f"Poll sync [{poll_id}] ch={ch_id} msg={msg_id}: {e}")
+                break
+        time.sleep(0.12)
+
+    if dead:
+        dead_set = set(dead)
+        alive = [m for m in msgs if (m.get("chat_id"), m.get("message_id")) not in dead_set]
+        polls_col.update_one({"poll_id": poll_id}, {"$set": {"messages": alive}})
+
+    return ok_cnt, fail_cnt
+
+
+def _poll_sync_worker():
+    """ব্যাকগ্রাউন্ড ওয়ার্কার: ভোট আসার সাথে সাথে সব চ্যানেলে লাইভ সিঙ্ক চালায়।"""
+    while True:
+        _poll_sync_ev.wait(timeout=30)
+        _poll_sync_ev.clear()
+        if not _MONGO_VALID:
+            continue
+        while True:
+            ready = []
+            next_wait = None
+            now = time.time()
+            with _poll_dirty_lock:
+                for pid, info in list(_poll_dirty.items()):
+                    elapsed = now - info["at"]
+                    if info["force"] or elapsed >= _POLL_SYNC_DEBOUNCE:
+                        ready.append(pid)
+                        del _poll_dirty[pid]
+                    else:
+                        rem = _POLL_SYNC_DEBOUNCE - elapsed
+                        if next_wait is None or rem < next_wait:
+                            next_wait = rem
+            for pid in ready:
+                try:
+                    _poll_sync_all_channels(pid)
+                except Exception as e:
+                    logger.error(f"Poll sync worker [{pid}]: {e}")
+            if next_wait is not None:
+                time.sleep(min(next_wait, 1.5))
+                continue
+            with _poll_dirty_lock:
+                if not _poll_dirty:
+                    break
+
+
+threading.Thread(target=_poll_sync_worker, daemon=True).start()
+
+
+def _handle_poll_vote_cb(call, actor_id, cid, data):
+    """চ্যানেল ইউজারের পোল ভোট ক্লিক হ্যান্ডেল করে (অ্যাডমিন চেকের আগেই চলে)।"""
+    if data.startswith("pollc_"):
+        parts = data.split("_")
+        pid = parts[1] if len(parts) >= 3 else ""
+        poll = polls_col.find_one({"poll_id": pid}) if pid else None
+        tot = poll.get("total_votes", 0) if poll else 0
+        try:
+            bot.answer_callback_query(call.id, f"🔒 এই পোলটি বন্ধ হয়ে গেছে! মোট {tot}টি ভোট পড়েছে।", show_alert=True)
+        except Exception:
+            pass
+        return
+
+    parts = data.split("_")
+    if len(parts) < 3:
+        try: bot.answer_callback_query(call.id)
+        except Exception: pass
+        return
+    poll_id = parts[1]
+    try:
+        opt_idx = int(parts[2])
+    except ValueError:
+        try: bot.answer_callback_query(call.id)
+        except Exception: pass
+        return
+
+    lk = _get_poll_lock(poll_id)
+    with lk:
+        poll = polls_col.find_one({"poll_id": poll_id})
+        if not poll:
+            try: bot.answer_callback_query(call.id, "⚠️ এই পোলটি আর বিদ্যমান নেই।", show_alert=True)
+            except Exception: pass
+            return
+        if poll.get("status") != "active":
+            try: bot.answer_callback_query(call.id, "🔒 এই পোলটি বন্ধ হয়ে গেছে। আর ভোট দেওয়া যাবে না।", show_alert=True)
+            except Exception: pass
+            return
+        options = poll.get("options") or []
+        if not (0 <= opt_idx < len(options)):
+            try: bot.answer_callback_query(call.id, "⚠️ অবৈধ অপশন।", show_alert=False)
+            except Exception: pass
+            return
+
+        chosen_label = str(options[opt_idx].get("label", f"Option {opt_idx+1}"))
+        allow_change = bool(poll.get("allow_change", True))
+        existing = poll_votes_col.find_one({"poll_id": poll_id, "user_id": actor_id})
+
+        if existing:
+            prev_idx = existing.get("option_idx")
+            if prev_idx == opt_idx:
+                msg = (
+                    f"ℹ️ আপনি ইতিমধ্যেই '{chosen_label}'-এ ভোট দিয়েছেন। অন্য বাটনে ক্লিক করে ভোট বদলাতে পারবেন।"
+                    if allow_change else
+                    f"ℹ️ আপনি ইতিমধ্যেই '{chosen_label}'-এ ভোট দিয়েছেন।"
+                )
+                try: bot.answer_callback_query(call.id, msg, show_alert=False)
+                except Exception: pass
+                return
+            if not allow_change:
+                try: bot.answer_callback_query(call.id, "⚠️ আপনি আগেই ভোট দিয়েছেন! এই পোলে ভোট পরিবর্তন করা যাবে না।", show_alert=True)
+                except Exception: pass
+                return
+            poll_votes_col.update_one(
+                {"_id": existing["_id"]},
+                {"$set": {
+                    "option_idx": opt_idx,
+                    "channel_id": str(cid),
+                    "voted_at": datetime.now().isoformat(),
+                }},
+            )
+            counts, total = _poll_recount(poll_id, len(options))
+            popup = f"🔄 আপনার ভোট পরিবর্তন হয়েছে: {chosen_label} (মোট {total} ভোট)"
+        else:
+            try:
+                poll_votes_col.insert_one({
+                    "poll_id": poll_id,
+                    "user_id": actor_id,
+                    "option_idx": opt_idx,
+                    "channel_id": str(cid),
+                    "voted_at": datetime.now().isoformat(),
+                })
+            except Exception:
+                # রেস কন্ডিশন ফলব্যাক
+                poll_votes_col.update_one(
+                    {"poll_id": poll_id, "user_id": actor_id},
+                    {"$set": {
+                        "option_idx": opt_idx,
+                        "channel_id": str(cid),
+                        "voted_at": datetime.now().isoformat(),
+                    }},
+                    upsert=True,
+                )
+            counts, total = _poll_recount(poll_id, len(options))
+            popup = f"✅ আপনার ভোট সফল হয়েছে: {chosen_label} (মোট {total} ভোট)"
+
+    try:
+        bot.answer_callback_query(call.id, popup, show_alert=False)
+    except Exception:
+        pass
+    _poll_schedule_sync(poll_id, immediate=False)
+
+
+def _poll_parse_custom_options(raw_text):
+    """ইউজারের লেখা কাস্টম পোল অপশন পার্স করে। প্রতি লাইনে ১টি অপশন (অপশনাল `| green/red/blue`)।"""
+    color_map = {
+        "green": "success", "g": "success", "success": "success", "সবুজ": "success", "🟢": "success",
+        "red": "danger", "r": "danger", "danger": "danger", "লাল": "danger", "🔴": "danger",
+        "blue": "primary", "b": "primary", "primary": "primary", "নীল": "primary", "🔵": "primary",
+    }
+    raw_lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip()]
+    if len(raw_lines) == 1 and "," in raw_lines[0]:
+        raw_lines = [p.strip() for p in raw_lines[0].split(",") if p.strip()]
+
+    parsed = []
+    for ln in raw_lines[:8]:
+        style = None
+        label = ln
+        if "|" in ln:
+            left, right = ln.rsplit("|", 1)
+            cand = color_map.get(right.strip().lower())
+            if cand:
+                label = left.strip()
+                style = cand
+        if label:
+            parsed.append({"label": label[:40], "style": style})
+
+    if len(parsed) < 2:
+        return []
+
+    # অটো স্মার্ট কালার: ২টি হলে সবুজ+লাল, বেশি হলে স্মার্ট সাইকেল
+    default_2 = ["success", "danger"]
+    default_n = ["success", "primary", "danger", "primary", "success", "danger", "primary", "success"]
+    for i, opt in enumerate(parsed):
+        if not opt["style"]:
+            opt["style"] = default_2[i] if len(parsed) == 2 else default_n[i % len(default_n)]
+    return parsed
+
+
+def _poll_content_summary(user):
+    txt = (user.get("poll_text") or "").strip()
+    mt = user.get("poll_media_type") or ""
+    icons = {"photo": "🖼️ ছবি", "video": "🎬 ভিডিও"}
+    parts = []
+    if mt:
+        parts.append(icons.get(mt, "📎 মিডিয়া"))
+    if txt:
+        short = txt if len(txt) <= 120 else txt[:120] + "…"
+        parts.append("📝 " + _html.escape(short))
+    return "\n".join(parts) if parts else "—"
+
+
+def _poll_send_content_prompt(cid, mid=None):
+    _poll_clear(cid)
+    update_user(cid, {"step": "wait_poll_content", "poll_silent": int(bool(get_setting("direct_silent_mode", 0)))})
+    m = _mk()
+    m.add(_sbtn("❌ বাতিল", "poll_cancel", "danger"))
+    txt = (
+        "📊 <b>নতুন পোল তৈরি — ধাপ ১/৩ (কন্টেন্ট)</b>\n"
+        f"{'─'*26}\n"
+        "এখন পোলের <b>ছবি/ভিডিও</b> এবং/অথবা <b>প্রশ্ন (টেক্সট)</b> পাঠান:\n\n"
+        "• 🖼️ ছবি + ক্যাপশন (প্রশ্ন)\n"
+        "• 🎬 ভিডিও + ক্যাপশন (প্রশ্ন)\n"
+        "• 📝 শুধু টেক্সট (প্রশ্ন)\n"
+        "• অথবা আগে ছবি ও পরে টেক্সট আলাদাভাবে পাঠাতেও পারবেন।"
+    )
+    if mid:
+        try: bot.edit_message_text(txt, cid, mid, reply_markup=m)
+        except Exception: bot.send_message(cid, txt, reply_markup=m)
+    else:
+        bot.send_message(cid, txt, reply_markup=m)
+
+
+def _poll_send_options_menu(cid, user, mid=None):
+    update_step(cid, "wait_poll_content")  # যেন আরও টেক্সট/ছবি বদলাতে চাইলে পারে
+    m = _mk()
+    m.add(_sbtn("✅ হ্যাঁ  /  ❌ না  (সবুজ + লাল)", "poll_pre_yn_bn", "success"))
+    m.add(_sbtn("👍 হ্যাঁ  /  👎 না  /  🤔 নিশ্চিত না", "poll_pre_ynm_bn", "primary"))
+    m.add(_sbtn("✅ Yes  /  ❌ No  (Green + Red)", "poll_pre_yn_en", "success"))
+    m.add(_sbtn("🔥 অসাধারণ  /  👍 ভালো  /  👎 ভালো না", "poll_pre_rate_bn", "primary"))
+    m.add(_sbtn("🎨 কাস্টম বাটন অপশন লিখুন (২–৮টি)", "poll_opts_custom", "primary"))
+    m.row(_btn("🗑 কন্টেন্ট বদলাবো", "poll_new"), _sbtn("❌ বাতিল", "poll_cancel", "danger"))
+    txt = (
+        "🎨 <b>নতুন পোল তৈরি — ধাপ ২/৩ (ভোট বাটন)</b>\n"
+        f"{'─'*26}\n"
+        f"{_poll_content_summary(user)}\n"
+        f"{'─'*26}\n"
+        "নিচ থেকে একটি কালারফুল প্রিসেট বেছে নিন অথবা নিজের মতো কাস্টম বাটন লিখুন:"
+    )
+    if mid:
+        try: bot.edit_message_text(txt, cid, mid, reply_markup=m)
+        except Exception: bot.send_message(cid, txt, reply_markup=m)
+    else:
+        bot.send_message(cid, txt, reply_markup=m)
+
+
+def _poll_send_review(cid, user, mid=None):
+    update_step(cid, "none")
+    options = user.get("poll_options") or []
+    if len(options) < 2:
+        _poll_send_options_menu(cid, user, mid)
+        return
+    allow_change = bool(user.get("poll_allow_change", 1))
+    layout = user.get("poll_layout", "stack")
+    p_silent = user.get("poll_silent", -1)
+    if p_silent == -1:
+        p_silent = int(bool(get_setting("direct_silent_mode", 0)))
+    else:
+        p_silent = int(bool(p_silent))
+
+    opt_lines = []
+    for i, opt in enumerate(options):
+        dot, cname = _POLL_STYLE_META.get(opt.get("style", "primary"), ("🔵", "নীল"))
+        opt_lines.append(f"{i+1}. {dot} <b>{_html.escape(str(opt['label']))}</b> <i>({cname})</i>")
+
+    all_chs = _poll_channels_for("all")
+    txt = (
+        "🚀 <b>নতুন পোল তৈরি — ধাপ ৩/৩ (রিভিউ ও পোস্ট)</b>\n"
+        f"{'─'*26}\n"
+        f"{_poll_content_summary(user)}\n"
+        f"{'─'*26}\n"
+        "🎨 <b>ভোট বাটনসমূহ (রঙ বদলাতে বাটনে চাপুন):</b>\n"
+        + "\n".join(opt_lines) + "\n"
+        f"{'─'*26}\n"
+        f"🔄 ভোট পরিবর্তন: <b>{'অনুমোদিত 🟢' if allow_change else 'বন্ধ 🔴'}</b>\n"
+        f"📐 বাটন লেআউট: <b>{'পাশাপাশি (২ কলাম)' if layout == 'row' else 'নিচে নিচে (ফুল-উইডথ)'}</b>\n"
+        f"🔕 সাইলেন্ট পোস্ট: <b>{'চালু 🟢' if p_silent else 'বন্ধ 🔴'}</b>\n\n"
+        f"📢 <b>কোন চ্যানেলে পোলটি পোস্ট করবেন?</b> (সব চ্যানেলের ভোট একসাথে সিঙ্ক হবে)"
+    )
+
+    m = _mk()
+    # রঙ পরিবর্তনের বাটন (প্রতি সারিতে ২টি করে)
+    color_btns = []
+    for i, opt in enumerate(options):
+        st = opt.get("style", "primary")
+        dot, _ = _POLL_STYLE_META.get(st, ("🔵", "নীল"))
+        short_lbl = str(opt["label"])[:14]
+        color_btns.append(_sbtn(f"🎨 {dot} {short_lbl}", f"poll_col_{i}", style=st))
+    for i in range(0, len(color_btns), 2):
+        m.row(*color_btns[i:i+2])
+
+    m.row(
+        _btn(f"🔄 ভোট বদল: {_ico(allow_change)}", "poll_tog_change"),
+        _btn(f"📐 {'পাশাপাশি' if layout == 'row' else 'নিচে নিচে'}", "poll_tog_layout"),
+    )
+    m.add(_btn(f"🔕 সাইলেন্ট পোস্ট: {_ico(p_silent)}", "poll_tog_silent"))
+    m.add(_btn("─────────────────────────", "noop"))
+
+    for c in get_categories():
+        m.add(_btn(f"📂 {c['name']}", f"poll_post_cat_{c['cat_id']}"))
+    m.add(_sbtn(f"🌐 সব চ্যানেলে পোস্ট করুন ({len(all_chs)}টি)", "poll_post_all", "success"))
+    m.row(_btn("✏️ অপশন বদলান", "poll_step_opts"), _sbtn("❌ বাতিল", "poll_cancel", "danger"))
+
+    if mid:
+        try: bot.edit_message_text(txt, cid, mid, reply_markup=m)
+        except Exception: bot.send_message(cid, txt, reply_markup=m)
+    else:
+        bot.send_message(cid, txt, reply_markup=m)
+
+
+def _poll_do_post(cid, user, cat_id):
+    text = (user.get("poll_text") or "").strip()
+    media_id = user.get("poll_media_id") or ""
+    media_type = user.get("poll_media_type") or ""
+    options = user.get("poll_options") or []
+    if len(options) < 2 or not (text or media_id):
+        bot.send_message(cid, "⚠️ পোলের তথ্য অসম্পূর্ণ। আবার শুরু করুন।", reply_markup=_main_menu())
+        _poll_clear(cid)
+        return
+
+    targets = _poll_channels_for(cat_id)
+    if not targets:
+        bot.send_message(cid, "⚠️ নির্বাচিত ক্যাটাগরি/লিস্টে কোনো চালু চ্যানেল পাওয়া যায়নি!")
+        return
+
+    cat_name = "সব চ্যানেল" if cat_id == "all" else ((get_category(cat_id) or {}).get("name") or cat_id)
+    poll_id = uuid.uuid4().hex[:8]
+    allow_change = bool(user.get("poll_allow_change", 1))
+    layout = user.get("poll_layout", "stack")
+    p_silent = user.get("poll_silent", -1)
+    silent = bool(get_setting("direct_silent_mode", 0)) if p_silent == -1 else bool(p_silent)
+
+    poll_doc = {
+        "poll_id": poll_id,
+        "admin_id": str(cid),
+        "text": text,
+        "media_id": media_id,
+        "media_type": media_type,
+        "options": options,
+        "counts": [0] * len(options),
+        "total_votes": 0,
+        "allow_change": allow_change,
+        "layout": layout,
+        "status": "active",
+        "cat_name": cat_name,
+        "messages": [],
+        "created_at": datetime.now().isoformat(),
+        "closed_at": "",
+    }
+    polls_col.insert_one(poll_doc)
+
+    rendered = _poll_render_text(poll_doc, escape_body=False)
+    mk = _poll_build_markup(poll_doc)
+    extra = {"disable_notification": True} if silent else {}
+
+    status_msg = bot.send_message(cid, f"⏳ <b>{len(targets)}</b>টি চ্যানেলে সিঙ্কড পোল পোস্ট হচ্ছে...")
+    posted_msgs = []
+    failed = []
+
+    def _send_one(target_chat, body_txt):
+        if media_id and media_type == "photo":
+            return bot.send_photo(target_chat, media_id, caption=body_txt, reply_markup=mk, parse_mode="HTML", **extra)
+        if media_id and media_type == "video":
+            return bot.send_video(target_chat, media_id, caption=body_txt, reply_markup=mk, parse_mode="HTML", **extra)
+        return bot.send_message(target_chat, body_txt, reply_markup=mk, parse_mode="HTML", disable_web_page_preview=True, **extra)
+
+    for ch_name, target_chat in targets:
+        try:
+            try:
+                res = _send_one(target_chat, rendered)
+            except Exception as e_parse:
+                if _tp_is_parse_error(e_parse):
+                    esc = _poll_render_text(poll_doc, escape_body=True)
+                    res = _send_one(target_chat, esc)
+                else:
+                    raise
+            posted_msgs.append({
+                "chat_id": target_chat,
+                "message_id": res.message_id,
+                "channel_name": ch_name,
+            })
+        except Exception as e:
+            logger.warning(f"Poll post [{poll_id}] {ch_name} ({target_chat}): {e}")
+            failed.append(f"{ch_name}: {str(e)[:80]}")
+        time.sleep(0.25)
+
+    polls_col.update_one({"poll_id": poll_id}, {"$set": {"messages": posted_msgs}})
+    _poll_clear(cid)
+
+    try: bot.delete_message(cid, status_msg.message_id)
+    except Exception: pass
+
+    if not posted_msgs:
+        polls_col.delete_one({"poll_id": poll_id})
+        fail_txt = "\n".join(f"• {_html.escape(x)}" for x in failed[:10])
+        bot.send_message(cid, f"❌ <b>কোনো চ্যানেলে পোল পোস্ট করা যায়নি!</b>\n\n{fail_txt}", reply_markup=_main_menu())
+        return
+
+    lines = [
+        "✅ <b>ক্রস-চ্যানেল পোল পোস্ট সম্পন্ন!</b>",
+        "─" * 26,
+        f"🆔 পোল আইডি: <code>{poll_id}</code>",
+        f"📂 ক্যাটাগরি: <b>{_html.escape(str(cat_name))}</b>",
+        f"📢 পোস্ট হয়েছে: <b>{len(posted_msgs)}/{len(targets)}</b>টি চ্যানেলে",
+        f"🔕 সাইলেন্ট মোড: <b>{'চালু 🟢' if silent else 'বন্ধ 🔴'}</b>",
+        "",
+        "✨ <i>যেকোনো চ্যানেলে কেউ ভোট দিলেই সব চ্যানেলে একত্রিত ফলাফল অটোমেটিক আপডেট হবে!</i>",
+    ]
+    if failed:
+        lines.append("\n⚠️ <b>ব্যর্থ চ্যানেল:</b>\n" + "\n".join(f"• {_html.escape(x)}" for x in failed[:8]))
+
+    m_done = _mk()
+    m_done.add(_sbtn("📊 লাইভ রেজাল্ট ও কন্ট্রোল", f"poll_view_{poll_id}", "primary"))
+    m_done.add(_btn("📋 পোল মেনু", "menu_poll"))
+    bot.send_message(cid, "\n".join(lines), reply_markup=m_done)
+
+
+def _poll_render_admin_detail(poll):
+    pid = poll["poll_id"]
+    options = poll.get("options") or []
+    counts = list(poll.get("counts") or [0] * len(options))
+    while len(counts) < len(options):
+        counts.append(0)
+    total = sum(counts)
+    is_active = (poll.get("status") == "active")
+    msgs = poll.get("messages") or []
+    q_preview = (poll.get("text") or "মিডিয়া পোল").replace("\n", " ")[:90]
+
+    lines = [
+        f"📊 <b>পোল ডিটেইলস ও লাইভ অ্যানালিটিক্স</b>",
+        "─" * 26,
+        f"🆔 আইডি: <code>{pid}</code> | স্ট্যাটাস: <b>{'🟢 সক্রিয়' if is_active else '🔒 বন্ধ'}</b>",
+        f"📂 ক্যাটাগরি: <b>{_html.escape(str(poll.get('cat_name', '—')))}</b>",
+        f"📢 সিঙ্কড চ্যানেল: <b>{len(msgs)}</b>টি | 👥 মোট ভোট: <b>{total}</b>",
+        f"📝 প্রশ্ন: <i>{_html.escape(q_preview)}</i>",
+        "─" * 26,
+    ]
+    for i, opt in enumerate(options):
+        dot, _ = _POLL_STYLE_META.get(opt.get("style", "primary"), ("🔵", "নীল"))
+        lbl = _html.escape(str(opt.get("label", f"Option {i+1}")))
+        cnt = counts[i]
+        pct = int(round((cnt / total) * 100)) if total > 0 else 0
+        lines.append(f"{dot} <b>{lbl}</b> — <b>{pct}%</b> (<code>{cnt}</code>)")
+        lines.append(_poll_bar(pct, 10))
+
+    # চ্যানেলভিত্তিক ভোট ব্রেকডাউন (টপ ৮ চ্যানেল)
+    if total > 0:
+        ch_names = {str(m.get("chat_id")): m.get("channel_name") or str(m.get("chat_id")) for m in msgs}
+        ch_pipe = [
+            {"$match": {"poll_id": pid}},
+            {"$group": {"_id": "$channel_id", "c": {"$sum": 1}}},
+            {"$sort": {"c": -1}},
+            {"$limit": 8},
+        ]
+        ch_rows = list(poll_votes_col.aggregate(ch_pipe))
+        if ch_rows:
+            lines.append("─" * 26)
+            lines.append("📡 <b>চ্যানেলভিত্তিক ভোট:</b>")
+            for r in ch_rows:
+                chid_s = str(r.get("_id") or "")
+                cname = _html.escape(str(ch_names.get(chid_s, chid_s or "অজানা")))
+                lines.append(f"• {cname}: <b>{r.get('c', 0)}</b>টি")
+
+    m = _mk()
+    m.add(_sbtn("🔄 রিফ্রেশ ও সব চ্যানেল সিঙ্ক", f"poll_sync_{pid}", "primary"))
+    if is_active:
+        m.add(_sbtn("🔒 পোল বন্ধ করুন", f"poll_close_{pid}", "danger"))
+    else:
+        m.add(_sbtn("🔓 পোল পুনরায় চালু করুন", f"poll_reopen_{pid}", "success"))
+    m.add(_sbtn("🗑 সব চ্যানেল থেকে ডিলিট", f"poll_del_{pid}", "danger"))
+    m.add(_back("poll_list_active" if is_active else "poll_list_closed"))
+    return "\n".join(lines), m
+
+
+def _handle_poll_callback(call, cid, mid, data):
+    user = get_user(cid)
+
+    if data == "menu_poll":
+        try: bot.answer_callback_query(call.id)
+        except Exception: pass
+        update_step(cid, "none")
+        n_act = polls_col.count_documents({"status": "active"})
+        n_cls = polls_col.count_documents({"status": "closed"})
+        m = _mk()
+        m.add(_sbtn("➕ নতুন পোল তৈরি করুন", "poll_new", "success"))
+        m.row(
+            _btn(f"📋 সক্রিয় পোল ({n_act}টি)", "poll_list_active"),
+            _btn(f"📁 বন্ধ পোল ({n_cls}টি)", "poll_list_closed"),
+        )
+        m.add(_back("main_menu"))
+        txt = (
+            "📊 <b>অ্যাডভান্সড ক্রস-চ্যানেল পোল সিস্টেম</b>\n"
+            f"{'─'*26}\n"
+            f"🟢 সক্রিয় পোল: <b>{n_act}</b>টি\n"
+            f"🔒 বন্ধ পোল: <b>{n_cls}</b>টি\n"
+            f"{'─'*26}\n"
+            "✨ <i>একটি পোল তৈরি করলে আপনার সব চ্যানেলে ছবি/টেক্সট ও কালারফুল প্রিমিয়াম বাটনসহ পোস্ট হবে। "
+            "যেকোনো চ্যানেলের ভোট একত্রিত হয়ে সব চ্যানেলে অটোমেটিক লাইভ দেখাবে!</i>"
+        )
+        try: bot.edit_message_text(txt, cid, mid, reply_markup=m)
+        except Exception: bot.send_message(cid, txt, reply_markup=m)
+        return
+
+    if data == "poll_new":
+        try: bot.answer_callback_query(call.id)
+        except Exception: pass
+        _poll_send_content_prompt(cid, mid)
+        return
+
+    if data == "poll_cancel":
+        try: bot.answer_callback_query(call.id, "❌ পোল তৈরি বাতিল হয়েছে।")
+        except Exception: pass
+        _poll_clear(cid)
+        s = get_stats()
+        try:
+            bot.edit_message_text(f"❌ পোল তৈরি বাতিল করা হয়েছে।\n\n👥 মোট ইউজার : <b>{s['total_users']}</b>", cid, mid, reply_markup=_main_menu())
+        except Exception:
+            bot.send_message(cid, "❌ পোল তৈরি বাতিল করা হয়েছে।", reply_markup=_main_menu())
+        return
+
+    if data == "poll_step_opts":
+        if not (user.get("poll_text") or user.get("poll_media_id")):
+            bot.answer_callback_query(call.id, "⚠️ আগে পোলের ছবি বা টেক্সট দিন!", show_alert=True)
+            return
+        try: bot.answer_callback_query(call.id)
+        except Exception: pass
+        _poll_send_options_menu(cid, user, mid)
+        return
+
+    if data.startswith("poll_pre_"):
+        key = data[9:]
+        preset = _POLL_PRESETS.get(key)
+        if not preset:
+            return
+        try: bot.answer_callback_query(call.id, "✅ প্রিসেট বাটন সেট হয়েছে!")
+        except Exception: pass
+        opts_copy = [dict(o) for o in preset]
+        update_user(cid, {"poll_options": opts_copy, "step": "none"})
+        _poll_send_review(cid, get_user(cid), mid)
+        return
+
+    if data == "poll_opts_custom":
+        try: bot.answer_callback_query(call.id)
+        except Exception: pass
+        update_step(cid, "wait_poll_options")
+        m = _mk()
+        m.add(_back("poll_step_opts"))
+        m.add(_sbtn("❌ বাতিল", "poll_cancel", "danger"))
+        txt = (
+            "🎨 <b>কাস্টম ভোট বাটন লিখুন (২ থেকে ৮টি)</b>\n"
+            f"{'─'*26}\n"
+            "প্রতি লাইনে একটি করে অপশন লিখুন।\n"
+            "ইচ্ছা করলে <code>|</code> দিয়ে রঙও দিতে পারেন (<code>green</code> / <code>red</code> / <code>blue</code>):\n\n"
+            "<b>উদাহরণ ১ (সহজ):</b>\n"
+            "<code>✅ হ্যাঁ\n❌ না</code>\n\n"
+            "<b>উদাহরণ ২ (রঙসহ):</b>\n"
+            "<code>🔥 অবশ্যই চাই | green\n🤔 দেখা যাক | blue\n❌ দরকার নেই | red</code>"
+        )
+        try: bot.edit_message_text(txt, cid, mid, reply_markup=m)
+        except Exception: bot.send_message(cid, txt, reply_markup=m)
+        return
+
+    if data.startswith("poll_col_"):
+        try: idx = int(data[9:])
+        except ValueError: return
+        opts = [dict(o) for o in (user.get("poll_options") or [])]
+        if 0 <= idx < len(opts):
+            cur = opts[idx].get("style", "primary")
+            nxt = _POLL_STYLE_CYCLE[(_POLL_STYLE_CYCLE.index(cur) + 1) % len(_POLL_STYLE_CYCLE)] if cur in _POLL_STYLE_CYCLE else "success"
+            opts[idx]["style"] = nxt
+            update_user(cid, {"poll_options": opts})
+            dot, cname = _POLL_STYLE_META[nxt]
+            try: bot.answer_callback_query(call.id, f"{dot} বাটন {idx+1} রঙ: {cname}")
+            except Exception: pass
+            _poll_send_review(cid, get_user(cid), mid)
+        return
+
+    if data == "poll_tog_change":
+        nv = 0 if user.get("poll_allow_change", 1) else 1
+        update_user(cid, {"poll_allow_change": nv})
+        try: bot.answer_callback_query(call.id, f"🔄 ভোট পরিবর্তন: {'চালু 🟢' if nv else 'বন্ধ 🔴'}")
+        except Exception: pass
+        _poll_send_review(cid, get_user(cid), mid)
+        return
+
+    if data == "poll_tog_layout":
+        nl = "row" if user.get("poll_layout", "stack") != "row" else "stack"
+        update_user(cid, {"poll_layout": nl})
+        try: bot.answer_callback_query(call.id, f"📐 লেআউট: {'পাশাপাশি (২ কলাম)' if nl == 'row' else 'নিচে নিচে'}")
+        except Exception: pass
+        _poll_send_review(cid, get_user(cid), mid)
+        return
+
+    if data == "poll_tog_silent":
+        cur = user.get("poll_silent", -1)
+        cur_bool = bool(get_setting("direct_silent_mode", 0)) if cur == -1 else bool(cur)
+        ns = 0 if cur_bool else 1
+        update_user(cid, {"poll_silent": ns})
+        try: bot.answer_callback_query(call.id, f"🔕 সাইলেন্ট পোস্ট: {'চালু 🟢' if ns else 'বন্ধ 🔴'}")
+        except Exception: pass
+        _poll_send_review(cid, get_user(cid), mid)
+        return
+
+    if data == "poll_post_all" or data.startswith("poll_post_cat_"):
+        cat_id = "all" if data == "poll_post_all" else data[14:]
+        if not (user.get("poll_options") and len(user.get("poll_options")) >= 2):
+            bot.answer_callback_query(call.id, "⚠️ পোল সেশন শেষ! আবার নতুন পোল তৈরি করুন।", show_alert=True)
+            return
+        try: bot.answer_callback_query(call.id, "🚀 পোল পোস্ট শুরু হচ্ছে...")
+        except Exception: pass
+        try: bot.delete_message(cid, mid)
+        except Exception: pass
+        _poll_do_post(cid, get_user(cid), cat_id)
+        return
+
+    if data in ("poll_list_active", "poll_list_closed"):
+        try: bot.answer_callback_query(call.id)
+        except Exception: pass
+        st = "active" if data == "poll_list_active" else "closed"
+        items = list(polls_col.find({"status": st}).sort("created_at", -1).limit(15))
+        m = _mk()
+        title = "📋 সক্রিয় পোলসমূহ" if st == "active" else "📁 বন্ধ হওয়া পোলসমূহ"
+        if not items:
+            txt = f"<b>{title}</b>\n{'─'*26}\nকোনো পোল পাওয়া যায়নি।"
+        else:
+            lines = [f"<b>{title} ({len(items)}টি)</b>\n{'─'*26}"]
+            for p in items:
+                q = (p.get("text") or "মিডিয়া পোল").replace("\n", " ")[:32]
+                tot = p.get("total_votes", 0)
+                nch = len(p.get("messages") or [])
+                lines.append(f"• <code>{p['poll_id']}</code> — {_html.escape(q)} (👥 {tot} | 📢 {nch})")
+                m.add(_btn(f"📊 {q[:22]} • 👥{tot}", f"poll_view_{p['poll_id']}"))
+            txt = "\n".join(lines)
+        m.add(_back("menu_poll"))
+        try: bot.edit_message_text(txt, cid, mid, reply_markup=m)
+        except Exception: bot.send_message(cid, txt, reply_markup=m)
+        return
+
+    if data.startswith("poll_view_"):
+        pid = data[10:]
+        poll = polls_col.find_one({"poll_id": pid})
+        if not poll:
+            bot.answer_callback_query(call.id, "⚠️ পোলটি পাওয়া যায়নি!", show_alert=True)
+            return
+        try: bot.answer_callback_query(call.id)
+        except Exception: pass
+        txt, m = _poll_render_admin_detail(poll)
+        try: bot.edit_message_text(txt, cid, mid, reply_markup=m)
+        except Exception: bot.send_message(cid, txt, reply_markup=m)
+        return
+
+    if data.startswith("poll_sync_"):
+        pid = data[10:]
+        poll = polls_col.find_one({"poll_id": pid})
+        if not poll:
+            bot.answer_callback_query(call.id, "⚠️ পোলটি পাওয়া যায়নি!", show_alert=True)
+            return
+        with _get_poll_lock(pid):
+            _poll_recount(pid, len(poll.get("options") or []))
+        ok_n, fail_n = _poll_sync_all_channels(pid)
+        try: bot.answer_callback_query(call.id, f"✅ সিঙ্ক সম্পন্ন! সফল: {ok_n}টি চ্যানেল" + (f", ব্যর্থ: {fail_n}" if fail_n else ""), show_alert=True)
+        except Exception: pass
+        poll2 = polls_col.find_one({"poll_id": pid})
+        if poll2:
+            txt, m = _poll_render_admin_detail(poll2)
+            try: bot.edit_message_text(txt, cid, mid, reply_markup=m)
+            except Exception: pass
+        return
+
+    if data.startswith("poll_close_"):
+        pid = data[11:]
+        poll = polls_col.find_one({"poll_id": pid})
+        if not poll:
+            bot.answer_callback_query(call.id, "⚠️ পোলটি পাওয়া যায়নি!", show_alert=True)
+            return
+        with _get_poll_lock(pid):
+            polls_col.update_one({"poll_id": pid}, {"$set": {"status": "closed", "closed_at": datetime.now().isoformat()}})
+            _poll_recount(pid, len(poll.get("options") or []))
+        _poll_schedule_sync(pid, immediate=True)
+        try: bot.answer_callback_query(call.id, "🔒 পোল বন্ধ করা হয়েছে! সব চ্যানেলে চূড়ান্ত ফলাফল আপডেট হচ্ছে।", show_alert=True)
+        except Exception: pass
+        poll2 = polls_col.find_one({"poll_id": pid})
+        if poll2:
+            txt, m = _poll_render_admin_detail(poll2)
+            try: bot.edit_message_text(txt, cid, mid, reply_markup=m)
+            except Exception: pass
+        return
+
+    if data.startswith("poll_reopen_"):
+        pid = data[12:]
+        poll = polls_col.find_one({"poll_id": pid})
+        if not poll:
+            bot.answer_callback_query(call.id, "⚠️ পোলটি পাওয়া যায়নি!", show_alert=True)
+            return
+        with _get_poll_lock(pid):
+            polls_col.update_one({"poll_id": pid}, {"$set": {"status": "active", "closed_at": ""}})
+        _poll_schedule_sync(pid, immediate=True)
+        try: bot.answer_callback_query(call.id, "🔓 পোল পুনরায় চালু করা হয়েছে!", show_alert=True)
+        except Exception: pass
+        poll2 = polls_col.find_one({"poll_id": pid})
+        if poll2:
+            txt, m = _poll_render_admin_detail(poll2)
+            try: bot.edit_message_text(txt, cid, mid, reply_markup=m)
+            except Exception: pass
+        return
+
+    if data.startswith("poll_del_"):
+        pid = data[9:]
+        poll = polls_col.find_one({"poll_id": pid})
+        if not poll:
+            bot.answer_callback_query(call.id, "⚠️ পোলটি পাওয়া যায়নি!", show_alert=True)
+            return
+        try: bot.answer_callback_query(call.id)
+        except Exception: pass
+        m = _mk()
+        m.row(_sbtn("🗑 হ্যাঁ, সব চ্যানেল থেকে মুছুন", f"poll_delok_{pid}", "danger"), _btn("❌ না", f"poll_view_{pid}"))
+        bot.edit_message_text(
+            f"⚠️ <b>পোল ডিলিট নিশ্চিত করুন</b>\n\n🆔 <code>{pid}</code>\n📢 <b>{len(poll.get('messages') or [])}</b>টি চ্যানেল থেকে পোল মেসেজ ও সব ভোট ডাটা মুছে ফেলা হবে।",
+            cid, mid, reply_markup=m,
+        )
+        return
+
+    if data.startswith("poll_delok_"):
+        pid = data[11:]
+        poll = polls_col.find_one({"poll_id": pid})
+        if not poll:
+            bot.answer_callback_query(call.id, "⚠️ পোলটি আগেই মুছে গেছে!", show_alert=True)
+            return
+        del_ok = 0
+        for entry in (poll.get("messages") or []):
+            try:
+                bot.delete_message(entry["chat_id"], entry["message_id"])
+                del_ok += 1
+            except Exception:
+                pass
+            time.sleep(0.08)
+        polls_col.delete_one({"poll_id": pid})
+        poll_votes_col.delete_many({"poll_id": pid})
+        try: bot.answer_callback_query(call.id, f"🗑 পোল মুছে ফেলা হয়েছে ({del_ok}টি চ্যানেল থেকে ডিলিট)!", show_alert=True)
+        except Exception: pass
+        call.data = "menu_poll"
+        _handle_poll_callback(call, cid, mid, "menu_poll")
+        return
+
+
+def _handle_poll_message(message, cid, user, step):
+    """পোল তৈরির ধাপের মেসেজ (ছবি/ভিডিও/টেক্সট ও কাস্টম অপশন) হ্যান্ডেল করে।"""
+    text = (message.text or message.caption or "").strip()
+
+    if step == "wait_poll_content":
+        updates = {}
+        if message.photo:
+            updates.update(poll_media_id=message.photo[-1].file_id, poll_media_type="photo")
+        elif message.video:
+            updates.update(poll_media_id=message.video.file_id, poll_media_type="video")
+        if text:
+            if len(text) > 3500:
+                bot.send_message(cid, "⚠️ টেক্সট অনেক বড় (সর্বোচ্চ ৩৫০০ অক্ষর)।")
+                return True
+            updates["poll_text"] = text
+        if not updates:
+            bot.send_message(cid, "⚠️ অনুগ্রহ করে ছবি, ভিডিও অথবা টেক্সট পাঠান।")
+            return True
+        update_user(cid, updates)
+        _poll_send_options_menu(cid, get_user(cid))
+        return True
+
+    if step == "wait_poll_options":
+        if not message.text:
+            bot.send_message(cid, "⚠️ অনুগ্রহ করে টেক্সটে কমপক্ষে ২টি অপশন লিখুন (প্রতি লাইনে একটি করে)।")
+            return True
+        opts = _poll_parse_custom_options(message.text)
+        if len(opts) < 2:
+            bot.send_message(cid, "⚠️ কমপক্ষে ২টি অপশন দিন! প্রতি লাইনে একটি করে লিখুন।\nযেমন:\n<code>✅ হ্যাঁ\n❌ না</code>")
+            return True
+        update_user(cid, {"poll_options": opts, "step": "none"})
+        _poll_send_review(cid, get_user(cid))
+        return True
+
+    return False
+
+
 
 
 @bot.callback_query_handler(func=lambda call: True)
@@ -2340,10 +3441,16 @@ def _cb_inner(call):
     actor_id = str(call.from_user.id) if getattr(call, "from_user", None) else cid
     mid  = call.message.message_id
     data = call.data
-    user = get_user(cid)
 
     if is_banned(actor_id):
         bot.answer_callback_query(call.id, "🚫 আপনি ব্যান করা হয়েছেন!", show_alert=True); return
+
+    # 📊 চ্যানেল ইউজারের পোল ভোট (get_user/অ্যাডমিন চেকের আগে, যাতে চ্যানেল ID ইউজার লিস্টে না ঢোকে)
+    if data.startswith(("pollv_", "pollc_")):
+        _handle_poll_vote_cb(call, actor_id, cid, data)
+        return
+
+    user = get_user(cid)
 
     if data.startswith("check_sub_"):
         fk = data[10:]
@@ -2374,6 +3481,9 @@ def _cb_inner(call):
 
     if data == "menu_temp_post" or data.startswith("tp_"):
         _handle_temp_callback(call, cid, mid, data); return
+
+    if data == "menu_poll" or data.startswith("poll_"):
+        _handle_poll_callback(call, cid, mid, data); return
 
     if data == "autogen_thumb":
         user = get_user(cid)
@@ -3918,6 +5028,9 @@ def _handle_message_inner(message):
 
     if step in ("wait_temp_duration", "wait_temp_content"):
         if _handle_temp_message(message, cid, user, step): return
+
+    if step in ("wait_poll_content", "wait_poll_options"):
+        if _handle_poll_message(message, cid, user, step): return
 
     # ── Custom DL Text/Link Steps (Button Settings) ──
     if step == "wait_set_ct1" and text:
