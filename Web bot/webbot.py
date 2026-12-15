@@ -188,16 +188,50 @@ def handle_stats(message):
             users_count = sum(1 for u in r_users if u is not None)
         else:
             users_count = 0
+
+        # fetch daily analytics summary (BD time UTC+6)
+        from datetime import datetime, timedelta, timezone
+        bd_now = datetime.now(timezone(timedelta(hours=6)))
+        r_sum = {}
+        try:
+            resp_sum = requests.get(f"{clean_db_url}/analytics/summary.json", timeout=10)
+            if resp_sum.ok and isinstance(resp_sum.json(), dict):
+                r_sum = resp_sum.json()
+        except Exception as ae:
+            logger.warning(f"Analytics summary fetch skipped: {ae}")
+
+        def _day_stat(days_ago, field):
+            dk = (bd_now - timedelta(days=days_ago)).strftime("%Y-%m-%d")
+            d = r_sum.get(dk)
+            return _safe_int(d.get(field, 0)) if isinstance(d, dict) else 0
+
+        v_today = _day_stat(0, "views")
+        v_yest  = _day_stat(1, "views")
+        v_day2  = _day_stat(2, "views")
+        v_7d    = sum(_day_stat(i, "views") for i in range(7))
+        v_30d   = sum(_day_stat(i, "views") for i in range(30))
+
+        m_today = max(_day_stat(0, "unique_members"), users_count)
+        m_yest  = _day_stat(1, "unique_members")
+        m_7d    = m_today + sum(_day_stat(i, "unique_members") for i in range(1, 7))
+        p_today = max(_day_stat(0, "peak_live"), users_count)
         
         msg = (
-            f"📊 <b>Web Portal স্ট্যাটিস্টিক্স</b>\n"
+            f"📊 <b>Web Portal অ্যানালিটিক্স রিপোর্ট</b>\n"
             f"{'─'*26}\n"
-            f"👥 লাইভ ইউজার অনলাইনে : <b>{users_count}</b> জন\n"
-            f"🎬 মোট ভিডিও আপলোড : <b>{vids_count}</b> টি\n"
-            f"👁️ মোট ভিডিও ভিউস : <b>{views_count}</b> টি\n"
-            f"👍 মোট লাইক সংখ্যা : <b>{likes_count}</b> টি\n"
+            f"🟢 বর্তমানে লাইভ আছে : <b>{users_count}</b> জন (আজ পিক: <b>{p_today}</b>)\n"
+            f"👥 আজ মোট লাইভ এসেছিল : <b>{m_today}</b> জন\n"
+            f"⏮️ গতকাল লাইভ এসেছিল : <b>{m_yest}</b> জন\n"
+            f"📆 গত ৭ দিনে মেম্বার ভিজিট : <b>{m_7d}</b> জন\n"
             f"{'─'*26}\n"
-            f"🕐 লাইভ রিয়েলটাইম ফায়ারবেস ডেটা"
+            f"👁️ আজকের ভিউ : <b>{v_today}</b>\n"
+            f"📅 গতকালের ভিউ : <b>{v_yest}</b>\n"
+            f"🗓️ তার আগের দিনের ভিউ : <b>{v_day2}</b>\n"
+            f"📊 গত ৭ দিনের ভিউ : <b>{v_7d}</b>\n"
+            f"📈 গত ৩০ দিনের ভিউ : <b>{v_30d}</b>\n"
+            f"🌐 সর্বমোট ভিউ : <b>{views_count}</b>\n"
+            f"{'─'*26}\n"
+            f"🎬 মোট ভিডিও : <b>{vids_count}</b> টি | 👍 লাইক : <b>{likes_count}</b> টি"
         )
         webbot.send_message(cid, msg)
     except Exception as e:

@@ -1644,6 +1644,74 @@
         document.getElementById('user-avatar').textContent = initials || 'U';
     }
 
+    // ─── Lightweight Daily Analytics Helpers (BD Time UTC+6) ───
+    let _sxSessionTrackedDay = '';
+    let _sxMemFallbackId = '';
+    function _sxBdParts(ms) {
+        const d = new Date((typeof ms === 'number' ? ms : Date.now()) + 6 * 3600000);
+        const iso = d.toISOString();
+        return { day: iso.slice(0, 10), hour: iso.slice(11, 13) };
+    }
+    function _sxVisitorKey() {
+        if (tgUserId) return 'tg_' + String(tgUserId).replace(/[^A-Za-z0-9_-]/g, '');
+        try {
+            let aid = localStorage.getItem('sx_anon_uid');
+            if (!aid || !/^web_[A-Za-z0-9_-]{6,40}$/.test(aid)) {
+                aid = 'web_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+                localStorage.setItem('sx_anon_uid', aid);
+            }
+            return aid;
+        } catch (e) {
+            if (!_sxMemFallbackId) _sxMemFallbackId = 'web_' + Math.random().toString(36).slice(2, 12);
+            return _sxMemFallbackId;
+        }
+    }
+    function _sxTrackDailyView() {
+        try {
+            const p = _sxBdParts();
+            db.ref(`analytics/summary/${p.day}/views`).transaction(n => (Number(n) || 0) + 1).catch(() => {});
+            db.ref(`analytics/summary/${p.day}/hourly_views/${p.hour}`).transaction(n => (Number(n) || 0) + 1).catch(() => {});
+        } catch (e) {}
+    }
+    function _sxTrackDailyUnlock() {
+        try {
+            const p = _sxBdParts();
+            db.ref(`analytics/summary/${p.day}/unlocks`).transaction(n => (Number(n) || 0) + 1).catch(() => {});
+        } catch (e) {}
+    }
+    function _sxTrackOnlineConnect() {
+        try {
+            const p = _sxBdParts();
+            const vKey = _sxVisitorKey();
+            if (_sxSessionTrackedDay !== p.day) {
+                _sxSessionTrackedDay = p.day;
+                db.ref(`analytics/summary/${p.day}/sessions`).transaction(n => (Number(n) || 0) + 1).catch(() => {});
+            }
+            let seenLocal = false;
+            const lsKey = `sx_uv_${p.day}_${vKey}`;
+            try { seenLocal = localStorage.getItem(lsKey) === '1'; } catch (e) {}
+            if (!seenLocal && typeof db.ref(`analytics/visitors/${p.day}/${vKey}`).transaction === 'function') {
+                db.ref(`analytics/visitors/${p.day}/${vKey}`).transaction(
+                    cur => (cur ? undefined : Date.now()),
+                    (err, committed) => {
+                        if (!err) {
+                            try { localStorage.setItem(lsKey, '1'); } catch (e) {}
+                            if (committed) {
+                                db.ref(`analytics/summary/${p.day}/unique_members`).transaction(n => (Number(n) || 0) + 1).catch(() => {});
+                            }
+                        }
+                    }
+                ).catch(() => {});
+            }
+            db.ref('online_users').once('value').then(snap => {
+                const liveNow = (snap && typeof snap.numChildren === 'function') ? snap.numChildren() : 0;
+                if (liveNow > 0) {
+                    db.ref(`analytics/summary/${p.day}/peak_live`).transaction(cur => Math.max(Number(cur) || 0, liveNow)).catch(() => {});
+                }
+            }).catch(() => {});
+        } catch (e) {}
+    }
+
     function hasViewed(id) {
         if (userViewedCache[id]) return true;
         try { return localStorage.getItem('viewed_' + id) === 'true'; }
@@ -1653,6 +1721,7 @@
         userViewedCache[id] = true;
         try { localStorage.setItem('viewed_' + id, 'true'); } catch (e) {}
         if (tgUserId) db.ref(`users/${tgUserId}/viewed/${id}`).set(true).catch(() => {});
+        _sxTrackDailyView();
     }
 
     function refreshUnlockButton(id) {
@@ -1767,7 +1836,7 @@
     db.ref('.info/connected').on('value', s => {
         if(s.val()){
             userRef.onDisconnect().remove().catch(() => {});
-            userRef.set(true).catch(() => {});
+            userRef.set(true).then(() => _sxTrackOnlineConnect()).catch(() => { _sxTrackOnlineConnect(); });
         }
     });
 
@@ -2482,6 +2551,7 @@
                         const now = Date.now();
                         userUnlockCache[id] = now;
                         if (tgUserId) db.ref(`users/${tgUserId}/unlocked/${id}`).set(now).catch(() => {});
+                        _sxTrackDailyUnlock();
                         
                         if (unlockBtn) {
                             unlockBtn.innerHTML = `<i class="fa-solid fa-play"></i> সরাসরি দেখুন (Direct Play)`;
@@ -2518,6 +2588,7 @@
                     const now = Date.now();
                     userUnlockCache[id] = now;
                     if (tgUserId) db.ref(`users/${tgUserId}/unlocked/${id}`).set(now).catch(() => {});
+                    _sxTrackDailyUnlock();
                     
                     if(unlockBtn) {
                         unlockBtn.innerHTML = `<i class="fa-solid fa-play"></i> সরাসরি দেখুন (Direct Play)`;

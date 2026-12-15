@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <meta name="theme-color" content="#0a0912">
-    <title>StreamX - Premium Admin Panel</title>
+    <meta name="theme-color" content="#08070f">
+    <title>StreamX — প্রিমিয়াম অ্যাডমিন ও অ্যানালিটিক্স ড্যাশবোর্ড</title>
 
     <!-- Firebase SDKs -->
     <script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-app-compat.js"></script>
@@ -16,97 +16,122 @@
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;500;600;700;800&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
 
     <style>
         :root {
-            --bg: #0a0912;
-            --surface: rgba(255, 255, 255, 0.035);
-            --surface-strong: rgba(255, 255, 255, 0.065);
-            --border: rgba(255, 255, 255, 0.08);
-            --border-strong: rgba(255, 255, 255, 0.16);
+            --bg: #08070f;
+            --bg-elev: #100e1c;
+            --surface: rgba(255, 255, 255, 0.036);
+            --surface-2: rgba(255, 255, 255, 0.058);
+            --surface-strong: rgba(255, 255, 255, 0.085);
+            --border: rgba(255, 255, 255, 0.085);
+            --border-strong: rgba(255, 255, 255, 0.17);
 
             --primary: #fb3a68;
             --primary-2: #ff6b8f;
-            --primary-dim: rgba(251, 58, 104, 0.14);
+            --primary-dim: rgba(251, 58, 104, 0.15);
             --violet: #8b5cf6;
-            --violet-dim: rgba(139, 92, 246, 0.14);
+            --violet-dim: rgba(139, 92, 246, 0.15);
             --success: #1fd9a8;
-            --success-dim: rgba(31, 217, 168, 0.14);
+            --success-dim: rgba(31, 217, 168, 0.15);
             --info: #4ea1ff;
-            --info-dim: rgba(78, 161, 255, 0.14);
+            --info-dim: rgba(78, 161, 255, 0.15);
             --warning: #ffb648;
-            --warning-dim: rgba(255, 182, 72, 0.14);
+            --warning-dim: rgba(255, 182, 72, 0.15);
             --danger: #ff4d6d;
-            --danger-dim: rgba(255, 77, 109, 0.14);
+            --danger-dim: rgba(255, 77, 109, 0.15);
+            --cyan: #22d3ee;
+            --cyan-dim: rgba(34, 211, 238, 0.15);
 
             --text: #f5f2f8;
-            --text-muted: #938aa3;
-            --text-dim: #5d5670;
+            --text-muted: #9a91ab;
+            --text-dim: #655d78;
 
-            --radius-md: 14px;
+            --radius-sm: 11px;
+            --radius-md: 15px;
             --radius-lg: 20px;
 
-            --font-display: 'Outfit', 'Segoe UI', sans-serif;
-            --font-body: 'Plus Jakarta Sans', 'Segoe UI', sans-serif;
+            --font-display: 'Outfit', 'Noto Sans Bengali', sans-serif;
+            --font-body: 'Plus Jakarta Sans', 'Noto Sans Bengali', sans-serif;
             --font-mono: 'JetBrains Mono', monospace;
         }
 
         * { margin: 0; padding: 0; box-sizing: border-box; }
-
         html { scroll-behavior: smooth; }
 
         body {
             font-family: var(--font-body);
             background: var(--bg);
             background-image:
-                radial-gradient(circle at 8% 10%, rgba(139, 92, 246, 0.12) 0%, transparent 38%),
-                radial-gradient(circle at 92% 90%, rgba(251, 58, 104, 0.10) 0%, transparent 42%),
-                radial-gradient(circle at 85% 8%, rgba(78, 161, 255, 0.06) 0%, transparent 35%);
+                radial-gradient(circle at 8% 8%, rgba(139, 92, 246, 0.13) 0%, transparent 38%),
+                radial-gradient(circle at 92% 90%, rgba(251, 58, 104, 0.11) 0%, transparent 42%),
+                radial-gradient(circle at 86% 10%, rgba(78, 161, 255, 0.08) 0%, transparent 34%);
             background-attachment: fixed;
             color: var(--text);
             min-height: 100vh;
             -webkit-font-smoothing: antialiased;
         }
 
-        h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.01em; }
+        h1, h2, h3, h4 { font-family: var(--font-display); letter-spacing: -0.01em; }
         button, input, select { font-family: inherit; }
         img { max-width: 100%; display: block; }
         :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
         ::-webkit-scrollbar { width: 8px; height: 8px; }
         ::-webkit-scrollbar-track { background: transparent; }
-        ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 10px; }
-        ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.22); }
+        ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.13); border-radius: 10px; }
+        ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.24); }
 
-        /* ===== Topbar & Brand ===== */
+        /* ===== Topbar ===== */
         .topbar {
             position: fixed; top: 0; left: 0; right: 0; z-index: 50;
             height: 64px;
             display: flex; align-items: center; justify-content: space-between;
             padding: 0 18px;
-            background: rgba(10, 9, 18, 0.72);
+            background: rgba(8, 7, 15, 0.78);
             backdrop-filter: blur(18px);
             -webkit-backdrop-filter: blur(18px);
             border-bottom: 1px solid var(--border);
+            gap: 12px;
         }
-        .brand { display: flex; align-items: center; gap: 11px; }
+        .brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
         .brand-mark { flex-shrink: 0; filter: drop-shadow(0 4px 12px rgba(251, 58, 104, 0.35)); }
-        .brand-text { display: flex; flex-direction: column; line-height: 1.2; }
-        .brand-name { font-family: var(--font-display); font-weight: 800; font-size: 17px; }
+        .brand-text { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
+        .brand-name { font-family: var(--font-display); font-weight: 800; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .brand-tag { font-size: 10px; color: var(--text-muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.6px; }
         .brand-sidebar { display: none; }
+
+        .topbar-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+        .conn-chip {
+            display: none; align-items: center; gap: 6px;
+            padding: 6px 11px; border-radius: 20px;
+            background: rgba(255, 255, 255, 0.04); border: 1px solid var(--border);
+            font-size: 11px; font-weight: 600; color: var(--text-muted);
+        }
+        @media (min-width: 640px) { .conn-chip { display: inline-flex; } }
+        .conn-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }
+        .conn-chip.online .conn-dot { background: var(--success); box-shadow: 0 0 8px var(--success); }
+
+        .icon-btn-top {
+            width: 36px; height: 36px; border-radius: 11px; border: 1px solid var(--border);
+            background: rgba(255, 255, 255, 0.04); color: var(--text-muted); cursor: pointer;
+            display: flex; align-items: center; justify-content: center; font-size: 13px;
+            transition: all 0.2s ease;
+        }
+        .icon-btn-top:hover { color: #fff; background: var(--surface-strong); border-color: var(--border-strong); }
 
         .live-pill {
             display: flex; align-items: center; gap: 8px;
             background: var(--success-dim);
-            border: 1px solid rgba(31, 217, 168, 0.25);
+            border: 1px solid rgba(31, 217, 168, 0.28);
             color: var(--success);
             padding: 7px 14px 7px 11px;
             border-radius: 30px;
             font-size: 12px; font-weight: 700;
             font-family: var(--font-mono);
             white-space: nowrap;
+            cursor: pointer;
         }
         .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); position: relative; flex-shrink: 0; }
         .live-dot::after {
@@ -119,280 +144,491 @@
             100% { transform: scale(2.2); opacity: 0; }
         }
 
-        /* ===== Navigation (bottom bar on mobile, sidebar on desktop) ===== */
+        /* ===== Navigation (bottom on mobile, sidebar on desktop) ===== */
         .main-nav {
             position: fixed; left: 0; right: 0; bottom: 0; z-index: 60;
             display: flex; justify-content: space-around; align-items: center;
-            background: rgba(10, 9, 18, 0.9);
+            background: rgba(10, 9, 18, 0.93);
             backdrop-filter: blur(18px);
             -webkit-backdrop-filter: blur(18px);
             border-top: 1px solid var(--border);
-            padding: 8px 6px max(8px, env(safe-area-inset-bottom));
-            gap: 4px;
+            padding: 7px 6px max(7px, env(safe-area-inset-bottom));
+            gap: 3px;
         }
         .tab-btn {
             background: transparent; border: none; cursor: pointer;
             color: var(--text-muted);
             display: flex; flex-direction: column; align-items: center; justify-content: center;
             gap: 3px; flex: 1; max-width: 96px;
-            padding: 8px 4px; border-radius: 14px;
-            font-size: 10.5px; font-weight: 700;
-            transition: all 0.25s ease;
+            padding: 7px 4px; border-radius: 13px;
+            font-size: 10px; font-weight: 700;
+            transition: all 0.22s ease;
         }
-        .tab-btn i { font-size: 17px; transition: transform 0.25s ease; }
+        .tab-btn i { font-size: 16px; transition: transform 0.22s ease; }
         .tab-btn:hover { color: #fff; background: rgba(255, 255, 255, 0.05); }
         .tab-btn.active {
             color: #fff;
             background: linear-gradient(135deg, var(--primary), var(--violet));
-            box-shadow: 0 6px 18px rgba(251, 58, 104, 0.32);
+            box-shadow: 0 6px 18px rgba(251, 58, 104, 0.3);
         }
         .tab-btn.active i { transform: translateY(-1px); }
 
-        @media (min-width: 960px) {
-            .topbar { left: 264px; }
-            .brand-sidebar { display: flex; margin-bottom: 30px; padding: 0 6px; }
+        .sidebar-footer { display: none; }
+
+        @media (min-width: 980px) {
+            .topbar { left: 262px; }
+            .brand-topbar { display: none; }
+            .brand-sidebar { display: flex; margin-bottom: 26px; padding: 0 6px; }
             .main-nav {
-                top: 0; bottom: 0; right: auto; width: 264px;
+                top: 0; bottom: 0; right: auto; width: 262px;
                 flex-direction: column; justify-content: flex-start; align-items: stretch;
                 border-top: none; border-right: 1px solid var(--border);
-                padding: 24px 16px;
+                padding: 22px 15px; gap: 6px;
             }
             .tab-btn {
-                flex-direction: row; justify-content: flex-start; gap: 13px;
-                max-width: none; font-size: 14px; padding: 13px 16px;
+                flex: none; flex-direction: row; justify-content: flex-start; gap: 12px;
+                max-width: none; font-size: 13.5px; padding: 12px 15px;
             }
-            .tab-btn i { font-size: 16px; width: 18px; text-align: center; }
+            .tab-btn i { font-size: 15px; width: 20px; text-align: center; }
+            .sidebar-footer {
+                display: block; margin-top: auto;
+                padding: 14px; border-radius: 14px;
+                background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border);
+                font-size: 11.5px; color: var(--text-muted); line-height: 1.55;
+            }
+            .sidebar-footer strong { color: #fff; display: block; margin-bottom: 3px; font-size: 12px; }
         }
 
-        /* ===== Page layout ===== */
-        .page { padding: 82px 16px 96px; }
-        @media (min-width: 960px) {
-            .page { padding: 96px 36px 60px 300px; }
+        /* ===== Page Layout ===== */
+        .page { padding: 80px 15px 96px; }
+        @media (min-width: 980px) {
+            .page { padding: 90px 34px 60px 296px; }
         }
 
         .tab-content { display: none; }
-        .tab-content.active { display: block; animation: fadeIn 0.4s ease; }
-        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .tab-content.active { display: block; animation: fadeIn 0.32s ease; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 
-        .container { max-width: 920px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
+        .container { max-width: 1060px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
 
-        .page-head .eyebrow {
-            display: inline-block; font-family: var(--font-mono); font-size: 11px; font-weight: 600;
-            color: var(--primary-2); text-transform: uppercase; letter-spacing: 1.2px; margin-bottom: 8px;
+        .page-head {
+            display: flex; align-items: flex-end; justify-content: space-between;
+            flex-wrap: wrap; gap: 12px;
         }
-        .page-head h1 { font-size: 25px; font-weight: 800; margin-bottom: 6px; }
-        .page-head p { color: var(--text-muted); font-size: 13.5px; line-height: 1.5; max-width: 540px; }
+        .page-head .eyebrow {
+            display: inline-flex; align-items: center; gap: 6px;
+            font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+            color: var(--primary-2); text-transform: uppercase; letter-spacing: 1.1px; margin-bottom: 6px;
+        }
+        .page-head h1 { font-size: 24px; font-weight: 800; margin-bottom: 4px; }
+        .page-head p { color: var(--text-muted); font-size: 13px; line-height: 1.5; max-width: 600px; }
 
-        /* ===== Stat cards ===== */
-        .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; }
+        /* ===== Hero Live Spotlight ===== */
+        .hero-live {
+            background: linear-gradient(135deg, rgba(251, 58, 104, 0.13) 0%, rgba(139, 92, 246, 0.13) 55%, rgba(31, 217, 168, 0.09) 100%);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: var(--radius-lg);
+            padding: 20px 22px;
+            display: grid;
+            grid-template-columns: 1.25fr 2fr;
+            gap: 18px;
+            align-items: center;
+            box-shadow: 0 16px 40px rgba(0, 0, 0, 0.25);
+        }
+        @media (max-width: 760px) { .hero-live { grid-template-columns: 1fr; padding: 18px; } }
+
+        .hero-now {
+            display: flex; flex-direction: column; gap: 6px;
+            padding-right: 16px; border-right: 1px solid var(--border);
+        }
+        @media (max-width: 760px) {
+            .hero-now { padding-right: 0; padding-bottom: 14px; border-right: none; border-bottom: 1px solid var(--border); }
+        }
+        .hero-now-badge {
+            display: inline-flex; align-items: center; gap: 7px; width: fit-content;
+            font-size: 11px; font-weight: 700; color: var(--success);
+            background: var(--success-dim); border: 1px solid rgba(31, 217, 168, 0.3);
+            padding: 4px 11px; border-radius: 20px;
+        }
+        .hero-now-num {
+            font-family: var(--font-mono); font-size: 38px; font-weight: 800; color: #fff; line-height: 1.1;
+        }
+        .hero-now-sub { font-size: 12px; color: var(--text-muted); }
+
+        .hero-mini-grid {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 11px;
+        }
+        .hero-mini {
+            background: rgba(8, 7, 15, 0.52); border: 1px solid var(--border);
+            border-radius: 13px; padding: 12px 14px;
+        }
+        .hero-mini-lbl { font-size: 11px; color: var(--text-muted); font-weight: 600; margin-bottom: 5px; display: flex; align-items: center; gap: 6px; }
+        .hero-mini-val { font-family: var(--font-mono); font-size: 20px; font-weight: 700; color: #fff; }
+        .hero-mini-foot { font-size: 10.5px; color: var(--text-dim); margin-top: 3px; }
+
+        /* ===== Stat Cards ===== */
+        .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 13px; }
+        .stats-grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 13px; }
         .stat-card {
             background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md);
-            padding: 16px; display: flex; align-items: center; gap: 14px;
-            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
-            transition: transform 0.25s ease, border-color 0.25s ease;
+            padding: 15px 16px; display: flex; align-items: flex-start; gap: 13px;
+            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+            transition: transform 0.22s ease, border-color 0.22s ease;
         }
         .stat-card:hover { transform: translateY(-2px); border-color: var(--border-strong); }
         .stat-icon {
-            width: 44px; height: 44px; border-radius: 13px; flex-shrink: 0;
-            display: flex; align-items: center; justify-content: center; font-size: 18px;
+            width: 42px; height: 42px; border-radius: 12px; flex-shrink: 0;
+            display: flex; align-items: center; justify-content: center; font-size: 17px;
         }
         .stat-icon-success { background: var(--success-dim); color: var(--success); }
         .stat-icon-primary { background: var(--primary-dim); color: var(--primary-2); }
         .stat-icon-info { background: var(--info-dim); color: var(--info); }
         .stat-icon-warning { background: var(--warning-dim); color: var(--warning); }
         .stat-icon-violet { background: var(--violet-dim); color: var(--violet); }
-        .stat-meta { min-width: 0; }
-        .stat-label { font-size: 11px; color: var(--text-muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 4px; }
-        .stat-value { font-family: var(--font-mono); font-size: 23px; font-weight: 700; color: #fff; }
+        .stat-icon-cyan { background: var(--cyan-dim); color: var(--cyan); }
+        .stat-meta { min-width: 0; flex: 1; }
+        .stat-label { font-size: 11.5px; color: var(--text-muted); font-weight: 700; margin-bottom: 4px; }
+        .stat-value { font-family: var(--font-mono); font-size: 22px; font-weight: 700; color: #fff; display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; }
+        .stat-sub { font-size: 11px; color: var(--text-dim); margin-top: 4px; line-height: 1.35; }
 
-        /* ===== Quick actions ===== */
-        .quick-actions { display: flex; flex-wrap: wrap; gap: 12px; }
-        .quick-action {
-            flex: 1; min-width: 160px;
-            display: flex; align-items: center; gap: 12px;
-            background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md);
-            padding: 14px 16px; color: var(--text); cursor: pointer; font-weight: 700; font-size: 13px;
-            transition: all 0.25s ease;
+        .trend-pill {
+            font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 12px;
+            font-family: var(--font-mono);
         }
-        .quick-action:hover { background: var(--surface-strong); border-color: var(--border-strong); transform: translateY(-2px); }
+        .trend-up { background: var(--success-dim); color: var(--success); }
+        .trend-down { background: var(--danger-dim); color: var(--danger); }
+        .trend-flat { background: rgba(255, 255, 255, 0.06); color: var(--text-muted); }
+
+        /* ===== Quick Actions ===== */
+        .quick-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 11px; }
+        .quick-action {
+            display: flex; align-items: center; gap: 11px;
+            background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md);
+            padding: 13px 15px; color: var(--text); cursor: pointer; font-weight: 700; font-size: 13px;
+            transition: all 0.22s ease; text-align: left;
+        }
+        .quick-action:hover { background: var(--surface-2); border-color: var(--border-strong); transform: translateY(-2px); }
         .quick-action i {
-            width: 36px; height: 36px; border-radius: 10px; display: flex; align-items: center; justify-content: center;
+            width: 35px; height: 35px; border-radius: 10px; display: flex; align-items: center; justify-content: center;
             background: linear-gradient(135deg, var(--primary), var(--violet)); color: #fff; font-size: 14px; flex-shrink: 0;
         }
 
-        /* ===== Welcome card ===== */
-        .welcome-card { display: flex; align-items: center; gap: 16px; }
-        .welcome-icon {
-            font-size: 24px; color: var(--success); background: var(--success-dim);
-            width: 52px; height: 52px; border-radius: 16px;
-            display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-        }
-        .welcome-card h3 { font-size: 15.5px; margin-bottom: 6px; }
-        .welcome-card p { color: var(--text-muted); font-size: 13px; line-height: 1.55; }
-
-        /* ===== Card ===== */
+        /* ===== Cards & Headers ===== */
         .card {
             background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
-            padding: 22px; box-shadow: 0 14px 36px rgba(0, 0, 0, 0.22);
+            padding: 20px; box-shadow: 0 14px 36px rgba(0, 0, 0, 0.2);
         }
-        .card-header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 16px; margin-bottom: 20px; border-bottom: 1px solid var(--border); }
-        .title-group { display: flex; align-items: center; gap: 12px; }
+        .card-header {
+            display: flex; align-items: center; justify-content: space-between;
+            flex-wrap: wrap; gap: 10px;
+            padding-bottom: 14px; margin-bottom: 16px; border-bottom: 1px solid var(--border);
+        }
+        .title-group { display: flex; align-items: center; gap: 11px; }
         .title-group i {
-            font-size: 16px; color: var(--primary-2); background: var(--primary-dim);
-            width: 38px; height: 38px; border-radius: 11px; display: flex; align-items: center; justify-content: center;
+            font-size: 15px; color: var(--primary-2); background: var(--primary-dim);
+            width: 36px; height: 36px; border-radius: 10px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
         }
         .title-group h3 { font-size: 15px; font-weight: 700; }
+        .title-group p { font-size: 11.5px; color: var(--text-muted); margin-top: 1px; }
+
         .section-label {
             display: flex; align-items: center; gap: 8px;
-            margin: 22px 0 14px; padding-bottom: 6px; border-bottom: 1px solid var(--border);
-            font-size: 11px; color: var(--violet); text-transform: uppercase; font-weight: 700; letter-spacing: 0.6px;
+            margin: 20px 0 13px; padding-bottom: 6px; border-bottom: 1px solid var(--border);
+            font-size: 11.5px; color: var(--violet); text-transform: uppercase; font-weight: 700; letter-spacing: 0.5px;
         }
-        .field-hint { font-size: 11px; color: var(--text-dim); margin-top: 6px; }
+        .field-hint { font-size: 11px; color: var(--text-dim); margin-top: 5px; line-height: 1.4; }
 
-        /* ===== Inputs ===== */
-        .input-group { margin-bottom: 16px; }
-        .input-group label { display: block; font-size: 11px; color: var(--text-muted); margin-bottom: 7px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
+        /* ===== Period Comparison Strip ===== */
+        .period-strip {
+            display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px;
+        }
+        @media (max-width: 820px) { .period-strip { grid-template-columns: repeat(2, 1fr); } }
+        @media (max-width: 420px) { .period-strip { grid-template-columns: 1fr 1fr; } }
+        .period-box {
+            background: rgba(255, 255, 255, 0.024); border: 1px solid var(--border);
+            border-radius: 13px; padding: 13px;
+        }
+        .period-box.highlight {
+            background: linear-gradient(135deg, rgba(251, 58, 104, 0.10), rgba(139, 92, 246, 0.09));
+            border-color: rgba(251, 58, 104, 0.28);
+        }
+        .period-title { font-size: 11px; font-weight: 700; color: var(--text-muted); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+        .period-row { display: flex; justify-content: space-between; align-items: baseline; margin-top: 4px; font-size: 12px; }
+        .period-row span { color: var(--text-dim); font-size: 11px; }
+        .period-row strong { font-family: var(--font-mono); font-size: 15px; color: #fff; }
+
+        /* ===== Interactive Bar Chart ===== */
+        .chart-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+        .seg-group {
+            display: inline-flex; background: rgba(255, 255, 255, 0.04);
+            border: 1px solid var(--border); border-radius: 11px; padding: 3px; gap: 2px;
+        }
+        .seg-btn {
+            background: transparent; border: none; color: var(--text-muted);
+            padding: 6px 11px; border-radius: 8px; font-size: 11.5px; font-weight: 700;
+            cursor: pointer; transition: all 0.18s ease;
+        }
+        .seg-btn:hover { color: #fff; }
+        .seg-btn.active { background: linear-gradient(135deg, var(--primary), var(--violet)); color: #fff; }
+
+        .bar-chart-wrap {
+            margin-top: 10px;
+            padding: 16px 8px 6px;
+            background: rgba(0, 0, 0, 0.22);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            overflow-x: auto;
+        }
+        .bar-chart {
+            display: flex; align-items: flex-end; gap: 8px;
+            height: 195px; min-width: 100%;
+            padding: 18px 6px 4px;
+        }
+        .bar-col {
+            flex: 1; min-width: 28px; height: 100%;
+            display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+            gap: 6px; position: relative;
+        }
+        .bar-val {
+            font-family: var(--font-mono); font-size: 10px; font-weight: 700;
+            color: var(--text-muted); white-space: nowrap;
+        }
+        .bar-track {
+            width: 100%; max-width: 34px; flex: 1;
+            display: flex; align-items: flex-end;
+            background: rgba(255, 255, 255, 0.03);
+            border-radius: 8px 8px 4px 4px; overflow: hidden;
+        }
+        .bar-fill {
+            width: 100%; min-height: 4px;
+            border-radius: 8px 8px 3px 3px;
+            background: linear-gradient(180deg, var(--primary-2), var(--violet));
+            transition: height 0.35s ease;
+        }
+        .bar-col.today .bar-fill {
+            background: linear-gradient(180deg, var(--success), #0ea5e9);
+            box-shadow: 0 0 14px rgba(31, 217, 168, 0.35);
+        }
+        .bar-col.today .bar-val { color: var(--success); }
+        .bar-lbl {
+            font-family: var(--font-mono); font-size: 10px; color: var(--text-dim);
+            white-space: nowrap;
+        }
+        .bar-col.today .bar-lbl { color: #fff; font-weight: 700; }
+
+        /* Hourly mini chart */
+        .hourly-grid {
+            display: grid; grid-template-columns: repeat(24, minmax(18px, 1fr));
+            gap: 5px; align-items: end; height: 120px;
+            padding: 14px 10px 6px; background: rgba(0, 0, 0, 0.2);
+            border: 1px solid var(--border); border-radius: 13px; overflow-x: auto;
+        }
+        .h-col { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; }
+        .h-bar-wrap { width: 100%; flex: 1; display: flex; align-items: flex-end; background: rgba(255,255,255,0.025); border-radius: 5px; overflow: hidden; }
+        .h-bar { width: 100%; min-height: 3px; background: linear-gradient(180deg, var(--info), var(--violet)); border-radius: 5px; }
+        .h-col.now .h-bar { background: linear-gradient(180deg, var(--warning), var(--primary)); }
+        .h-lbl { font-family: var(--font-mono); font-size: 9px; color: var(--text-dim); }
+
+        /* ===== Analytics Table ===== */
+        .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 14px; }
+        table.ana-table { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 520px; }
+        .ana-table th {
+            text-align: left; padding: 11px 14px; background: rgba(255, 255, 255, 0.04);
+            color: var(--text-muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px;
+            border-bottom: 1px solid var(--border);
+        }
+        .ana-table td {
+            padding: 11px 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            font-family: var(--font-mono); color: var(--text);
+        }
+        .ana-table tr:last-child td { border-bottom: none; }
+        .ana-table tr:hover td { background: rgba(255, 255, 255, 0.025); }
+        .ana-table td.day-cell { font-family: var(--font-body); font-weight: 600; }
+
+        /* ===== Top Videos & Category Share ===== */
+        .two-col { display: grid; grid-template-columns: 1.2fr 1fr; gap: 18px; }
+        @media (max-width: 860px) { .two-col { grid-template-columns: 1fr; } }
+
+        .rank-item {
+            display: flex; align-items: center; gap: 12px;
+            padding: 10px 12px; border-radius: 12px;
+            background: rgba(255, 255, 255, 0.022); border: 1px solid var(--border);
+            margin-bottom: 9px;
+        }
+        .rank-item:last-child { margin-bottom: 0; }
+        .rank-num {
+            width: 28px; height: 28px; border-radius: 8px; flex-shrink: 0;
+            display: flex; align-items: center; justify-content: center;
+            font-family: var(--font-mono); font-size: 12px; font-weight: 800;
+            background: rgba(255, 255, 255, 0.06); color: var(--text-muted);
+        }
+        .rank-num.top1 { background: rgba(255, 182, 72, 0.2); color: var(--warning); }
+        .rank-num.top2 { background: rgba(78, 161, 255, 0.2); color: var(--info); }
+        .rank-num.top3 { background: rgba(251, 58, 104, 0.2); color: var(--primary-2); }
+        .rank-info { flex: 1; min-width: 0; }
+        .rank-title { font-size: 13px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .rank-sub { font-size: 11px; color: var(--text-muted); display: flex; gap: 10px; margin-top: 2px; }
+        .rank-views { font-family: var(--font-mono); font-size: 13px; font-weight: 700; color: var(--success); white-space: nowrap; }
+
+        .cat-bar-row { margin-bottom: 12px; }
+        .cat-bar-row:last-child { margin-bottom: 0; }
+        .cat-bar-top { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 5px; font-weight: 600; }
+        .cat-bar-top span:last-child { font-family: var(--font-mono); color: var(--text-muted); font-size: 11.5px; }
+        .cat-bar-bg { height: 8px; background: rgba(255, 255, 255, 0.06); border-radius: 10px; overflow: hidden; }
+        .cat-bar-fill { height: 100%; background: linear-gradient(90deg, var(--primary), var(--violet)); border-radius: 10px; }
+
+        /* ===== Inputs & Forms ===== */
+        .input-group { margin-bottom: 15px; }
+        .input-group label { display: block; font-size: 11px; color: var(--text-muted); margin-bottom: 6px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; }
         .input-wrapper { position: relative; display: flex; align-items: center; }
-        .input-wrapper i { position: absolute; left: 15px; color: var(--text-dim); font-size: 14px; }
+        .input-wrapper i { position: absolute; left: 14px; color: var(--text-dim); font-size: 13.5px; pointer-events: none; }
         .input-wrapper input, .input-wrapper select {
-            width: 100%; padding: 12px 14px 12px 40px; background: rgba(255, 255, 255, 0.025);
+            width: 100%; padding: 11.5px 14px 11.5px 39px; background: rgba(255, 255, 255, 0.028);
             border: 1px solid var(--border); color: #fff; border-radius: 12px; font-size: 13.5px; outline: none;
-            transition: all 0.25s ease;
+            transition: all 0.2s ease;
         }
         .input-wrapper input::placeholder { color: var(--text-dim); }
         .input-wrapper input:focus, .input-wrapper select:focus {
-            border-color: var(--primary); background: rgba(255, 255, 255, 0.045); box-shadow: 0 0 0 4px var(--primary-dim);
+            border-color: var(--primary); background: rgba(255, 255, 255, 0.05); box-shadow: 0 0 0 4px var(--primary-dim);
         }
         .input-wrapper select {
-            appearance: none; -webkit-appearance: none; cursor: pointer; padding-right: 36px;
-            background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'><path d='M1 1L6 6L11 1' stroke='%238d859e' stroke-width='1.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+            appearance: none; -webkit-appearance: none; cursor: pointer; padding-right: 34px;
+            background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'><path d='M1 1L6 6L11 1' stroke='%239a91ab' stroke-width='1.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>");
             background-repeat: no-repeat;
-            background-position: right 14px center;
+            background-position: right 13px center;
         }
-        .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
-        @media (max-width: 640px) { .grid-2 { grid-template-columns: 1fr; } }
+        .input-wrapper select option { background: #131022; color: #fff; }
+        .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+        .grid-3 { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 11px; }
+        @media (max-width: 680px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
 
         /* ===== Buttons ===== */
         .btn {
             width: 100%; border: none; border-radius: 12px; font-size: 13.5px; font-weight: 700; cursor: pointer;
-            display: flex; align-items: center; justify-content: center; gap: 8px; padding: 13px;
-            transition: all 0.25s ease; color: #fff;
+            display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 12.5px 16px;
+            transition: all 0.22s ease; color: #fff;
         }
-        .btn-primary { background: linear-gradient(135deg, var(--primary), var(--violet)); box-shadow: 0 8px 22px rgba(251, 58, 104, 0.28); }
+        .btn-sm { width: auto; padding: 8px 13px; font-size: 12px; border-radius: 10px; }
+        .btn-primary { background: linear-gradient(135deg, var(--primary), var(--violet)); box-shadow: 0 8px 22px rgba(251, 58, 104, 0.26); }
         .btn-success { background: linear-gradient(135deg, #0fc78f, var(--success)); box-shadow: 0 8px 22px rgba(31, 217, 168, 0.22); }
         .btn-primary:hover, .btn-success:hover { transform: translateY(-1px); filter: brightness(1.07); }
-        .btn-primary:active, .btn-success:active { transform: translateY(0); filter: brightness(0.96); }
         .btn-ghost {
-            width: auto; flex: 1; min-width: 88px; background: rgba(255, 255, 255, 0.04);
-            border: 1px solid var(--border); color: var(--text); padding: 9px; font-size: 12px;
+            width: auto; flex: 1; min-width: 84px; background: rgba(255, 255, 255, 0.04);
+            border: 1px solid var(--border); color: var(--text); padding: 8.5px 11px; font-size: 12px;
         }
-        .btn-ghost:hover { background: rgba(255, 255, 255, 0.08); border-color: var(--border-strong); }
+        .btn-ghost:hover { background: rgba(255, 255, 255, 0.085); border-color: var(--border-strong); }
         .btn-ghost-danger:hover { color: var(--danger); border-color: rgba(255, 77, 109, 0.4); background: var(--danger-dim); }
 
-        /* ===== Category items ===== */
+        /* ===== Categories ===== */
         .cat-item {
-            display: flex; justify-content: space-between; align-items: center;
-            background: rgba(255, 255, 255, 0.02); padding: 13px 16px; margin-bottom: 9px;
-            border-radius: 12px; border: 1px solid var(--border);
-            transition: all 0.25s ease;
+            display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+            background: rgba(255, 255, 255, 0.022); padding: 13px 15px; margin-bottom: 9px;
+            border-radius: 12px; border: 1px solid var(--border); transition: all 0.2s ease;
         }
-        .cat-item:hover { border-color: var(--border-strong); background: rgba(255, 255, 255, 0.035); }
-        .cat-item span { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 9px; }
-        .cat-item span i { color: var(--info); background: var(--info-dim); width: 30px; height: 30px; border-radius: 9px; display: flex; align-items: center; justify-content: center; font-size: 12px; }
-        .cat-item button {
-            background: var(--danger-dim); color: var(--danger); border: 1px solid rgba(255, 77, 109, 0.2);
-            padding: 7px 13px; border-radius: 9px; cursor: pointer; font-size: 12px; font-weight: 700;
-            display: flex; align-items: center; gap: 6px; transition: all 0.25s ease;
+        .cat-item:hover { border-color: var(--border-strong); background: rgba(255, 255, 255, 0.038); }
+        .cat-item-left { display: flex; align-items: center; gap: 10px; font-size: 13.5px; font-weight: 700; }
+        .cat-item-left i { color: var(--info); background: var(--info-dim); width: 32px; height: 32px; border-radius: 9px; display: flex; align-items: center; justify-content: center; font-size: 13px; }
+        .cat-item-right { display: flex; align-items: center; gap: 8px; }
+        .cat-del-btn {
+            background: var(--danger-dim); color: var(--danger); border: 1px solid rgba(255, 77, 109, 0.22);
+            padding: 7px 12px; border-radius: 9px; cursor: pointer; font-size: 12px; font-weight: 700;
+            display: inline-flex; align-items: center; gap: 5px; transition: all 0.2s ease;
         }
-        .cat-item button:hover { background: var(--danger); color: #fff; }
+        .cat-del-btn:hover { background: var(--danger); color: #fff; }
 
-        /* ===== Video cards ===== */
+        /* ===== Video Cards ===== */
+        .video-toolbar {
+            background: rgba(0, 0, 0, 0.22); border: 1px solid var(--border);
+            border-radius: 14px; padding: 13px; margin-bottom: 16px;
+        }
         .video-card {
-            display: flex; gap: 16px; background: rgba(255, 255, 255, 0.02); border: 1px solid var(--border);
-            border-radius: 16px; padding: 16px; margin-bottom: 14px; transition: all 0.25s ease;
+            display: flex; gap: 15px; background: rgba(255, 255, 255, 0.022); border: 1px solid var(--border);
+            border-radius: 16px; padding: 15px; margin-bottom: 12px; transition: all 0.22s ease;
         }
         .video-card:last-child { margin-bottom: 0; }
-        .video-card:hover { border-color: var(--border-strong); background: rgba(255, 255, 255, 0.035); }
+        .video-card:hover { border-color: var(--border-strong); background: rgba(255, 255, 255, 0.036); }
         .vcard-thumb {
-            position: relative; width: 104px; height: 70px; border-radius: 11px; overflow: hidden;
+            position: relative; width: 118px; height: 78px; border-radius: 11px; overflow: hidden;
             background: linear-gradient(135deg, rgba(139, 92, 246, 0.2), rgba(251, 58, 104, 0.2));
             flex-shrink: 0;
         }
         .vcard-thumb-fallback { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: rgba(255, 255, 255, 0.5); font-size: 20px; }
         .vcard-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-        .vcard-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 11px; }
+        .vcard-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 9px; }
+        .vcard-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
         .vcard-title { font-size: 14px; font-weight: 700; color: #fff; line-height: 1.4; }
-        .vcard-badges { display: flex; flex-wrap: wrap; gap: 7px; }
-        .vcard-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
-        @media (max-width: 480px) {
+        .vcard-time { font-size: 11px; color: var(--text-dim); white-space: nowrap; font-family: var(--font-mono); }
+        .vcard-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+        .vcard-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 2px; }
+        @media (max-width: 520px) {
             .video-card { flex-direction: column; }
-            .vcard-thumb { width: 100%; height: 130px; }
+            .vcard-thumb { width: 100%; height: 145px; }
         }
 
         /* ===== Badges ===== */
         .badge {
-            background: rgba(255, 255, 255, 0.04); padding: 5px 11px; border-radius: 20px; font-size: 11px;
-            color: var(--text-muted); border: 1px solid var(--border); display: flex; align-items: center; gap: 5px; font-weight: 600;
+            background: rgba(255, 255, 255, 0.045); padding: 4.5px 10px; border-radius: 20px; font-size: 11px;
+            color: var(--text-muted); border: 1px solid var(--border); display: inline-flex; align-items: center; gap: 5px; font-weight: 600;
         }
-        .badge-info { color: var(--info); border-color: rgba(78, 161, 255, 0.22); background: var(--info-dim); }
-        .badge-success { color: var(--success); border-color: rgba(31, 217, 168, 0.22); background: var(--success-dim); }
-        .badge-warning { color: var(--warning); border-color: rgba(255, 182, 72, 0.22); background: var(--warning-dim); }
+        .badge-info { color: var(--info); border-color: rgba(78, 161, 255, 0.25); background: var(--info-dim); }
+        .badge-success { color: var(--success); border-color: rgba(31, 217, 168, 0.25); background: var(--success-dim); }
+        .badge-warning { color: var(--warning); border-color: rgba(255, 182, 72, 0.25); background: var(--warning-dim); }
+        .badge-primary { color: var(--primary-2); border-color: rgba(251, 58, 104, 0.25); background: var(--primary-dim); }
 
         /* ===== Modals ===== */
         .modal {
-            display: none; position: fixed; inset: 0; background: rgba(5, 4, 10, 0.78);
-            backdrop-filter: blur(10px); z-index: 2000; align-items: center; justify-content: center; padding: 18px;
+            display: none; position: fixed; inset: 0; background: rgba(5, 4, 10, 0.8);
+            backdrop-filter: blur(10px); z-index: 2000; align-items: center; justify-content: center; padding: 16px;
         }
         .modal-content {
-            background: #100e1a; width: 100%; max-width: 600px; border-radius: 22px; padding: 26px;
-            border: 1px solid rgba(251, 58, 104, 0.25); position: relative; max-height: 90vh; overflow-y: auto;
-            box-shadow: 0 25px 60px rgba(0, 0, 0, 0.55); animation: modalScale 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.1);
+            background: var(--bg-elev); width: 100%; max-width: 600px; border-radius: 22px; padding: 24px;
+            border: 1px solid rgba(251, 58, 104, 0.26); position: relative; max-height: 90vh; overflow-y: auto;
+            box-shadow: 0 25px 60px rgba(0, 0, 0, 0.55); animation: modalScale 0.26s ease;
         }
-        @keyframes modalScale { from { transform: scale(0.92); opacity: 0; } to { transform: scale(1); opacity: 1; } }
-        .modal-title { display: flex; align-items: center; gap: 10px; font-size: 16.5px; font-weight: 800; margin-bottom: 22px; color: #fff; }
+        @keyframes modalScale { from { transform: scale(0.94); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+        .modal-title { display: flex; align-items: center; gap: 10px; font-size: 16.5px; font-weight: 800; margin-bottom: 20px; color: #fff; }
         .modal-title i {
-            color: var(--primary-2); background: var(--primary-dim); width: 38px; height: 38px; border-radius: 11px;
+            color: var(--primary-2); background: var(--primary-dim); width: 36px; height: 36px; border-radius: 10px;
             display: flex; align-items: center; justify-content: center; font-size: 15px;
         }
         .close-btn {
             position: absolute; top: 16px; right: 18px; font-size: 15px; color: var(--text-muted); cursor: pointer;
             background: rgba(255, 255, 255, 0.05); width: 32px; height: 32px; border-radius: 50%;
-            display: flex; align-items: center; justify-content: center; transition: all 0.25s ease;
+            display: flex; align-items: center; justify-content: center; transition: all 0.2s ease;
         }
         .close-btn:hover { color: #fff; background: var(--danger); }
 
-        /* ===== Admin comment review ===== */
-        .adm-comment { background: rgba(255, 255, 255, 0.02); padding: 15px; border-radius: 13px; margin-bottom: 11px; border: 1px solid var(--border); }
+        /* ===== Comments ===== */
+        .adm-comment { background: rgba(255, 255, 255, 0.025); padding: 14px; border-radius: 13px; margin-bottom: 10px; border: 1px solid var(--border); }
         .adm-comment:last-child { margin-bottom: 0; }
-        .adm-comment-head { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 700; color: var(--primary-2); margin-bottom: 7px; }
+        .adm-comment-head { display: flex; align-items: center; justify-content: space-between; gap: 7px; font-size: 12.5px; font-weight: 700; color: var(--primary-2); margin-bottom: 6px; }
         .adm-comment-text { font-size: 13.5px; color: #e4e1ea; line-height: 1.5; }
-        .admin-reply-box { margin-top: 9px; background: var(--success-dim); padding: 9px 12px; border-radius: 8px; border-left: 3px solid var(--success); font-size: 12px; color: #bdf5e7; }
-        .adm-comment-actions { display: flex; gap: 7px; margin-top: 11px; flex-wrap: wrap; }
+        .admin-reply-box { margin-top: 8px; background: var(--success-dim); padding: 8px 11px; border-radius: 8px; border-left: 3px solid var(--success); font-size: 12px; color: #bdf5e7; }
+        .adm-comment-actions { display: flex; gap: 7px; margin-top: 10px; flex-wrap: wrap; }
         .adm-comment-actions button {
-            background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border); color: var(--text);
-            padding: 6px 12px; border-radius: 8px; cursor: pointer; font-size: 11px; font-weight: 700;
-            display: flex; align-items: center; gap: 5px; transition: all 0.25s ease;
+            background: rgba(255, 255, 255, 0.035); border: 1px solid var(--border); color: var(--text);
+            padding: 6px 11px; border-radius: 8px; cursor: pointer; font-size: 11px; font-weight: 700;
+            display: inline-flex; align-items: center; gap: 5px; transition: all 0.2s ease;
         }
-        .adm-comment-actions button:hover { background: rgba(255, 255, 255, 0.08); border-color: var(--border-strong); }
+        .adm-comment-actions button:hover { background: rgba(255, 255, 255, 0.09); border-color: var(--border-strong); }
         .adm-comment-actions button.danger:hover { color: var(--danger); border-color: rgba(255, 77, 109, 0.4); background: var(--danger-dim); }
 
-        /* ===== Empty state ===== */
-        .empty-state { text-align: center; padding: 38px 18px; color: var(--text-dim); }
-        .empty-state i { font-size: 28px; margin-bottom: 12px; opacity: 0.6; display: block; }
+        /* ===== Empty & Toast ===== */
+        .empty-state { text-align: center; padding: 34px 16px; color: var(--text-dim); }
+        .empty-state i { font-size: 26px; margin-bottom: 10px; opacity: 0.65; display: block; }
         .empty-state p { font-size: 13px; }
 
-        /* ===== Toast ===== */
         .custom-toast {
-            position: fixed; top: 78px; left: 50%; transform: translate(-50%, -30px); z-index: 9999;
-            background: rgba(16, 14, 26, 0.95); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
-            border-radius: 30px; padding: 11px 20px 11px 12px;
+            position: fixed; top: 76px; left: 50%; transform: translate(-50%, -30px); z-index: 9999;
+            background: rgba(16, 14, 28, 0.96); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+            border-radius: 30px; padding: 10px 18px 10px 12px;
             box-shadow: 0 16px 36px rgba(0, 0, 0, 0.5); opacity: 0;
-            transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            transition: all 0.35s cubic-bezier(0.175, 0.885, 0.32, 1.275);
             border: 1px solid var(--border); border-bottom: 2px solid var(--border);
-            pointer-events: none; display: flex; align-items: center; gap: 10px; width: max-content; max-width: 90%;
+            pointer-events: none; display: flex; align-items: center; gap: 10px; width: max-content; max-width: 92%;
         }
         .custom-toast.show { transform: translate(-50%, 0); opacity: 1; }
-        .toast-icon { width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; flex-shrink: 0; }
+        .toast-icon { width: 25px; height: 25px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; flex-shrink: 0; }
         .toast-content { color: #fff; font-size: 13px; font-weight: 700; }
         .toast-success { border-bottom-color: var(--success); }
         .toast-success .toast-icon { background: var(--success-dim); color: var(--success); }
@@ -414,207 +650,465 @@
                 </linearGradient>
             </defs>
         </svg>
-        <div class="brand-text"><span class="brand-name">StreamX</span><span class="brand-tag">Admin Console</span></div>
+        <div class="brand-text"><span class="brand-name" id="top-site-name">StreamX</span><span class="brand-tag">Web Bot Admin</span></div>
     </div>
-    <div class="live-pill"><span class="live-dot"></span><span id="live-count-pill">0</span>&nbsp;Live</div>
+
+    <div class="conn-chip" id="conn-chip"><span class="conn-dot"></span><span id="conn-text">Connecting…</span></div>
+
+    <div class="topbar-right">
+        <button class="icon-btn-top" title="ডেটা রিফ্রেশ করুন" onclick="manualRefreshAll()"><i class="fa-solid fa-arrows-rotate"></i></button>
+        <div class="live-pill" title="অ্যানালিটিক্স দেখুন" onclick="switchTab('analytics', document.querySelector('[data-tab=analytics]'))">
+            <span class="live-dot"></span><span id="live-count-pill">0</span>&nbsp;Live
+        </div>
+    </div>
 </header>
 
 <nav class="main-nav">
     <div class="brand brand-sidebar">
-        <svg class="brand-mark" width="34" height="34" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg">
+        <svg class="brand-mark" width="36" height="36" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg">
             <rect width="40" height="40" rx="11" fill="url(#brandGrad)"/>
             <path d="M16 13.5L27 20L16 26.5V13.5Z" fill="#fff"/>
         </svg>
-        <div class="brand-text"><span class="brand-name">StreamX</span><span class="brand-tag">Admin Console</span></div>
+        <div class="brand-text"><span class="brand-name" id="side-site-name">StreamX</span><span class="brand-tag">Admin &amp; Analytics</span></div>
     </div>
-    <button class="tab-btn active" data-tab="dashboard" onclick="switchTab('dashboard', this)"><i class="fa-solid fa-chart-line"></i><span>Dashboard</span></button>
-    <button class="tab-btn" data-tab="settings" onclick="switchTab('settings', this)"><i class="fa-solid fa-sliders"></i><span>Settings</span></button>
-    <button class="tab-btn" data-tab="categories" onclick="switchTab('categories', this)"><i class="fa-solid fa-folder-open"></i><span>Categories</span></button>
-    <button class="tab-btn" data-tab="videos" onclick="switchTab('videos', this)"><i class="fa-solid fa-video"></i><span>Videos</span></button>
+
+    <button class="tab-btn active" data-tab="dashboard" onclick="switchTab('dashboard', this)"><i class="fa-solid fa-gauge-high"></i><span>ড্যাশবোর্ড</span></button>
+    <button class="tab-btn" data-tab="analytics" onclick="switchTab('analytics', this)"><i class="fa-solid fa-chart-column"></i><span>অ্যানালিটিক্স</span></button>
+    <button class="tab-btn" data-tab="videos" onclick="switchTab('videos', this)"><i class="fa-solid fa-clapperboard"></i><span>ভিডিও</span></button>
+    <button class="tab-btn" data-tab="categories" onclick="switchTab('categories', this)"><i class="fa-solid fa-folder-tree"></i><span>ক্যাটাগরি</span></button>
+    <button class="tab-btn" data-tab="settings" onclick="switchTab('settings', this)"><i class="fa-solid fa-sliders"></i><span>সেটিংস</span></button>
+
+    <div class="sidebar-footer">
+        <strong><i class="fa-regular fa-clock"></i> বাংলাদেশ সময় (BDT)</strong>
+        <span id="bd-clock-text">—</span>
+    </div>
 </nav>
 
 <main class="page">
 
-    <!-- Tab 1: Dashboard -->
+    <!-- ==================== TAB 1: DASHBOARD ==================== -->
     <div id="tab-dashboard" class="tab-content active">
         <div class="container">
             <div class="page-head">
-                <span class="eyebrow">Overview</span>
-                <h1>Dashboard</h1>
-                <p id="greeting-text">আপনার প্ল্যাটফর্মের সার্বিক অবস্থা এক নজরে দেখুন।</p>
+                <div>
+                    <span class="eyebrow"><i class="fa-solid fa-bolt"></i> Real-Time Overview</span>
+                    <h1><span id="dash-site-name">StreamX</span> কন্ট্রোল রুম</h1>
+                    <p id="greeting-text">আপনার ভিডিও পোর্টালের লাইভ মেম্বার, ভিউ এবং সামগ্রিক পারফরম্যান্স এক নজরে দেখুন।</p>
+                </div>
+                <button class="btn btn-primary btn-sm" onclick="switchTab('analytics', document.querySelector('[data-tab=analytics]'))">
+                    <i class="fa-solid fa-chart-pie"></i> বিস্তারিত অ্যানালিটিক্স →
+                </button>
             </div>
 
+            <!-- Hero Live Spotlight -->
+            <div class="hero-live">
+                <div class="hero-now">
+                    <span class="hero-now-badge"><span class="live-dot"></span> বর্তমানে লাইভ আছে</span>
+                    <div class="hero-now-num"><span id="live-count">0</span> <span style="font-size:15px;font-weight:600;color:var(--text-muted);">জন</span></div>
+                    <div class="hero-now-sub">আজকের সর্বোচ্চ একসাথে লাইভ: <strong id="hero-peak-today" style="color:#fff;">0</strong> জন</div>
+                </div>
+                <div class="hero-mini-grid">
+                    <div class="hero-mini">
+                        <div class="hero-mini-lbl"><i class="fa-solid fa-users" style="color:var(--success)"></i> আজ মোট লাইভ এসেছিল</div>
+                        <div class="hero-mini-val" id="hero-members-today">0</div>
+                        <div class="hero-mini-foot">গতকাল: <span id="hero-members-yesterday">0</span> জন</div>
+                    </div>
+                    <div class="hero-mini">
+                        <div class="hero-mini-lbl"><i class="fa-solid fa-eye" style="color:var(--info)"></i> আজকের ভিউ</div>
+                        <div class="hero-mini-val" id="hero-views-today">0</div>
+                        <div class="hero-mini-foot">গতকাল: <span id="hero-views-yesterday">0</span> ভিউ</div>
+                    </div>
+                    <div class="hero-mini">
+                        <div class="hero-mini-lbl"><i class="fa-solid fa-calendar-week" style="color:var(--violet)"></i> গত ৭ দিনের ভিউ</div>
+                        <div class="hero-mini-val" id="hero-views-7d">0</div>
+                        <div class="hero-mini-foot">গত ৩০ দিন: <span id="hero-views-30d">0</span></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Overall Platform Stat Cards -->
             <div class="stats-grid">
                 <div class="stat-card">
-                    <div class="stat-icon stat-icon-success"><i class="fa-solid fa-circle-dot"></i></div>
-                    <div class="stat-meta"><p class="stat-label">Live Users</p><span class="stat-value" id="live-count">0</span></div>
+                    <div class="stat-icon stat-icon-info"><i class="fa-solid fa-globe"></i></div>
+                    <div class="stat-meta">
+                        <p class="stat-label">সর্বমোট ভিউ (Total Views)</p>
+                        <div class="stat-value" id="stats-total-views">0</div>
+                        <p class="stat-sub">গড় <span id="stats-avg-views">0</span> ভিউ / ভিডিও</p>
+                    </div>
                 </div>
                 <div class="stat-card">
                     <div class="stat-icon stat-icon-primary"><i class="fa-solid fa-video"></i></div>
-                    <div class="stat-meta"><p class="stat-label">Total Videos</p><span class="stat-value" id="stats-total-vids">0</span></div>
+                    <div class="stat-meta">
+                        <p class="stat-label">মোট ভিডিও (Videos)</p>
+                        <div class="stat-value" id="stats-total-vids">0</div>
+                        <p class="stat-sub">আজ নতুন: <span id="stats-vids-today">0</span>টি</p>
+                    </div>
                 </div>
                 <div class="stat-card">
-                    <div class="stat-icon stat-icon-info"><i class="fa-solid fa-eye"></i></div>
-                    <div class="stat-meta"><p class="stat-label">Total Views</p><span class="stat-value" id="stats-total-views">0</span></div>
+                    <div class="stat-icon stat-icon-success"><i class="fa-solid fa-heart"></i></div>
+                    <div class="stat-meta">
+                        <p class="stat-label">মোট লাইক (Likes)</p>
+                        <div class="stat-value" id="stats-total-likes">0</div>
+                        <p class="stat-sub">আজ আনলক: <span id="stats-unlocks-today">0</span> বার</p>
+                    </div>
                 </div>
                 <div class="stat-card">
-                    <div class="stat-icon stat-icon-warning"><i class="fa-solid fa-folder"></i></div>
-                    <div class="stat-meta"><p class="stat-label">Categories</p><span class="stat-value" id="stats-total-cats">0</span></div>
+                    <div class="stat-icon stat-icon-warning"><i class="fa-solid fa-folder-open"></i></div>
+                    <div class="stat-meta">
+                        <p class="stat-label">ক্যাটাগরি (Categories)</p>
+                        <div class="stat-value" id="stats-total-cats">0</div>
+                        <p class="stat-sub">সক্রিয় কালেকশন</p>
+                    </div>
                 </div>
                 <div class="stat-card">
                     <div class="stat-icon stat-icon-violet"><i class="fa-solid fa-comments"></i></div>
-                    <div class="stat-meta"><p class="stat-label">Comments</p><span class="stat-value" id="stats-total-comments">0</span></div>
+                    <div class="stat-meta">
+                        <p class="stat-label">মোট কমেন্ট (Comments)</p>
+                        <div class="stat-value" id="stats-total-comments">0</div>
+                        <p class="stat-sub">ইউজার ফিডব্যাক</p>
+                    </div>
                 </div>
             </div>
 
+            <!-- Period Comparison Strip on Dashboard -->
+            <div class="card">
+                <div class="card-header">
+                    <div class="title-group">
+                        <i class="fa-solid fa-bolt-lightning"></i>
+                        <div>
+                            <h3>এক নজরে ভিউ ও লাইভ মেম্বার তুলনা</h3>
+                            <p>আজ, গতকাল, তার আগের দিন (পরশু), গত ৭ দিন ও গত ৩০ দিনের রিপোর্ট</p>
+                        </div>
+                    </div>
+                    <button class="btn btn-ghost btn-sm" style="flex:none;" onclick="switchTab('analytics', document.querySelector('[data-tab=analytics]'))">
+                        গ্রাফ চার্ট দেখুন →
+                    </button>
+                </div>
+                <div class="period-strip">
+                    <div class="period-box highlight">
+                        <div class="period-title"><span>আজকে (Today)</span><span class="badge badge-success" style="padding:2px 7px;font-size:10px;">LIVE</span></div>
+                        <div class="period-row"><span>👁️ ভিউ</span><strong id="ov-v-0">0</strong></div>
+                        <div class="period-row"><span>👥 মেম্বার</span><strong id="ov-m-0">0</strong></div>
+                    </div>
+                    <div class="period-box">
+                        <div class="period-title"><span>গতকাল</span></div>
+                        <div class="period-row"><span>👁️ ভিউ</span><strong id="ov-v-1">0</strong></div>
+                        <div class="period-row"><span>👥 মেম্বার</span><strong id="ov-m-1">0</strong></div>
+                    </div>
+                    <div class="period-box">
+                        <div class="period-title"><span>তার আগের দিন</span></div>
+                        <div class="period-row"><span>👁️ ভিউ</span><strong id="ov-v-2">0</strong></div>
+                        <div class="period-row"><span>👥 মেম্বার</span><strong id="ov-m-2">0</strong></div>
+                    </div>
+                    <div class="period-box">
+                        <div class="period-title"><span>গত ১ সপ্তাহ (7D)</span></div>
+                        <div class="period-row"><span>👁️ ভিউ</span><strong id="ov-v-7">0</strong></div>
+                        <div class="period-row"><span>👥 মেম্বার</span><strong id="ov-m-7">0</strong></div>
+                    </div>
+                    <div class="period-box">
+                        <div class="period-title"><span>গত ১ মাস (30D)</span></div>
+                        <div class="period-row"><span>👁️ ভিউ</span><strong id="ov-v-30">0</strong></div>
+                        <div class="period-row"><span>👥 মেম্বার</span><strong id="ov-m-30">0</strong></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Quick Actions -->
             <div class="quick-actions">
                 <button class="quick-action" onclick="switchTab('videos', document.querySelector('[data-tab=videos]'))"><i class="fa-solid fa-cloud-arrow-up"></i> নতুন ভিডিও আপলোড</button>
-                <button class="quick-action" onclick="switchTab('categories', document.querySelector('[data-tab=categories]'))"><i class="fa-solid fa-folder-plus"></i> নতুন ক্যাটাগরি</button>
-                <button class="quick-action" onclick="switchTab('settings', document.querySelector('[data-tab=settings]'))"><i class="fa-solid fa-sliders"></i> সেটিংস পরিবর্তন</button>
+                <button class="quick-action" onclick="switchTab('analytics', document.querySelector('[data-tab=analytics]'))"><i class="fa-solid fa-chart-line"></i> সম্পূর্ণ অ্যানালিটিক্স</button>
+                <button class="quick-action" onclick="switchTab('categories', document.querySelector('[data-tab=categories]'))"><i class="fa-solid fa-folder-plus"></i> ক্যাটাগরি ম্যানেজ</button>
+                <button class="quick-action" onclick="switchTab('settings', document.querySelector('[data-tab=settings]'))"><i class="fa-solid fa-sliders"></i> অ্যাড ও সাইট সেটিংস</button>
             </div>
 
-            <div class="card welcome-card">
-                <i class="fa-solid fa-circle-check welcome-icon"></i>
-                <div>
-                    <h3><span id="dash-site-name">StreamX</span> কন্ট্রোল রুমে স্বাগতম!</h3>
-                    <p>উপরের উইজেট থেকে লাইভ ভিউ ট্র্যাক করুন, নতুন ভিডিও লিঙ্ক যুক্ত করুন এবং রিয়েল-টাইমে সবকিছু নিয়ন্ত্রণ করুন।</p>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Tab 2: Settings -->
-    <div id="tab-settings" class="tab-content">
-        <div class="container">
-            <div class="page-head">
-                <span class="eyebrow">Configuration</span>
-                <h1>Settings</h1>
-                <p>ওয়েবসাইটের তথ্য, বিজ্ঞাপন ও আইডল পপআপ কনফিগারেশন এখান থেকে নিয়ন্ত্রণ করুন।</p>
-            </div>
-
+            <!-- Top 5 Videos Preview on Dashboard -->
             <div class="card">
                 <div class="card-header">
-                    <div class="title-group"><i class="fa-solid fa-gears"></i><h3>ওয়েবসাইট ও বিজ্ঞাপন সেটিংস</h3></div>
+                    <div class="title-group">
+                        <i class="fa-solid fa-trophy"></i>
+                        <div>
+                            <h3>টপ ৫ সবচেয়ে বেশি দেখা ভিডিও</h3>
+                            <p>সর্বাধিক ভিউ পাওয়া ভাইরাল ভিডিওগুলোর তালিকা</p>
+                        </div>
+                    </div>
+                    <button class="btn btn-ghost btn-sm" style="flex:none;" onclick="switchTab('videos', document.querySelector('[data-tab=videos]'))">সব ভিডিও →</button>
                 </div>
-                <div class="grid-2">
-                    <div class="input-group">
-                        <label>ওয়েবসাইটের নাম</label>
-                        <div class="input-wrapper"><i class="fa-solid fa-globe"></i><input type="text" id="set-site-name" placeholder="StreamX 🎥"></div>
-                    </div>
-                    <div class="input-group">
-                        <label>টেলিগ্রাম মিনি অ্যাপ লিংক</label>
-                        <div class="input-wrapper"><i class="fa-brands fa-telegram"></i><input type="text" id="set-tg-app-url" placeholder="https://t.me/Bot/App"></div>
-                    </div>
-                    <div class="input-group">
-                        <label>টিউটোরিয়াল ভিডিও লিংক</label>
-                        <div class="input-wrapper"><i class="fa-solid fa-circle-play"></i><input type="text" id="set-tutorial-url" placeholder="https://t.me/yourchannel/123"></div>
-                    </div>
-                </div>
-
-                <div class="section-label"><i class="fa-solid fa-rectangle-ad"></i> অ্যাড সেটিংস</div>
-                <div class="grid-2">
-                    <div class="input-group">
-                        <label>Full Ad — Adsgram Block ID <span style="color:#fb3a68;">★</span></label>
-                        <div class="input-wrapper"><i class="fa-solid fa-ad"></i><input type="text" id="set-adsgram-id" placeholder="নতুন ভিডিও আনলকের জন্য Full Ad ID"></div>
-                        <p class="field-hint">প্রথমবার ভিডিও আনলক করতে এই অ্যাড দেখতে হবে।</p>
-                    </div>
-                    <div class="input-group">
-                        <label>Repeat Ad — Adsgram Block ID <span style="color:#8b5cf6;">↻</span></label>
-                        <div class="input-wrapper"><i class="fa-solid fa-rotate-right"></i><input type="text" id="set-repeat-adsgram-id" placeholder="পুরনো ভিডিও re-access এর জন্য Repeat Ad ID"></div>
-                        <p class="field-hint">আগে আনলক করা ভিডিও পুনরায় দেখতে এই অ্যাড।</p>
-                    </div>
-                </div>
-                <div class="grid-2">
-                    <div class="input-group">
-                        <label>Download Unlock Ad — Adsgram Block ID <span style="color:#22c55e;">🔓</span></label>
-                        <div class="input-wrapper"><i class="fa-solid fa-download"></i><input type="text" id="set-dl-adsgram-id" placeholder="গ্যালারিতে ডাউনলোড/সেভ আনলক Ad ID"></div>
-                        <p class="field-hint">গ্যালারিতে সেভ ও ডাউনলোড আনলকের জন্য এই আইডি ব্যবহার হবে (খালি রাখলে মেইন Ad ID কাজ করবে)।</p>
-                    </div>
-                </div>
-                <div class="grid-2">
-                    <div class="input-group">
-                        <label>অ্যাড টাইম (সেকেন্ড - ঐচ্ছিক)</label>
-                        <div class="input-wrapper"><i class="fa-solid fa-stopwatch"></i><input type="text" id="set-ad-interval" placeholder="যেমন: 10, 45, 120"></div>
-                        <p class="field-hint">খালি রাখলে মিড-রোল অ্যাড বন্ধ থাকবে।</p>
-                    </div>
-                    <div class="input-group">
-                        <label>Monetag (libtl) Zone ID</label>
-                        <div class="input-wrapper"><i class="fa-solid fa-bullhorn"></i><input type="text" id="set-monetag-zone" placeholder="Zone ID (e.g. 9326895)"></div>
-                    </div>
-                </div>
-                <div class="grid-2">
-                    <div class="input-group">
-                        <label>Direct Ad Link / Fallback Link (ঐচ্ছিক)</label>
-                        <div class="input-wrapper"><i class="fa-solid fa-link"></i><input type="text" id="set-direct-ad-url" placeholder="https://monetag.com/direct-link-url"></div>
-                        <p class="field-hint">Adsgram বা Monetag ফলব্যাক হলে এই লিংক ওপেন হবে (সব ধরনের অডিয়েন্স ও প্ল্যাটফর্মের জন্য)।</p>
-                    </div>
-                    <div class="input-group">
-                        <label>Repeat Ad Delay (মিনিট)</label>
-                        <div class="input-wrapper"><i class="fa-solid fa-hourglass-half"></i><input type="number" id="set-repeat-ad-delay" placeholder="যেমন: 60 (১ ঘণ্টা)"></div>
-                        <p class="field-hint">আনলক করার পর কত মিনিট পর্যন্ত সরাসরি ভিডিও দেখা যাবে (অ্যাড ছাড়া)।</p>
-                    </div>
-                </div>
-                <div class="section-label"><i class="fa-regular fa-clock"></i> আইডল অ্যাড (ওয়েবসাইট আইডল হলে পপআপ আসবে)</div>
-                <div class="grid-2">
-                    <div class="input-group">
-                        <label>আইডল অ্যাড টাইম (সেকেন্ড)</label>
-                        <div class="input-wrapper"><i class="fa-regular fa-clock"></i><input type="number" id="set-idle-time" placeholder="যেমন: 30"></div>
-                    </div>
-                    <div class="input-group">
-                        <label>আইডল Adsgram Block ID</label>
-                        <div class="input-wrapper"><i class="fa-solid fa-rectangle-ad"></i><input type="text" id="set-idle-adsgram-id" placeholder="Idle Adsgram ID"></div>
-                    </div>
-                </div>
-
-                <button class="btn btn-success" onclick="saveSettings()" style="margin-top: 6px;"><i class="fa-solid fa-floppy-disk"></i> সেটিংস সেভ করুন</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Tab 3: Categories -->
-    <div id="tab-categories" class="tab-content">
-        <div class="container">
-            <div class="page-head">
-                <span class="eyebrow">Organize</span>
-                <h1>Categories</h1>
-                <p>ভিডিওগুলোকে গুছিয়ে রাখার জন্য ক্যাটাগরি তৈরি ও পরিচালনা করুন।</p>
-            </div>
-
-            <div class="card">
-                <div class="card-header">
-                    <div class="title-group"><i class="fa-solid fa-layer-group"></i><h3>ক্যাটাগরি ম্যানেজমেন্ট</h3></div>
-                </div>
-                <div class="input-group">
-                    <label>নতুন ক্যাটাগরি তৈরি করুন</label>
-                    <div style="display:flex; gap:10px;">
-                        <div class="input-wrapper" style="flex:1;"><i class="fa-solid fa-plus"></i><input type="text" id="new-cat-name" placeholder="যেমন: Movie, Funny, Action"></div>
-                        <button class="btn btn-primary" style="width:120px;" onclick="addCategory()">Add</button>
-                    </div>
-                </div>
-                <div id="category-list" style="margin-top:20px;">
+                <div id="dash-top-videos">
                     <div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i><p>লোড হচ্ছে...</p></div>
                 </div>
             </div>
         </div>
     </div>
 
-    <!-- Tab 4: Videos -->
+    <!-- ==================== TAB 2: ANALYTICS ==================== -->
+    <div id="tab-analytics" class="tab-content">
+        <div class="container">
+            <div class="page-head">
+                <div>
+                    <span class="eyebrow"><i class="fa-solid fa-chart-simple"></i> Deep Insights · Bangladesh Time (UTC+6)</span>
+                    <h1>ভিউ ও লাইভ মেম্বার অ্যানালিটিক্স</h1>
+                    <p>দৈনিক, সাপ্তাহিক ও মাসিক ভিউ এবং কতজন মেম্বার লাইভে এসেছে তার সম্পূর্ণ রিয়েল-টাইম রিপোর্ট।</p>
+                </div>
+                <button class="btn btn-ghost btn-sm" id="btn-sync-history" style="flex:none;" onclick="backfillHistoryFromFirebase()">
+                    <i class="fa-solid fa-clock-rotate-left"></i> পুরনো ডেটা রিকভার/সিঙ্ক
+                </button>
+            </div>
+
+            <!-- SECTION A: VIEWS ANALYTICS -->
+            <div class="card">
+                <div class="card-header">
+                    <div class="title-group">
+                        <i class="fa-solid fa-eye"></i>
+                        <div>
+                            <h3>ভিউ অ্যানালিটিক্স (Views Report)</h3>
+                            <p>আজ, গতকাল, তার আগের দিন, গত ১ সপ্তাহ, গত ১ মাস এবং সর্বমোট ভিউ</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="stats-grid-3">
+                    <div class="stat-card">
+                        <div class="stat-icon stat-icon-success"><i class="fa-solid fa-bolt"></i></div>
+                        <div class="stat-meta">
+                            <p class="stat-label">আজকের ভিউ (Today)</p>
+                            <div class="stat-value"><span id="ana-views-today">0</span> <span id="ana-views-trend" class="trend-pill trend-flat">—</span></div>
+                            <p class="stat-sub" id="ana-views-today-date">আজকের লাইভ কাউন্ট</p>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon stat-icon-info"><i class="fa-solid fa-calendar-day"></i></div>
+                        <div class="stat-meta">
+                            <p class="stat-label">গতকালের ভিউ (Yesterday)</p>
+                            <div class="stat-value" id="ana-views-yesterday">0</div>
+                            <p class="stat-sub" id="ana-views-yesterday-date">গতকালের মোট ভিউ</p>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon stat-icon-cyan"><i class="fa-solid fa-calendar-minus"></i></div>
+                        <div class="stat-meta">
+                            <p class="stat-label">তার আগের দিনের ভিউ (পরশু)</p>
+                            <div class="stat-value" id="ana-views-day2">0</div>
+                            <p class="stat-sub" id="ana-views-day2-date">২ দিন আগের মোট ভিউ</p>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon stat-icon-violet"><i class="fa-solid fa-calendar-week"></i></div>
+                        <div class="stat-meta">
+                            <p class="stat-label">গত ১ সপ্তাহের ভিউ (Last 7 Days)</p>
+                            <div class="stat-value" id="ana-views-7d">0</div>
+                            <p class="stat-sub">দৈনিক গড়: <span id="ana-views-7d-avg">0</span> ভিউ/দিন</p>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon stat-icon-primary"><i class="fa-solid fa-calendar-days"></i></div>
+                        <div class="stat-meta">
+                            <p class="stat-label">গত ১ মাসের ভিউ (Last 30 Days)</p>
+                            <div class="stat-value" id="ana-views-30d">0</div>
+                            <p class="stat-sub">দৈনিক গড়: <span id="ana-views-30d-avg">0</span> ভিউ/দিন</p>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon stat-icon-warning"><i class="fa-solid fa-earth-asia"></i></div>
+                        <div class="stat-meta">
+                            <p class="stat-label">সর্বমোট ভিউ (All-Time Views)</p>
+                            <div class="stat-value" id="ana-views-alltime">0</div>
+                            <p class="stat-sub">সব ভিডিওর মোট ভিউ</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- SECTION B: LIVE & ACTIVE MEMBERS ANALYTICS -->
+            <div class="card">
+                <div class="card-header">
+                    <div class="title-group">
+                        <i class="fa-solid fa-users-viewfinder" style="background:var(--success-dim);color:var(--success);"></i>
+                        <div>
+                            <h3>লাইভ ও অ্যাক্টিভ মেম্বার অ্যানালিটিক্স (Members Report)</h3>
+                            <p>বর্তমানে কত মেম্বার লাইভ আছে এবং আজ, গতকাল ও গত ৭/৩০ দিনে কতজন লাইভে এসেছিল</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="stats-grid-3">
+                    <div class="stat-card" style="border-color:rgba(31,217,168,0.28);">
+                        <div class="stat-icon stat-icon-success"><i class="fa-solid fa-signal"></i></div>
+                        <div class="stat-meta">
+                            <p class="stat-label">বর্তমানে লাইভ আছে (Live Now)</p>
+                            <div class="stat-value"><span id="ana-live-now">0</span> <span class="badge badge-success" style="font-size:10px;">REALTIME</span></div>
+                            <p class="stat-sub">আজকের পিক লাইভ: <strong id="ana-peak-today" style="color:#fff;">0</strong> জন</p>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon stat-icon-primary"><i class="fa-solid fa-user-check"></i></div>
+                        <div class="stat-meta">
+                            <p class="stat-label">আজ মোট লাইভ এসেছিল</p>
+                            <div class="stat-value"><span id="ana-mem-today">0</span> <span id="ana-mem-trend" class="trend-pill trend-flat">—</span></div>
+                            <p class="stat-sub">মোট সেশন ওপেন: <span id="ana-sess-today">0</span> বার</p>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon stat-icon-info"><i class="fa-solid fa-user-clock"></i></div>
+                        <div class="stat-meta">
+                            <p class="stat-label">গতকাল মোট লাইভ এসেছিল</p>
+                            <div class="stat-value" id="ana-mem-yesterday">0</div>
+                            <p class="stat-sub">গতকালের পিক লাইভ: <span id="ana-peak-yesterday">0</span> জন</p>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon stat-icon-cyan"><i class="fa-solid fa-users"></i></div>
+                        <div class="stat-meta">
+                            <p class="stat-label">তার আগের দিন লাইভ এসেছিল</p>
+                            <div class="stat-value" id="ana-mem-day2">0</div>
+                            <p class="stat-sub">২ দিন আগের ইউনিক মেম্বার</p>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon stat-icon-violet"><i class="fa-solid fa-people-group"></i></div>
+                        <div class="stat-meta">
+                            <p class="stat-label">গত ৭ দিনে মোট মেম্বার ভিজিট</p>
+                            <div class="stat-value" id="ana-mem-7d">0</div>
+                            <p class="stat-sub">দৈনিক গড়: <span id="ana-mem-7d-avg">0</span> জন/দিন</p>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon stat-icon-warning"><i class="fa-solid fa-unlock-keyhole"></i></div>
+                        <div class="stat-meta">
+                            <p class="stat-label">গত ৩০ দিনে মেম্বার ভিজিট</p>
+                            <div class="stat-value" id="ana-mem-30d">0</div>
+                            <p class="stat-sub">৩০ দিনে মোট আনলক: <span id="ana-unlocks-30d">0</span> বার</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- SECTION C: INTERACTIVE TREND CHART -->
+            <div class="card">
+                <div class="card-header">
+                    <div class="title-group">
+                        <i class="fa-solid fa-chart-column"></i>
+                        <div>
+                            <h3>দৈনিক গ্রোথ ও ট্রাফিক চার্ট</h3>
+                            <p>দিনভিত্তিক ভিউ, লাইভ মেম্বার, আনলক এবং পিক লাইভের তুলনামূলক গ্রাফ</p>
+                        </div>
+                    </div>
+                    <div class="chart-controls">
+                        <div class="seg-group" id="chart-metric-group">
+                            <button class="seg-btn active" onclick="setChartMetric('views', this)">👁️ ভিউ</button>
+                            <button class="seg-btn" onclick="setChartMetric('unique_members', this)">👥 মেম্বার</button>
+                            <button class="seg-btn" onclick="setChartMetric('unlocks', this)">🔓 আনলক</button>
+                            <button class="seg-btn" onclick="setChartMetric('peak_live', this)">⚡ পিক লাইভ</button>
+                        </div>
+                        <div class="seg-group" id="chart-range-group">
+                            <button class="seg-btn active" onclick="setChartRange(7, this)">৭ দিন</button>
+                            <button class="seg-btn" onclick="setChartRange(14, this)">১৪ দিন</button>
+                            <button class="seg-btn" onclick="setChartRange(30, this)">৩০ দিন</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="bar-chart-wrap">
+                    <div class="bar-chart" id="daily-bar-chart"></div>
+                </div>
+            </div>
+
+            <!-- SECTION D: TODAY'S 24-HOUR TRAFFIC -->
+            <div class="card">
+                <div class="card-header">
+                    <div class="title-group">
+                        <i class="fa-regular fa-clock" style="background:var(--info-dim);color:var(--info);"></i>
+                        <div>
+                            <h3>আজকের ঘণ্টাভিত্তিক ভিউ ট্রাফিক (২৪ ঘণ্টা)</h3>
+                            <p>বাংলাদেশ সময় অনুযায়ী দিনের কোন ঘণ্টায় সবচেয়ে বেশি ভিউ আসছে</p>
+                        </div>
+                    </div>
+                    <span class="badge badge-info" id="peak-hour-badge">পিক আওয়ার: —</span>
+                </div>
+                <div class="hourly-grid" id="hourly-bar-chart"></div>
+            </div>
+
+            <!-- SECTION E: TOP VIDEOS & CATEGORY BREAKDOWN -->
+            <div class="two-col">
+                <div class="card">
+                    <div class="card-header">
+                        <div class="title-group">
+                            <i class="fa-solid fa-fire"></i>
+                            <div>
+                                <h3>টপ ১০ ভাইরাল ভিডিও</h3>
+                                <p>সবচেয়ে বেশি ভিউ পাওয়া কন্টেন্ট</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="ana-top-videos">
+                        <div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i><p>লোড হচ্ছে...</p></div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <div class="title-group">
+                            <i class="fa-solid fa-layer-group" style="background:var(--violet-dim);color:var(--violet);"></i>
+                            <div>
+                                <h3>ক্যাটাগরি পারফরম্যান্স</h3>
+                                <p>কোন ক্যাটাগরিতে কত ভিডিও ও কত % ভিউ</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="ana-cat-breakdown">
+                        <div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i><p>লোড হচ্ছে...</p></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- SECTION F: 14-DAY DETAILED LOG TABLE -->
+            <div class="card">
+                <div class="card-header">
+                    <div class="title-group">
+                        <i class="fa-solid fa-table-list"></i>
+                        <div>
+                            <h3>গত ১৪ দিনের বিস্তারিত রিপোর্ট টেবিল</h3>
+                            <p>প্রতিদিনের ভিউ, ইউনিক লাইভ মেম্বার, সর্বোচ্চ লাইভ, আনলক এবং সেশন সংখ্যা</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="table-wrap">
+                    <table class="ana-table">
+                        <thead>
+                            <tr>
+                                <th>তারিখ (BDT)</th>
+                                <th>👁️ ভিউ</th>
+                                <th>👥 মোট লাইভ মেম্বার</th>
+                                <th>⚡ পিক লাইভ</th>
+                                <th>🔓 আনলক</th>
+                                <th>🔄 মোট সেশন</th>
+                            </tr>
+                        </thead>
+                        <tbody id="ana-daily-tbody">
+                            <tr><td colspan="6" style="text-align:center;color:var(--text-dim);">লোড হচ্ছে...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== TAB 3: VIDEOS ==================== -->
     <div id="tab-videos" class="tab-content">
         <div class="container">
             <div class="page-head">
-                <span class="eyebrow">Content</span>
-                <h1>Manage Videos</h1>
-                <p>নতুন ভিডিও লিঙ্ক যুক্ত করুন এবং আপলোড করা সবকিছু এক জায়গা থেকে নিয়ন্ত্রণ করুন।</p>
+                <div>
+                    <span class="eyebrow"><i class="fa-solid fa-film"></i> Content Library</span>
+                    <h1>ভিডিও ও লিঙ্ক ম্যানেজমেন্ট</h1>
+                    <p>নতুন ভিডিও লিঙ্ক পাবলিশ করুন এবং সার্চ, ফিল্টার ও সর্টিং দিয়ে সব ভিডিও সহজে পরিচালনা করুন।</p>
+                </div>
             </div>
 
+            <!-- Upload Card -->
             <div class="card">
                 <div class="card-header">
-                    <div class="title-group"><i class="fa-solid fa-cloud-arrow-up"></i><h3>নতুন ভিডিও লিঙ্ক আপলোড করুন</h3></div>
+                    <div class="title-group"><i class="fa-solid fa-cloud-arrow-up"></i><div><h3>নতুন ভিডিও লিঙ্ক আপলোড করুন</h3><p>পাবলিশ করার সাথে সাথেই ওয়েব অ্যাপে যুক্ত হয়ে যাবে</p></div></div>
                 </div>
                 <div class="grid-2">
                     <div class="input-group">
-                        <label>ভিডিওর শিরোনাম</label>
-                        <div class="input-wrapper"><i class="fa-solid fa-heading"></i><input type="text" id="add-title" placeholder="ভিডিওর শিরোনাম দিন"></div>
+                        <label>ভিডিওর শিরোনাম <span style="color:#fb3a68;">★</span></label>
+                        <div class="input-wrapper"><i class="fa-solid fa-heading"></i><input type="text" id="add-title" placeholder="ভিডিওর আকর্ষণীয় শিরোনাম দিন"></div>
                     </div>
                     <div class="input-group">
                         <label>ক্যাটাগরি</label>
@@ -626,18 +1120,30 @@
                         </div>
                     </div>
                 </div>
-                <div class="input-group">
-                    <label>থাম্বনেইল ইমেজ লিঙ্ক (Thumbnail Image URL)</label>
-                    <div class="input-wrapper"><i class="fa-solid fa-image"></i><input type="text" id="add-thumb" placeholder="https://domain.com/image.jpg"></div>
+                <div class="grid-2">
+                    <div class="input-group">
+                        <label>মেইন থাম্বনেইল ইমেজ লিঙ্ক (Thumbnail URL)</label>
+                        <div class="input-wrapper"><i class="fa-solid fa-image"></i><input type="text" id="add-thumb" placeholder="https://domain.com/image.jpg"></div>
+                    </div>
+                    <div class="input-group">
+                        <label>টার্গেট ভিডিও / ফাইল লিঙ্ক <span style="color:#fb3a68;">★</span></label>
+                        <div class="input-wrapper"><i class="fa-solid fa-link"></i><input type="text" id="add-url" placeholder="https://t.me/yourbot?start=..."></div>
+                    </div>
                 </div>
-                <div class="input-group">
-                    <label>টার্গেট ভিডিও / ওয়েবসাইট লিঙ্ক (Target Website/Video URL)</label>
-                    <div class="input-wrapper"><i class="fa-solid fa-link"></i><input type="text" id="add-url" placeholder="ইউজার অ্যাড দেখে এই লিঙ্কে যাবে"></div>
-                </div>
-                <div class="input-group">
-                    <label>ভিডিও আনলক করতে কতটি অ্যাড দেখতে হবে? <span style="color:#fb3a68;">★</span></label>
-                    <div class="input-wrapper"><i class="fa-solid fa-clapperboard"></i><input type="number" id="add-watch-ads" placeholder="যেমন: 1, 3, 5" min="1" value="1"></div>
-                    <p class="field-hint">মেইন আনলক বাটনের জন্য অ্যাড সংখ্যা। খালি রাখলে ডিফল্ট ১টি।</p>
+                <div class="grid-2">
+                    <div class="input-group">
+                        <label>ভিডিও আনলক করতে কতটি অ্যাড দেখতে হবে? <span style="color:#fb3a68;">★</span></label>
+                        <div class="input-wrapper"><i class="fa-solid fa-clapperboard"></i><input type="number" id="add-watch-ads" placeholder="যেমন: 1, 2, 3" min="1" value="1"></div>
+                        <p class="field-hint">মেইন আনলক বাটনের জন্য প্রয়োজনীয় অ্যাড সংখ্যা (ডিফল্ট ১টি)।</p>
+                    </div>
+                    <div class="input-group">
+                        <label>অতিরিক্ত কোলাজ থাম্বনেইল (ঐচ্ছিক — ২য় ও ৩য় ছবি)</label>
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                            <div class="input-wrapper"><i class="fa-regular fa-image"></i><input type="text" id="add-thumb2" placeholder="২য় ছবি URL"></div>
+                            <div class="input-wrapper"><i class="fa-regular fa-image"></i><input type="text" id="add-thumb3" placeholder="৩য় ছবি URL"></div>
+                        </div>
+                        <p class="field-hint">খালি রাখলে মেইন থাম্বনেইলই স্বয়ংক্রিয়ভাবে ব্যবহৃত হবে।</p>
+                    </div>
                 </div>
 
                 <div class="section-label"><i class="fa-solid fa-unlock"></i> ফুল কালেকশন আনলক সেটিংস (ঐচ্ছিক)</div>
@@ -652,16 +1158,171 @@
                     </div>
                 </div>
 
-                <button class="btn btn-primary" onclick="uploadVideo()" style="margin-top: 6px;"><i class="fa-solid fa-paper-plane"></i> লিঙ্ক পাবলিশ করুন</button>
+                <button class="btn btn-primary" onclick="uploadVideo()" style="margin-top: 4px;"><i class="fa-solid fa-paper-plane"></i> লিঙ্ক পাবলিশ করুন</button>
+            </div>
+
+            <!-- Manage Uploaded Videos Card -->
+            <div class="card">
+                <div class="card-header">
+                    <div class="title-group">
+                        <i class="fa-solid fa-server"></i>
+                        <div>
+                            <h3>আপলোডকৃত ভিডিও লাইব্রেরি</h3>
+                            <p id="video-list-count-txt">লোড হওয়া ভিডিও তালিকা</p>
+                        </div>
+                    </div>
+                    <button class="btn btn-ghost btn-sm" style="flex:none;" onclick="loadAllVideosForSearch()"><i class="fa-solid fa-cloud-arrow-down"></i> সব ভিডিও লোড করুন</button>
+                </div>
+
+                <!-- Search / Filter / Sort Toolbar -->
+                <div class="video-toolbar">
+                    <div class="grid-3">
+                        <div class="input-wrapper">
+                            <i class="fa-solid fa-magnifying-glass"></i>
+                            <input type="search" id="vid-search-input" placeholder="শিরোনাম, ক্যাটাগরি বা লিঙ্ক দিয়ে খুঁজুন..." oninput="renderFilteredVideos()">
+                        </div>
+                        <div class="input-wrapper">
+                            <i class="fa-solid fa-filter"></i>
+                            <select id="vid-filter-cat" onchange="renderFilteredVideos()">
+                                <option value="__ALL__">সব ক্যাটাগরি</option>
+                            </select>
+                        </div>
+                        <div class="input-wrapper">
+                            <i class="fa-solid fa-arrow-down-wide-short"></i>
+                            <select id="vid-sort-by" onchange="renderFilteredVideos()">
+                                <option value="newest">নতুন আগে (Newest)</option>
+                                <option value="views">সবচেয়ে বেশি ভিউ (Most Views)</option>
+                                <option value="likes">সবচেয়ে বেশি লাইক (Most Likes)</option>
+                                <option value="comments">সবচেয়ে বেশি কমেন্ট</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="video-manage-list">
+                    <div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i><p>লোড হচ্ছে...</p></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== TAB 4: CATEGORIES ==================== -->
+    <div id="tab-categories" class="tab-content">
+        <div class="container">
+            <div class="page-head">
+                <div>
+                    <span class="eyebrow"><i class="fa-solid fa-tags"></i> Organize</span>
+                    <h1>ক্যাটাগরি ম্যানেজমেন্ট</h1>
+                    <p>ভিডিওগুলোকে সুন্দরভাবে সাজিয়ে রাখার জন্য ক্যাটাগরি তৈরি ও পরিচালনা করুন।</p>
+                </div>
             </div>
 
             <div class="card">
                 <div class="card-header">
-                    <div class="title-group"><i class="fa-solid fa-server"></i><h3>আপলোডকৃত লিঙ্ক ম্যানেজমেন্ট</h3></div>
+                    <div class="title-group"><i class="fa-solid fa-layer-group"></i><div><h3>সব ক্যাটাগরি</h3><p>প্রতিটি ক্যাটাগরির অধীনে থাকা ভিডিও ও মোট ভিউ সংখ্যা নিচে দেখানো হচ্ছে</p></div></div>
                 </div>
-                <div id="video-manage-list">
+                <div class="input-group">
+                    <label>নতুন ক্যাটাগরি তৈরি করুন</label>
+                    <div style="display:flex; gap:10px;">
+                        <div class="input-wrapper" style="flex:1;"><i class="fa-solid fa-plus"></i><input type="text" id="new-cat-name" placeholder="যেমন: Movie, Funny, Viral, Exclusive" onkeydown="if(event.key==='Enter')addCategory()"></div>
+                        <button class="btn btn-primary" style="width:135px;" onclick="addCategory()"><i class="fa-solid fa-plus"></i> যোগ করুন</button>
+                    </div>
+                </div>
+                <div id="category-list" style="margin-top:18px;">
                     <div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i><p>লোড হচ্ছে...</p></div>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== TAB 5: SETTINGS ==================== -->
+    <div id="tab-settings" class="tab-content">
+        <div class="container">
+            <div class="page-head">
+                <div>
+                    <span class="eyebrow"><i class="fa-solid fa-gears"></i> Configuration</span>
+                    <h1>পোর্টাল ও অ্যাড সেটিংস</h1>
+                    <p>ওয়েবসাইটের নাম, টেলিগ্রাম মিনি অ্যাপ লিংক, Adsgram, Monetag ও আইডল অ্যাড কনফিগারেশন নিয়ন্ত্রণ করুন।</p>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <div class="title-group"><i class="fa-solid fa-globe"></i><div><h3>ব্র্যান্ডিং ও বিজ্ঞাপন সেটিংস</h3><p>সেভ করার সাথে সাথে লাইভ ইউজার অ্যাপে আপডেট হয়ে যাবে</p></div></div>
+                </div>
+
+                <div class="grid-2">
+                    <div class="input-group">
+                        <label>ওয়েবসাইটের নাম</label>
+                        <div class="input-wrapper"><i class="fa-solid fa-globe"></i><input type="text" id="set-site-name" placeholder="StreamX 🎥"></div>
+                    </div>
+                    <div class="input-group">
+                        <label>টেলিগ্রাম মিনি অ্যাপ লিংক</label>
+                        <div class="input-wrapper"><i class="fa-brands fa-telegram"></i><input type="text" id="set-tg-app-url" placeholder="https://t.me/YourBot/app"></div>
+                    </div>
+                    <div class="input-group">
+                        <label>টিউটোরিয়াল ভিডিও লিংক</label>
+                        <div class="input-wrapper"><i class="fa-solid fa-circle-play"></i><input type="text" id="set-tutorial-url" placeholder="https://t.me/yourchannel/123"></div>
+                    </div>
+                </div>
+
+                <div class="section-label"><i class="fa-solid fa-rectangle-ad"></i> প্রাইমারি ও রিপিট অ্যাড সেটিংস (Adsgram)</div>
+                <div class="grid-2">
+                    <div class="input-group">
+                        <label>Full Ad — Adsgram Block ID <span style="color:#fb3a68;">★</span></label>
+                        <div class="input-wrapper"><i class="fa-solid fa-ad"></i><input type="text" id="set-adsgram-id" placeholder="নতুন ভিডিও আনলকের জন্য Full Ad ID"></div>
+                        <p class="field-hint">প্রথমবার ভিডিও আনলক করতে এই অ্যাড দেখানো হবে।</p>
+                    </div>
+                    <div class="input-group">
+                        <label>Repeat Ad — Adsgram Block ID <span style="color:#8b5cf6;">↻</span></label>
+                        <div class="input-wrapper"><i class="fa-solid fa-rotate-right"></i><input type="text" id="set-repeat-adsgram-id" placeholder="পুরনো ভিডিও পুনরায় দেখার Repeat Ad ID"></div>
+                        <p class="field-hint">আগে আনলক করা ভিডিওর সময় শেষ হলে পুনরায় দেখতে এই অ্যাড।</p>
+                    </div>
+                </div>
+                <div class="grid-2">
+                    <div class="input-group">
+                        <label>Download Unlock Ad — Adsgram Block ID <span style="color:#22c55e;">🔓</span></label>
+                        <div class="input-wrapper"><i class="fa-solid fa-download"></i><input type="text" id="set-dl-adsgram-id" placeholder="গ্যালারিতে সেভ/ডাউনলোড আনলক Ad ID"></div>
+                        <p class="field-hint">ডাউনলোড আনলকের জন্য এই আইডি ব্যবহৃত হবে (খালি রাখলে মেইন Ad ID কাজ করবে)।</p>
+                    </div>
+                    <div class="input-group">
+                        <label>Repeat Ad Delay (মিনিট)</label>
+                        <div class="input-wrapper"><i class="fa-solid fa-hourglass-half"></i><input type="number" id="set-repeat-ad-delay" placeholder="যেমন: 60 (১ ঘণ্টা)"></div>
+                        <p class="field-hint">একবার আনলক করার পর কত মিনিট পর্যন্ত অ্যাড ছাড়াই সরাসরি ভিডিও দেখা যাবে।</p>
+                    </div>
+                </div>
+
+                <div class="section-label"><i class="fa-solid fa-bullhorn"></i> Monetag, কুলডাউন ও ফলব্যাক লিংক</div>
+                <div class="grid-2">
+                    <div class="input-group">
+                        <label>মাল্টি-অ্যাড কুলডাউন টাইম (সেকেন্ড)</label>
+                        <div class="input-wrapper"><i class="fa-solid fa-stopwatch"></i><input type="text" id="set-ad-interval" placeholder="যেমন: 15 (ডিফল্ট ১৫ সেকেন্ড)"></div>
+                        <p class="field-hint">একাধিক অ্যাড আনলকের ক্ষেত্রে প্রতি অ্যাডের মাঝে বাটন কুলডাউন সময়।</p>
+                    </div>
+                    <div class="input-group">
+                        <label>Monetag (libtl) Zone ID</label>
+                        <div class="input-wrapper"><i class="fa-solid fa-bullhorn"></i><input type="text" id="set-monetag-zone" placeholder="Zone ID (e.g. 9326895)"></div>
+                    </div>
+                </div>
+                <div class="input-group">
+                    <label>Direct Ad Link / Fallback Link (ঐচ্ছিক)</label>
+                    <div class="input-wrapper"><i class="fa-solid fa-link"></i><input type="text" id="set-direct-ad-url" placeholder="https://monetag.com/direct-link-url"></div>
+                    <p class="field-hint">Adsgram বা Monetag উপলব্ধ না থাকলে এই ডিরেক্ট অ্যাড লিংকটি ফলব্যাক হিসেবে কাজ করবে।</p>
+                </div>
+
+                <div class="section-label"><i class="fa-regular fa-clock"></i> আইডল অ্যাড পপআপ (অ্যাপে নিষ্ক্রিয় থাকলে)</div>
+                <div class="grid-2">
+                    <div class="input-group">
+                        <label>আইডল অ্যাড টাইম (সেকেন্ড)</label>
+                        <div class="input-wrapper"><i class="fa-regular fa-clock"></i><input type="number" id="set-idle-time" placeholder="যেমন: 30 (0 বা খালি রাখলে বন্ধ)"></div>
+                    </div>
+                    <div class="input-group">
+                        <label>আইডল Adsgram Block ID</label>
+                        <div class="input-wrapper"><i class="fa-solid fa-rectangle-ad"></i><input type="text" id="set-idle-adsgram-id" placeholder="Idle Adsgram ID"></div>
+                    </div>
+                </div>
+
+                <button class="btn btn-success" onclick="saveSettings()" style="margin-top: 8px;"><i class="fa-solid fa-floppy-disk"></i> সেটিংস সেভ করুন</button>
             </div>
         </div>
     </div>
@@ -683,8 +1344,18 @@
             <div class="input-wrapper"><i class="fa-solid fa-list"></i><select id="edit-category"></select></div>
         </div>
         <div class="input-group">
-            <label>থাম্বনেইল লিঙ্ক</label>
+            <label>মেইন থাম্বনেইল লিঙ্ক</label>
             <div class="input-wrapper"><i class="fa-solid fa-image"></i><input type="text" id="edit-thumb"></div>
+        </div>
+        <div class="grid-2">
+            <div class="input-group">
+                <label>২য় কোলাজ থাম্বনেইল (ঐচ্ছিক)</label>
+                <div class="input-wrapper"><i class="fa-regular fa-image"></i><input type="text" id="edit-thumb2" placeholder="খালি রাখা যাবে"></div>
+            </div>
+            <div class="input-group">
+                <label>৩য় কোলাজ থাম্বনেইল (ঐচ্ছিক)</label>
+                <div class="input-wrapper"><i class="fa-regular fa-image"></i><input type="text" id="edit-thumb3" placeholder="খালি রাখা যাবে"></div>
+            </div>
         </div>
         <div class="input-group">
             <label>টার্গেট ভিডিও / ওয়েবসাইট লিঙ্ক</label>
@@ -731,15 +1402,13 @@
         databaseURL: "https://telegram-bot-ca2a6-default-rtdb.firebaseio.com"
     };
 
-    // ── সাহায্যকারী ফাংশন ──
-    // ডেটাবেসের টেক্সট HTML-এ বসানোর আগে escape (XSS বন্ধ)
+    // ── নিরাপত্তা ও ফরম্যাটিং হেল্পার ──
     function esc(v) {
         return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     }
     function escJsAttr(v) {
         return esc(JSON.stringify(String(v == null ? '' : v)).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029'));
     }
-    // শুধু http/https লিংক গ্রহণযোগ্য (javascript: ইত্যাদি বাদ)
     function safeUrl(u) {
         u = String(u || '').trim();
         return /^https?:\/\//i.test(u) ? u : '';
@@ -748,7 +1417,55 @@
         u = String(u || '').trim();
         return /^(https?:\/\/|tg:\/\/)/i.test(u);
     }
+    function fmtNum(n) {
+        const x = Number(n) || 0;
+        return x.toLocaleString('en-IN');
+    }
+    function setText(id, val) {
+        const el = document.getElementById(id);
+        if (el) el.textContent = String(val);
+    }
 
+    // ── বাংলাদেশ সময় (UTC+6) তারিখ হেল্পার ──
+    const MONTHS_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    function bdNowDate(ms) {
+        return new Date((typeof ms === 'number' ? ms : Date.now()) + 6 * 3600000);
+    }
+    function bdDayKey(ms) {
+        return bdNowDate(ms).toISOString().slice(0, 10);
+    }
+    function bdDayKeyOffset(daysAgo) {
+        return bdDayKey(Date.now() - (daysAgo * 86400000));
+    }
+    function prettyDayLabel(dayKey, daysAgo) {
+        const parts = String(dayKey || '').split('-');
+        if (parts.length !== 3) return dayKey;
+        const mIdx = Math.max(0, Math.min(11, parseInt(parts[1], 10) - 1));
+        const dStr = parseInt(parts[2], 10) + ' ' + MONTHS_SHORT[mIdx];
+        if (daysAgo === 0) return 'আজ (' + dStr + ')';
+        if (daysAgo === 1) return 'গতকাল (' + dStr + ')';
+        if (daysAgo === 2) return 'পরশু (' + dStr + ')';
+        return dStr;
+    }
+    function shortBarDateLabel(dayKey, daysAgo) {
+        if (daysAgo === 0) return 'আজ';
+        if (daysAgo === 1) return 'কাল';
+        const parts = String(dayKey || '').split('-');
+        if (parts.length !== 3) return dayKey;
+        const mIdx = Math.max(0, Math.min(11, parseInt(parts[1], 10) - 1));
+        return parseInt(parts[2], 10) + ' ' + MONTHS_SHORT[mIdx];
+    }
+    function fmtTimeAgo(ts) {
+        if (!ts) return '';
+        const diff = Math.max(0, Math.floor((Date.now() - Number(ts)) / 1000));
+        if (diff < 60) return 'এইমাত্র';
+        if (diff < 3600) return Math.floor(diff / 60) + ' মি. আগে';
+        if (diff < 86400) return Math.floor(diff / 3600) + ' ঘ. আগে';
+        if (diff < 2592000) return Math.floor(diff / 86400) + ' দিন আগে';
+        return bdDayKey(Number(ts));
+    }
+
+    // ── Firebase ইনিশিয়ালাইজেশন ──
     let db;
     if (typeof firebase !== 'undefined') {
         firebase.initializeApp(firebaseConfig);
@@ -761,12 +1478,44 @@
             update: () => Promise.reject(new Error("Firebase SDK unavailable")),
             remove: () => Promise.reject(new Error("Firebase SDK unavailable")),
             push: () => Promise.reject(new Error("Firebase SDK unavailable")),
+            transaction: () => Promise.reject(new Error("Firebase SDK unavailable")),
             orderByKey: () => _noopRef, limitToLast: () => _noopRef
         };
         db = { ref: () => _noopRef };
     }
-    // categories যেকোনো আকারে থাকতে পারে: ["নাম", ...] / {id: "নাম"} / {id: {name: "নাম"}}
-    // সবগুলোকে [{id, name}] এ রূপান্তর করে (আগে শুধু {name} ধরা হতো, তাই "undefined" দেখাত)
+
+    // সংযোগ স্ট্যাটাস ও বাংলাদেশ ঘড়ি
+    db.ref('.info/connected').on('value', s => {
+        const chip = document.getElementById('conn-chip');
+        const txt = document.getElementById('conn-text');
+        const ok = !!(s && s.val());
+        if (chip) chip.classList.toggle('online', ok);
+        if (txt) txt.textContent = ok ? 'Firebase Live' : 'Reconnecting…';
+    });
+
+    function updateBdClock() {
+        const d = bdNowDate();
+        const iso = d.toISOString();
+        const hh = parseInt(iso.slice(11, 13), 10);
+        const mm = iso.slice(14, 16);
+        const ampm = hh >= 12 ? 'PM' : 'AM';
+        const h12 = (hh % 12) || 12;
+        setText('bd-clock-text', iso.slice(0, 10) + ' • ' + h12 + ':' + mm + ' ' + ampm);
+    }
+    updateBdClock();
+    setInterval(updateBdClock, 20000);
+
+    // গ্রিটিং টেক্সট সেট করা
+    (function setGreeting() {
+        const h = parseInt(bdNowDate().toISOString().slice(11, 13), 10);
+        let greet = "শুভ সকাল";
+        if (h >= 12 && h < 17) greet = "শুভ দুপুর";
+        else if (h >= 17 && h < 21) greet = "শুভ সন্ধ্যা";
+        else if (h >= 21 || h < 5) greet = "শুভ রাত্রি";
+        const el = document.getElementById('greeting-text');
+        if (el) el.innerText = greet + ", এডমিন! আপনার প্ল্যাটফর্মের লাইভ ভিউ ও মেম্বার রিপোর্ট নিচে প্রস্তুত।";
+    })();
+
     function normCats(val) {
         const out = [];
         if (!val || typeof val !== 'object') return out;
@@ -777,33 +1526,21 @@
         });
         return out;
     }
-    // লোড ব্যর্থ হলে ফাঁকা না রেখে কারণ দেখানো
+
     function showLoadError(containerId, label, err) {
         const el = document.getElementById(containerId);
         if (!el) return;
         const code = (err && (err.code || err.message)) || 'unknown';
         el.innerHTML = `<div class="empty-state"><i class="fa-solid fa-triangle-exclamation"></i>
             <p>${esc(label)} লোড করা যায়নি (${esc(code)})</p>
-            <p style="font-size:12px;opacity:.8">Firebase Rules (read অনুমতি) ও ইন্টারনেট সংযোগ চেক করুন।</p>
-            <button class="btn btn-ghost" onclick="location.reload()"><i class="fa-solid fa-rotate"></i> আবার চেষ্টা করুন</button></div>`;
+            <p style="font-size:12px;opacity:.8">Firebase Rules ও ইন্টারনেট সংযোগ চেক করুন।</p>
+            <button class="btn btn-ghost btn-sm" style="margin-top:10px;" onclick="location.reload()"><i class="fa-solid fa-rotate"></i> আবার চেষ্টা করুন</button></div>`;
         console.error(label + ' load error:', err);
     }
 
-    // গ্রিটিং টেক্সট সেট করা (সময় অনুযায়ী)
-    (function setGreeting() {
-        const h = new Date().getHours();
-        let greet = "শুভ সকাল";
-        if (h >= 12 && h < 17) greet = "শুভ অপরাহ্ন";
-        else if (h >= 17) greet = "শুভ সন্ধ্যা";
-        const el = document.getElementById('greeting-text');
-        if (el) el.innerText = greet + ", এডমিন! আপনার প্ল্যাটফর্মের সার্বিক অবস্থা এক নজরে দেখুন।";
-    })();
-
-    // কাস্টম টোস্ট নোটিফিকেশন ফাংশন
     function showToast(message, type = 'success') {
         const activeToast = document.querySelector('.custom-toast');
         if (activeToast) activeToast.remove();
-
         const toast = document.createElement('div');
         toast.className = `custom-toast toast-${type}`;
         toast.innerHTML = `
@@ -812,39 +1549,345 @@
         `;
         document.body.appendChild(toast);
         setTimeout(() => toast.classList.add('show'), 10);
-
         setTimeout(() => {
             toast.classList.remove('show');
             setTimeout(() => toast.remove(), 400);
         }, 3000);
     }
 
-    // ট্যাব সুইচ করার লজিক
     function switchTab(tabName, btnElement) {
-        document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+        document.querySelectorAll('.tab-btn').forEach(btn => {
+            btn.classList.toggle('active', btn.getAttribute('data-tab') === tabName);
+        });
         document.querySelectorAll('.tab-content').forEach(content => content.classList.remove('active'));
-
         if (btnElement) btnElement.classList.add('active');
         const tabEl = document.getElementById('tab-' + tabName);
         if (tabEl) tabEl.classList.add('active');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
-    // লাইভ ইউজার ট্র্যাকিং
+    // ── গ্লোবাল অ্যানালিটিক্স ও প্ল্যাটফর্ম স্টেট ──
+    let liveNowCount = 0;
+    let dailySummaryMap = {};   // { 'YYYY-MM-DD': { views, unique_members, sessions, peak_live, unlocks, hourly_views } }
+    let allVideosSummary = {
+        totalVideos: 0,
+        totalViews: 0,
+        totalLikes: 0,
+        totalComments: 0,
+        uploadedToday: 0,
+        topVideos: [],
+        catStats: {}            // { catName: { count, views } }
+    };
+    let chartMetric = 'views';
+    let chartRange = 7;
+    let configuredTgAppUrl = '';
+
+    // ── লাইভ ইউজার ট্র্যাকিং + পিক লাইভ অটো-রেকর্ড ──
     db.ref('online_users').on('value', (snapshot) => {
-        const count = snapshot.numChildren() || 0;
-        document.getElementById('live-count').innerText = count;
-        document.getElementById('live-count-pill').innerText = count;
+        liveNowCount = (snapshot && typeof snapshot.numChildren === 'function') ? (snapshot.numChildren() || 0) : 0;
+        setText('live-count', fmtNum(liveNowCount));
+        setText('live-count-pill', fmtNum(liveNowCount));
+        setText('ana-live-now', fmtNum(liveNowCount));
+
+        const todayKey = bdDayKey();
+        const curPeak = Number((dailySummaryMap[todayKey] || {}).peak_live) || 0;
+        if (liveNowCount > curPeak) {
+            if (!dailySummaryMap[todayKey]) dailySummaryMap[todayKey] = {};
+            dailySummaryMap[todayKey].peak_live = liveNowCount;
+            if (typeof db.ref(`analytics/summary/${todayKey}/peak_live`).transaction === 'function') {
+                db.ref(`analytics/summary/${todayKey}/peak_live`).transaction(p => Math.max(Number(p) || 0, liveNowCount)).catch(() => {});
+            }
+        }
+        renderAnalyticsViews();
     }, err => console.error('online_users error:', err));
 
-    // সেটিংস লোড করা
-     db.ref('settings').on('value', (snap) => {
+    // ── দৈনিক অ্যানালিটিক্স সামারি সাবস্ক্রিপশন (লাস্ট ৬০ দিন — হালকা ও রিয়েলটাইম) ──
+    db.ref('analytics/summary').orderByKey().limitToLast(60).on('value', (snap) => {
+        const raw = (snap && snap.val()) || {};
+        dailySummaryMap = (raw && typeof raw === 'object') ? raw : {};
+        renderAnalyticsViews();
+    }, err => console.error('analytics/summary error:', err));
+
+    function getDayData(dayKey) {
+        const d = dailySummaryMap[dayKey];
+        if (!d || typeof d !== 'object') {
+            return { views: 0, unique_members: 0, sessions: 0, peak_live: 0, unlocks: 0, hourly_views: {} };
+        }
+        return {
+            views: Number(d.views) || 0,
+            unique_members: Number(d.unique_members) || 0,
+            sessions: Number(d.sessions) || 0,
+            peak_live: Number(d.peak_live) || 0,
+            unlocks: Number(d.unlocks) || 0,
+            hourly_views: (d.hourly_views && typeof d.hourly_views === 'object') ? d.hourly_views : {}
+        };
+    }
+
+    function applyTrendPill(elId, todayVal, yestVal) {
+        const el = document.getElementById(elId);
+        if (!el) return;
+        if (yestVal <= 0 && todayVal <= 0) {
+            el.className = 'trend-pill trend-flat';
+            el.textContent = '0%';
+            return;
+        }
+        if (yestVal <= 0 && todayVal > 0) {
+            el.className = 'trend-pill trend-up';
+            el.textContent = '▲ নতুন';
+            return;
+        }
+        const pct = Math.round(((todayVal - yestVal) / yestVal) * 100);
+        if (pct > 0) {
+            el.className = 'trend-pill trend-up';
+            el.textContent = '▲ +' + pct + '%';
+        } else if (pct < 0) {
+            el.className = 'trend-pill trend-down';
+            el.textContent = '▼ ' + pct + '%';
+        } else {
+            el.className = 'trend-pill trend-flat';
+            el.textContent = '0%';
+        }
+    }
+
+    function renderAnalyticsViews() {
+        const k0 = bdDayKeyOffset(0);
+        const k1 = bdDayKeyOffset(1);
+        const k2 = bdDayKeyOffset(2);
+
+        const d0 = getDayData(k0);
+        const d1 = getDayData(k1);
+        const d2 = getDayData(k2);
+
+        // আজ যদি কেউ অনলাইনে থাকে কিন্তু নতুন ট্র্যাকিং সবে চালু হয়ে থাকে, তবে মিনিমাম লাইভ কাউন্ট নিশ্চিত করা
+        const effTodayMembers = Math.max(d0.unique_members, liveNowCount);
+        const effTodayPeak = Math.max(d0.peak_live, liveNowCount);
+
+        let views7 = 0, mem7 = 0, views30 = 0, mem30 = 0, unlocks30 = 0;
+        for (let i = 0; i < 30; i++) {
+            const dk = bdDayKeyOffset(i);
+            const dd = getDayData(dk);
+            const mVal = (i === 0) ? effTodayMembers : dd.unique_members;
+            if (i < 7) {
+                views7 += dd.views;
+                mem7 += mVal;
+            }
+            views30 += dd.views;
+            mem30 += mVal;
+            unlocks30 += dd.unlocks;
+        }
+
+        // Hero & Dashboard Overview
+        setText('hero-peak-today', fmtNum(effTodayPeak));
+        setText('hero-members-today', fmtNum(effTodayMembers));
+        setText('hero-members-yesterday', fmtNum(d1.unique_members));
+        setText('hero-views-today', fmtNum(d0.views));
+        setText('hero-views-yesterday', fmtNum(d1.views));
+        setText('hero-views-7d', fmtNum(views7));
+        setText('hero-views-30d', fmtNum(views30));
+        setText('stats-unlocks-today', fmtNum(d0.unlocks));
+
+        setText('ov-v-0', fmtNum(d0.views));
+        setText('ov-m-0', fmtNum(effTodayMembers));
+        setText('ov-v-1', fmtNum(d1.views));
+        setText('ov-m-1', fmtNum(d1.unique_members));
+        setText('ov-v-2', fmtNum(d2.views));
+        setText('ov-m-2', fmtNum(d2.unique_members));
+        setText('ov-v-7', fmtNum(views7));
+        setText('ov-m-7', fmtNum(mem7));
+        setText('ov-v-30', fmtNum(views30));
+        setText('ov-m-30', fmtNum(mem30));
+
+        // Analytics Tab — Views Cards
+        setText('ana-views-today', fmtNum(d0.views));
+        setText('ana-views-today-date', prettyDayLabel(k0, 0));
+        setText('ana-views-yesterday', fmtNum(d1.views));
+        setText('ana-views-yesterday-date', prettyDayLabel(k1, 1));
+        setText('ana-views-day2', fmtNum(d2.views));
+        setText('ana-views-day2-date', prettyDayLabel(k2, 2));
+        setText('ana-views-7d', fmtNum(views7));
+        setText('ana-views-7d-avg', fmtNum(Math.round(views7 / 7)));
+        setText('ana-views-30d', fmtNum(views30));
+        setText('ana-views-30d-avg', fmtNum(Math.round(views30 / 30)));
+        setText('ana-views-alltime', fmtNum(allVideosSummary.totalViews));
+        applyTrendPill('ana-views-trend', d0.views, d1.views);
+
+        // Analytics Tab — Live & Members Cards
+        setText('ana-peak-today', fmtNum(effTodayPeak));
+        setText('ana-mem-today', fmtNum(effTodayMembers));
+        setText('ana-sess-today', fmtNum(Math.max(d0.sessions, effTodayMembers)));
+        setText('ana-mem-yesterday', fmtNum(d1.unique_members));
+        setText('ana-peak-yesterday', fmtNum(d1.peak_live));
+        setText('ana-mem-day2', fmtNum(d2.unique_members));
+        setText('ana-mem-7d', fmtNum(mem7));
+        setText('ana-mem-7d-avg', fmtNum(Math.round(mem7 / 7)));
+        setText('ana-mem-30d', fmtNum(mem30));
+        setText('ana-unlocks-30d', fmtNum(unlocks30));
+        applyTrendPill('ana-mem-trend', effTodayMembers, d1.unique_members);
+
+        renderDailyBarChart(effTodayMembers, effTodayPeak);
+        renderHourlyChart(d0.hourly_views);
+        renderDailyTable(effTodayMembers, effTodayPeak);
+    }
+
+    function setChartMetric(metric, btn) {
+        chartMetric = metric;
+        document.querySelectorAll('#chart-metric-group .seg-btn').forEach(b => b.classList.remove('active'));
+        if (btn) btn.classList.add('active');
+        renderAnalyticsViews();
+    }
+    function setChartRange(days, btn) {
+        chartRange = days;
+        document.querySelectorAll('#chart-range-group .seg-btn').forEach(b => b.classList.remove('active'));
+        if (btn) btn.classList.add('active');
+        renderAnalyticsViews();
+    }
+
+    function renderDailyBarChart(effTodayMembers, effTodayPeak) {
+        const wrap = document.getElementById('daily-bar-chart');
+        if (!wrap) return;
+        const points = [];
+        let maxVal = 1;
+        for (let i = chartRange - 1; i >= 0; i--) {
+            const dk = bdDayKeyOffset(i);
+            const dd = getDayData(dk);
+            let val = Number(dd[chartMetric]) || 0;
+            if (i === 0 && chartMetric === 'unique_members') val = effTodayMembers;
+            if (i === 0 && chartMetric === 'peak_live') val = effTodayPeak;
+            if (val > maxVal) maxVal = val;
+            points.push({ dk, daysAgo: i, val });
+        }
+        wrap.innerHTML = points.map(p => {
+            const hPct = p.val > 0 ? Math.max(6, Math.round((p.val / maxVal) * 100)) : 2;
+            const cls = p.daysAgo === 0 ? 'bar-col today' : 'bar-col';
+            return `
+                <div class="${cls}" title="${esc(p.dk)}: ${fmtNum(p.val)}">
+                    <div class="bar-val">${fmtNum(p.val)}</div>
+                    <div class="bar-track"><div class="bar-fill" style="height:${hPct}%"></div></div>
+                    <div class="bar-lbl">${esc(shortBarDateLabel(p.dk, p.daysAgo))}</div>
+                </div>`;
+        }).join('');
+    }
+
+    function renderHourlyChart(hourlyMap) {
+        const el = document.getElementById('hourly-bar-chart');
+        if (!el) return;
+        const nowHour = parseInt(bdNowDate().toISOString().slice(11, 13), 10);
+        let maxH = 1, bestHour = -1, bestVal = 0;
+        const vals = [];
+        for (let h = 0; h < 24; h++) {
+            const hk = (h < 10 ? '0' : '') + h;
+            const v = Number(hourlyMap[hk]) || 0;
+            vals.push(v);
+            if (v > maxH) maxH = v;
+            if (v > bestVal) { bestVal = v; bestHour = h; }
+        }
+        const badge = document.getElementById('peak-hour-badge');
+        if (badge) {
+            if (bestHour >= 0) {
+                const ampm = bestHour >= 12 ? 'PM' : 'AM';
+                const h12 = (bestHour % 12) || 12;
+                badge.textContent = `পিক আওয়ার: ${h12}:00 ${ampm} (${fmtNum(bestVal)} ভিউ)`;
+            } else {
+                badge.textContent = 'পিক আওয়ার: আজ এখনো ডেটা নেই';
+            }
+        }
+        el.innerHTML = vals.map((v, h) => {
+            const hPct = v > 0 ? Math.max(8, Math.round((v / maxH) * 100)) : 3;
+            const lbl = h === 0 ? '12a' : (h < 12 ? h + 'a' : (h === 12 ? '12p' : (h - 12) + 'p'));
+            return `
+                <div class="h-col ${h === nowHour ? 'now' : ''}" title="${lbl}: ${fmtNum(v)} ভিউ">
+                    <div class="h-bar-wrap"><div class="h-bar" style="height:${hPct}%"></div></div>
+                    <div class="h-lbl">${lbl}</div>
+                </div>`;
+        }).join('');
+    }
+
+    function renderDailyTable(effTodayMembers, effTodayPeak) {
+        const tbody = document.getElementById('ana-daily-tbody');
+        if (!tbody) return;
+        let rows = '';
+        for (let i = 0; i < 14; i++) {
+            const dk = bdDayKeyOffset(i);
+            const dd = getDayData(dk);
+            const mem = i === 0 ? effTodayMembers : dd.unique_members;
+            const pk = i === 0 ? effTodayPeak : dd.peak_live;
+            const sess = i === 0 ? Math.max(dd.sessions, mem) : dd.sessions;
+            rows += `
+                <tr>
+                    <td class="day-cell">${esc(prettyDayLabel(dk, i))}</td>
+                    <td style="color:var(--info);font-weight:700;">${fmtNum(dd.views)}</td>
+                    <td style="color:var(--success);font-weight:700;">${fmtNum(mem)}</td>
+                    <td>${fmtNum(pk)}</td>
+                    <td>${fmtNum(dd.unlocks)}</td>
+                    <td>${fmtNum(sess)}</td>
+                </tr>`;
+        }
+        tbody.innerHTML = rows;
+    }
+
+    // ── ১-ক্লিক পুরনো ডেটা রিকভারি (users/*/unlocked টাইমস্ট্যাম্প থেকে অতীতের অ্যাক্টিভ মেম্বার ও আনলক ব্যাকফিল) ──
+    async function backfillHistoryFromFirebase() {
+        const btn = document.getElementById('btn-sync-history');
+        if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> স্ক্যান হচ্ছে...'; }
+        try {
+            const snap = await db.ref('users').once('value');
+            const usersObj = (snap && snap.val()) || {};
+            const dayUsers = {};    // day -> Set(uid)
+            const dayUnlocks = {};  // day -> count
+            Object.keys(usersObj).forEach(uid => {
+                const u = usersObj[uid];
+                if (!u || typeof u !== 'object' || !u.unlocked || typeof u.unlocked !== 'object') return;
+                Object.values(u.unlocked).forEach(ts => {
+                    const numTs = Number(ts);
+                    if (!numTs || numTs < 1600000000000) return;
+                    const dk = bdDayKey(numTs);
+                    if (!dayUsers[dk]) dayUsers[dk] = new Set();
+                    dayUsers[dk].add(uid);
+                    dayUnlocks[dk] = (dayUnlocks[dk] || 0) + 1;
+                });
+            });
+
+            const updates = {};
+            let touchedDays = 0;
+            Object.keys(dayUsers).forEach(dk => {
+                const cur = getDayData(dk);
+                const recMem = dayUsers[dk].size;
+                const recUnl = dayUnlocks[dk] || 0;
+                if (recMem > cur.unique_members) {
+                    updates[`analytics/summary/${dk}/unique_members`] = recMem;
+                    touchedDays++;
+                }
+                if (recUnl > cur.unlocks) {
+                    updates[`analytics/summary/${dk}/unlocks`] = recUnl;
+                }
+                if (recUnl > cur.views && cur.views === 0) {
+                    updates[`analytics/summary/${dk}/views`] = recUnl;
+                }
+            });
+
+            if (Object.keys(updates).length > 0) {
+                await db.ref().update(updates);
+                showToast(`পুরনো ডেটা সফলভাবে সিঙ্ক হয়েছে (${touchedDays} দিনের রেকর্ড আপডেট)!`, 'success');
+            } else {
+                showToast('সব পুরনো ডেটা ইতিমধ্যেই আপ-টু-ডেট আছে!', 'success');
+            }
+        } catch (e) {
+            console.error('Backfill error:', e);
+            showToast('পুরনো ডেটা স্ক্যান করা যায়নি: ' + (e.message || e), 'error');
+        } finally {
+            if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-clock-rotate-left"></i> পুরনো ডেটা রিকভার/সিঙ্ক'; }
+        }
+    }
+
+    // ── সেটিংস লোড ও সেভ (নন-ডেস্ট্রাক্টিভ .update সহ) ──
+    db.ref('settings').on('value', (snap) => {
         if (snap.exists()) {
             const raw = snap.val();
             const data = (raw && typeof raw === 'object') ? raw : {};
             document.getElementById('set-site-name').value = data.siteName || "";
             document.getElementById('set-tg-app-url').value = data.tgAppUrl || "";
             document.getElementById('set-tutorial-url').value = data.tutorialUrl || "";
-            document.getElementById('set-ad-interval').value = data.adInterval || "";
+            document.getElementById('set-ad-interval').value = data.adInterval !== undefined ? data.adInterval : "";
             document.getElementById('set-adsgram-id').value = data.adsgramId || "";
             document.getElementById('set-monetag-zone').value = data.monetagZone || "";
             document.getElementById('set-direct-ad-url').value = data.directAdUrl || "";
@@ -853,63 +1896,95 @@
             document.getElementById('set-repeat-adsgram-id').value = data.repeatAdsgramId || "";
             document.getElementById('set-dl-adsgram-id').value = data.dlAdsgramId || "";
             document.getElementById('set-repeat-ad-delay').value = data.repeatAdDelay || "";
-            document.getElementById('dash-site-name').innerText = data.siteName || "StreamX";
+
+            configuredTgAppUrl = String(data.tgAppUrl || '').trim().replace(/\/+$/, '');
+            const sName = data.siteName || "StreamX";
+            setText('dash-site-name', sName);
+            setText('top-site-name', sName);
+            setText('side-site-name', sName);
         }
     }, err => console.error('settings error:', err));
 
     function saveSettings() {
-        db.ref('settings').set({
-            siteName: document.getElementById('set-site-name').value,
-            tgAppUrl: document.getElementById('set-tg-app-url').value,
-            tutorialUrl: document.getElementById('set-tutorial-url').value,
-            adInterval: document.getElementById('set-ad-interval').value,
-            adsgramId: document.getElementById('set-adsgram-id').value,
-            monetagZone: document.getElementById('set-monetag-zone').value,
-            directAdUrl: document.getElementById('set-direct-ad-url').value,
-            idleAdInterval: document.getElementById('set-idle-time').value,
-            idleAdsgramId: document.getElementById('set-idle-adsgram-id').value,
-            repeatAdsgramId: document.getElementById('set-repeat-adsgram-id').value,
-            dlAdsgramId: document.getElementById('set-dl-adsgram-id').value,
+        db.ref('settings').update({
+            siteName: document.getElementById('set-site-name').value.trim(),
+            tgAppUrl: document.getElementById('set-tg-app-url').value.trim(),
+            tutorialUrl: document.getElementById('set-tutorial-url').value.trim(),
+            adInterval: document.getElementById('set-ad-interval').value.trim(),
+            adsgramId: document.getElementById('set-adsgram-id').value.trim(),
+            monetagZone: document.getElementById('set-monetag-zone').value.trim(),
+            directAdUrl: document.getElementById('set-direct-ad-url').value.trim(),
+            idleAdInterval: document.getElementById('set-idle-time').value.trim(),
+            idleAdsgramId: document.getElementById('set-idle-adsgram-id').value.trim(),
+            repeatAdsgramId: document.getElementById('set-repeat-adsgram-id').value.trim(),
+            dlAdsgramId: document.getElementById('set-dl-adsgram-id').value.trim(),
             repeatAdDelay: Math.max(0, parseInt(document.getElementById('set-repeat-ad-delay').value, 10) || 0)
         }).then(() => showToast("সেটিংস সফলভাবে সেভ হয়েছে!", "success"))
           .catch(err => showToast("সেটিংস সেভ করা যায়নি: " + (err.message || err), "error"));
     }
 
-    // ক্যাটাগরি লজিক
-    let catCount = 0;
+    // ── ক্যাটাগরি লজিক ──
     let currentCats = [];
+    function renderCategoryListUI() {
+        const catList = document.getElementById('category-list');
+        if (!catList) return;
+        if (!currentCats.length) {
+            catList.innerHTML = `<div class="empty-state"><i class="fa-solid fa-folder-open"></i><p>এখনো কোনো ক্যাটাগরি তৈরি করা হয়নি</p></div>`;
+            return;
+        }
+        catList.innerHTML = currentCats.map(c => {
+            const st = allVideosSummary.catStats[c.name] || { count: 0, views: 0 };
+            return `
+                <div class="cat-item">
+                    <div class="cat-item-left">
+                        <i class="fa-solid fa-folder"></i>
+                        <div>
+                            <div>${esc(c.name)}</div>
+                            <div style="font-size:11px;color:var(--text-muted);font-weight:500;">${fmtNum(st.count)}টি ভিডিও • ${fmtNum(st.views)} ভিউ</div>
+                        </div>
+                    </div>
+                    <div class="cat-item-right">
+                        <button class="btn btn-ghost btn-sm" style="flex:none;" onclick="jumpToCategoryVideos(${escJsAttr(c.name)})"><i class="fa-solid fa-eye"></i> দেখুন</button>
+                        <button class="cat-del-btn" onclick="deleteCat(${escJsAttr(c.id)})"><i class="fa-solid fa-trash"></i> ডিলিট</button>
+                    </div>
+                </div>`;
+        }).join('');
+    }
+
+    function jumpToCategoryVideos(catName) {
+        const sel = document.getElementById('vid-filter-cat');
+        if (sel) sel.value = catName;
+        switchTab('videos', document.querySelector('[data-tab=videos]'));
+        renderFilteredVideos();
+    }
+
     db.ref('categories').on('value', snap => {
         try {
-            const catList = document.getElementById('category-list');
             const uploadSelect = document.getElementById('add-category');
             const editSelect = document.getElementById('edit-category');
+            const filterSelect = document.getElementById('vid-filter-cat');
 
             let opts = '<option value="Others">Others</option>';
+            let filterOpts = '<option value="__ALL__">সব ক্যাটাগরি</option><option value="Others">Others</option>';
             const cats = normCats(snap.val());
             currentCats = cats;
-            catCount = cats.length;
-            document.getElementById('stats-total-cats').innerText = catCount;
+            setText('stats-total-cats', fmtNum(cats.length));
 
-            if (cats.length) {
-                let list = '';
-                cats.forEach(c => {
-                    list += `
-                    <div class="cat-item">
-                        <span><i class="fa-solid fa-folder"></i> ${esc(c.name)}</span>
-                        <button onclick="deleteCat(${escJsAttr(c.id)})"><i class="fa-solid fa-trash"></i> ডিলিট</button>
-                    </div>`;
-                    if (c.name.toLowerCase() !== 'others') {
-                        opts += `<option value="${esc(c.name)}">${esc(c.name)}</option>`;
-                    }
-                });
-                catList.innerHTML = list;
-            } else {
-                catList.innerHTML = `<div class="empty-state"><i class="fa-solid fa-folder-open"></i><p>এখনো কোনো ক্যাটাগরি তৈরি করা হয়নি</p></div>`;
-            }
-            const prevAdd = uploadSelect.value, prevEdit = editSelect.value;
+            cats.forEach(c => {
+                if (c.name.toLowerCase() !== 'others') {
+                    opts += `<option value="${esc(c.name)}">${esc(c.name)}</option>`;
+                    filterOpts += `<option value="${esc(c.name)}">${esc(c.name)}</option>`;
+                }
+            });
+
+            renderCategoryListUI();
+
+            const prevAdd = uploadSelect.value, prevEdit = editSelect.value, prevFilter = filterSelect.value;
             uploadSelect.innerHTML = opts;
             editSelect.innerHTML = opts;
+            filterSelect.innerHTML = filterOpts;
             if (prevAdd) uploadSelect.value = prevAdd;
+            if (prevFilter && Array.from(filterSelect.options).some(o => o.value === prevFilter)) filterSelect.value = prevFilter;
             if (prevEdit) {
                 if (!Array.from(editSelect.options).some(o => o.value === prevEdit)) {
                     const extraOpt = document.createElement('option');
@@ -945,11 +2020,13 @@
         }
     }
 
-    // ভিডিও আপলোড করা
+    // ── ভিডিও আপলোড ──
     function uploadVideo() {
         const t = document.getElementById('add-title').value.trim();
         const c = document.getElementById('add-category').value || "Others";
         const th = document.getElementById('add-thumb').value.trim();
+        const th2 = document.getElementById('add-thumb2').value.trim();
+        const th3 = document.getElementById('add-thumb3').value.trim();
         const u = document.getElementById('add-url').value.trim();
         const watchAds = Math.max(1, parseInt(document.getElementById('add-watch-ads').value, 10) || 1);
         const fcUrl = document.getElementById('add-fc-url').value.trim();
@@ -958,9 +2035,11 @@
         if (!t || !u) return showToast("শিরোনাম এবং টার্গেট লিঙ্ক দিন!", "error");
         if (!isValidTargetUrl(u)) return showToast("সঠিক টার্গেট লিঙ্ক দিন (http://, https:// বা tg:// সহ)!", "error");
         if (th && !safeUrl(th)) return showToast("সঠিক থাম্বনেইল লিঙ্ক দিন (http:// বা https:// সহ)!", "error");
-        if (fcUrl && !isValidTargetUrl(fcUrl)) return showToast("সঠিক ফুল কালেকশন লিঙ্ক দিন (http://, https:// বা tg:// সহ)!", "error");
+        if (th2 && !safeUrl(th2)) return showToast("২য় থাম্বনেইল লিঙ্ক সঠিক নয়!", "error");
+        if (th3 && !safeUrl(th3)) return showToast("৩য় থাম্বনেইল লিঙ্ক সঠিক নয়!", "error");
+        if (fcUrl && !isValidTargetUrl(fcUrl)) return showToast("সঠিক ফুল কালেকশন লিঙ্ক দিন!", "error");
 
-        db.ref('videos').push({
+        const payload = {
             title: t,
             category: c,
             thumb: th,
@@ -973,11 +2052,17 @@
             dislikes: 0,
             posted: false,
             timestamp: Date.now()
-        })
+        };
+        if (th2) payload.thumb2 = th2;
+        if (th3) payload.thumb3 = th3;
+
+        db.ref('videos').push(payload)
         .then(() => {
-            showToast("ভিডিও লিঙ্ক সফলভাবে আপলোড হয়েছে!", "success");
+            showToast("ভিডিও লিঙ্ক সফলভাবে পাবলিশ হয়েছে!", "success");
             document.getElementById('add-title').value = "";
             document.getElementById('add-thumb').value = "";
+            document.getElementById('add-thumb2').value = "";
+            document.getElementById('add-thumb3').value = "";
             document.getElementById('add-url').value = "";
             document.getElementById('add-watch-ads').value = "1";
             document.getElementById('add-fc-url').value = "";
@@ -986,109 +2071,272 @@
         .catch(err => showToast("আপলোড ব্যর্থ হয়েছে: " + (err.message || err), "error"));
     }
 
-    // ভিডিও লিস্ট (পেজ করা — একবারে সব ভিডিও ডাউনলোড/রেন্ডার করে না) এবং ড্যাশবোর্ড স্ট্যাট
-    const VIDEO_PAGE = 60;
+    // ── ভিডিও লিস্ট, সার্চ, ফিল্টার, সর্টিং ও ফুল প্ল্যাটফর্ম অ্যানালিটিক্স ──
+    const VIDEO_PAGE = 80;
     let videoLimit = VIDEO_PAGE;
     let videoQuery = null;
     let videosLoadedOnce = false;
+    let loadedVideosList = [];   // [[id, v], ...]
+    let allLoadedMode = false;
+
+    function copyMiniAppLink(vidId) {
+        const base = configuredTgAppUrl || 'https://t.me/StreamXVideoBot/app';
+        const sep = base.includes('?') ? '&' : '?';
+        const link = `${base}${sep}startapp=${encodeURIComponent(vidId)}`;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(link)
+                .then(() => showToast("মিনি অ্যাপ ডিরেক্ট লিংক কপি হয়েছে!", "success"))
+                .catch(() => prompt("লিংকটি কপি করুন:", link));
+        } else {
+            prompt("লিংকটি কপি করুন:", link);
+        }
+    }
 
     function renderVideoCard(id, v) {
         v = (v && typeof v === 'object') ? v : {};
         const cCount = v.comments && typeof v.comments === 'object' ? Object.keys(v.comments).length : 0;
         const thumb = safeUrl(v.thumb);
+        const tAgo = fmtTimeAgo(v.timestamp);
         return `
-                <div class="video-card">
-                    <div class="vcard-thumb">
-                        <div class="vcard-thumb-fallback"><i class="fa-solid fa-clapperboard"></i></div>
-                        ${thumb ? `<img src="${esc(thumb)}" alt="" loading="lazy" onerror="this.style.display='none'">` : ''}
-                    </div>
-                    <div class="vcard-body">
+            <div class="video-card">
+                <div class="vcard-thumb">
+                    <div class="vcard-thumb-fallback"><i class="fa-solid fa-clapperboard"></i></div>
+                    ${thumb ? `<img src="${esc(thumb)}" alt="" loading="lazy" onerror="this.style.display='none'">` : ''}
+                </div>
+                <div class="vcard-body">
+                    <div class="vcard-top">
                         <div class="vcard-title">${esc(v.title || '(শিরোনাম নেই)')}</div>
-                        <div class="vcard-badges">
-                            <span class="badge badge-info"><i class="fa-solid fa-folder"></i> ${esc(v.category || 'Others')}</span>
-                            <span class="badge"><i class="fa-solid fa-clapperboard"></i> ${esc(v.watchAds || 1)} Ads</span>
-                            <span class="badge"><i class="fa-solid fa-eye"></i> ${esc(v.views || 0)} Views</span>
-                            <span class="badge"><i class="fa-solid fa-thumbs-up"></i> ${esc(v.likes || 0)} Likes</span>
-                            <span class="badge badge-success"><i class="fa-solid fa-comments"></i> ${cCount} Comments</span>
-                            ${v.posted ? `<span class="badge badge-success"><i class="fa-solid fa-paper-plane"></i> Posted</span>` : `<span class="badge badge-warning"><i class="fa-solid fa-clock"></i> Pending Post</span>`}
-                            ${v.fullCollectionUrl ? `<span class="badge badge-warning"><i class="fa-solid fa-link"></i> FC Active</span>` : ''}
-                        </div>
-                        <div class="vcard-actions">
-                            <button class="btn btn-ghost" onclick="manageComments(${escJsAttr(id)})"><i class="fa-solid fa-comments"></i> কমেন্টস</button>
-                            <button class="btn btn-ghost" onclick="openEditModal(${escJsAttr(id)})"><i class="fa-solid fa-pen"></i> এডিট</button>
-                            <button class="btn btn-ghost btn-ghost-danger" onclick="deleteVideo(${escJsAttr(id)})"><i class="fa-solid fa-trash"></i> ডিলিট</button>
-                        </div>
+                        ${tAgo ? `<span class="vcard-time">${esc(tAgo)}</span>` : ''}
                     </div>
-                </div>`;
+                    <div class="vcard-badges">
+                        <span class="badge badge-info"><i class="fa-solid fa-folder"></i> ${esc(v.category || 'Others')}</span>
+                        <span class="badge badge-primary"><i class="fa-solid fa-eye"></i> ${fmtNum(v.views || 0)} Views</span>
+                        <span class="badge"><i class="fa-solid fa-heart"></i> ${fmtNum(v.likes || 0)} Likes</span>
+                        <span class="badge"><i class="fa-solid fa-clapperboard"></i> ${esc(v.watchAds || 1)} Ads</span>
+                        <span class="badge badge-success"><i class="fa-solid fa-comments"></i> ${fmtNum(cCount)}</span>
+                        ${v.fullCollectionUrl ? `<span class="badge badge-warning"><i class="fa-solid fa-layer-group"></i> FC</span>` : ''}
+                    </div>
+                    <div class="vcard-actions">
+                        <button class="btn btn-ghost" onclick="copyMiniAppLink(${escJsAttr(id)})"><i class="fa-solid fa-copy"></i> অ্যাপ লিংক</button>
+                        <button class="btn btn-ghost" onclick="manageComments(${escJsAttr(id)})"><i class="fa-solid fa-comments"></i> কমেন্টস (${cCount})</button>
+                        <button class="btn btn-ghost" onclick="openEditModal(${escJsAttr(id)})"><i class="fa-solid fa-pen"></i> এডিট</button>
+                        <button class="btn btn-ghost btn-ghost-danger" onclick="deleteVideo(${escJsAttr(id)})"><i class="fa-solid fa-trash"></i> ডিলিট</button>
+                    </div>
+                </div>
+            </div>`;
+    }
+
+    function renderFilteredVideos() {
+        const container = document.getElementById('video-manage-list');
+        if (!container) return;
+        const q = (document.getElementById('vid-search-input')?.value || '').trim().toLowerCase();
+        const catF = document.getElementById('vid-filter-cat')?.value || '__ALL__';
+        const sortBy = document.getElementById('vid-sort-by')?.value || 'newest';
+
+        let arr = loadedVideosList.slice();
+        if (catF !== '__ALL__') {
+            arr = arr.filter(([, v]) => String((v && v.category) || 'Others') === catF);
+        }
+        if (q) {
+            arr = arr.filter(([id, v]) => {
+                if (!v || typeof v !== 'object') return false;
+                return String(v.title || '').toLowerCase().includes(q) ||
+                       String(v.category || '').toLowerCase().includes(q) ||
+                       String(v.url || '').toLowerCase().includes(q) ||
+                       String(id).toLowerCase().includes(q);
+            });
+        }
+
+        if (sortBy === 'views') {
+            arr.sort((a, b) => (Number(b[1]?.views) || 0) - (Number(a[1]?.views) || 0));
+        } else if (sortBy === 'likes') {
+            arr.sort((a, b) => (Number(b[1]?.likes) || 0) - (Number(a[1]?.likes) || 0));
+        } else if (sortBy === 'comments') {
+            const cc = x => (x && x.comments && typeof x.comments === 'object') ? Object.keys(x.comments).length : 0;
+            arr.sort((a, b) => cc(b[1]) - cc(a[1]));
+        }
+
+        setText('video-list-count-txt', `দেখানো হচ্ছে ${fmtNum(arr.length)}টি ভিডিও (লোডেড: ${fmtNum(loadedVideosList.length)}${allVideosSummary.totalVideos ? ' / মোট: ' + fmtNum(allVideosSummary.totalVideos) : ''})`);
+
+        if (!arr.length) {
+            container.innerHTML = `<div class="empty-state"><i class="fa-solid fa-clapperboard"></i><p>${loadedVideosList.length ? 'সার্চ বা ফিল্টারে কোনো ভিডিও মেলেনি!' : 'কোনো ভিডিও আপলোড করা নেই!'}</p></div>`;
+            return;
+        }
+
+        let rows = '';
+        arr.forEach(([id, v]) => {
+            try { rows += renderVideoCard(id, v); }
+            catch (e) { console.error('video card render failed:', id, e); }
+        });
+        if (!allLoadedMode && loadedVideosList.length >= videoLimit) {
+            rows += `<div style="text-align:center;padding:16px;"><button class="btn btn-ghost" onclick="loadMoreVideos()"><i class="fa-solid fa-angles-down"></i> আরও ভিডিও লোড করুন</button></div>`;
+        }
+        container.innerHTML = rows;
     }
 
     function subscribeVideos() {
         if (videoQuery) videoQuery.off();
-        videoQuery = db.ref('videos').orderByKey().limitToLast(videoLimit);
+        videoQuery = allLoadedMode ? db.ref('videos').orderByKey() : db.ref('videos').orderByKey().limitToLast(videoLimit);
         videoQuery.on('value', (snapshot) => {
             videosLoadedOnce = true;
-            const container = document.getElementById('video-manage-list');
             const items = [];
             snapshot.forEach(ch => { items.push([ch.key, ch.val()]); });
-            items.reverse();   // নতুন আগে
-
-            if (!items.length) {
-                container.innerHTML = `<div class="empty-state"><i class="fa-solid fa-clapperboard"></i><p>কোনো ভিডিও আপলোড করা নেই!</p></div>`;
-                updateStats();
-                return;
-            }
-
-            let rows = '';
-            items.forEach(([id, v]) => {
-                try { rows += renderVideoCard(id, v); }
-                catch (e) { console.error('video card render failed:', id, e); }   // একটি ভাঙা রেকর্ডে পুরো লিস্ট ফাঁকা হবে না
-            });
-            if (items.length >= videoLimit) {
-                rows += `<div style="text-align:center;padding:16px;"><button class="btn btn-ghost" onclick="loadMoreVideos()"><i class="fa-solid fa-angles-down"></i> আরও দেখান</button></div>`;
-            }
-            container.innerHTML = rows;
+            items.reverse();
+            loadedVideosList = items;
+            renderFilteredVideos();
             updateStats();
         }, err => showLoadError('video-manage-list', 'ভিডিও', err));
     }
 
     function loadMoreVideos() {
         videoLimit += VIDEO_PAGE;
-        document.getElementById('video-manage-list').insertAdjacentHTML('beforeend',
-            '<div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i><p>লোড হচ্ছে...</p></div>');
         subscribeVideos();
     }
 
-    // মোট ভিডিও/ভিউ/কমেন্ট — তালিকা দেখানোর পরে আলাদাভাবে (ব্যাকগ্রাউন্ডে) হিসাব, তাই লিস্ট আটকে থাকে না
+    function loadAllVideosForSearch() {
+        if (allLoadedMode) return showToast("সব ভিডিও ইতিমধ্যেই লোড করা আছে!", "success");
+        allLoadedMode = true;
+        showToast("সব ভিডিও লোড করা হচ্ছে...", "success");
+        subscribeVideos();
+    }
+
+    function renderTopVideosAndCategories() {
+        const dashEl = document.getElementById('dash-top-videos');
+        const anaTopEl = document.getElementById('ana-top-videos');
+        const anaCatEl = document.getElementById('ana-cat-breakdown');
+
+        const top = allVideosSummary.topVideos;
+        const buildRankHtml = (list) => {
+            if (!list.length) return `<div class="empty-state"><i class="fa-solid fa-video-slash"></i><p>কোনো ভিডিও ডেটা নেই</p></div>`;
+            return list.map((item, idx) => {
+                const rCls = idx === 0 ? 'rank-num top1' : (idx === 1 ? 'rank-num top2' : (idx === 2 ? 'rank-num top3' : 'rank-num'));
+                return `
+                    <div class="rank-item">
+                        <div class="${rCls}">#${idx + 1}</div>
+                        <div class="rank-info">
+                            <div class="rank-title">${esc(item.title)}</div>
+                            <div class="rank-sub">
+                                <span><i class="fa-solid fa-folder"></i> ${esc(item.category)}</span>
+                                <span><i class="fa-solid fa-heart"></i> ${fmtNum(item.likes)}</span>
+                                <span><i class="fa-solid fa-comments"></i> ${fmtNum(item.comments)}</span>
+                            </div>
+                        </div>
+                        <div class="rank-views"><i class="fa-solid fa-eye"></i> ${fmtNum(item.views)}</div>
+                    </div>`;
+            }).join('');
+        };
+
+        if (dashEl) dashEl.innerHTML = buildRankHtml(top.slice(0, 5));
+        if (anaTopEl) anaTopEl.innerHTML = buildRankHtml(top.slice(0, 10));
+
+        if (anaCatEl) {
+            const entries = Object.entries(allVideosSummary.catStats)
+                .sort((a, b) => b[1].views - a[1].views || b[1].count - a[1].count);
+            if (!entries.length) {
+                anaCatEl.innerHTML = `<div class="empty-state"><i class="fa-solid fa-folder-open"></i><p>ডেটা নেই</p></div>`;
+            } else {
+                const totV = Math.max(1, allVideosSummary.totalViews);
+                anaCatEl.innerHTML = entries.map(([cName, info]) => {
+                    const pct = allVideosSummary.totalViews > 0 ? Math.round((info.views / totV) * 100) : 0;
+                    return `
+                        <div class="cat-bar-row">
+                            <div class="cat-bar-top">
+                                <span>${esc(cName)} <small style="color:var(--text-dim);">(${fmtNum(info.count)}টি)</small></span>
+                                <span>${fmtNum(info.views)} ভিউ (${pct}%)</span>
+                            </div>
+                            <div class="cat-bar-bg"><div class="cat-bar-fill" style="width:${Math.max(3, pct)}%"></div></div>
+                        </div>`;
+                }).join('');
+            }
+        }
+        renderCategoryListUI();
+    }
+
+    // ── ব্যাকগ্রাউন্ডে পূর্ণ ভিডিও স্ট্যাটস ও র‍্যাঙ্কিং হিসাব ──
     let statsTimer = null, statsBusy = false;
-    function updateStats() {
-        if (statsTimer || statsBusy) return;
+    function updateStats(immediate = false) {
+        if (statsBusy) return;
+        if (statsTimer) clearTimeout(statsTimer);
         statsTimer = setTimeout(() => {
             statsTimer = null; statsBusy = true;
             db.ref('videos').once('value').then(snap => {
-                let n = 0, views = 0, comments = 0;
+                let n = 0, views = 0, likes = 0, comments = 0, upToday = 0;
+                const todayKey = bdDayKey();
+                const allArr = [];
+                const catStats = {};
+
                 snap.forEach(ch => {
-                    const v = ch.val(); n++;
-                    if (v && typeof v === 'object') {
-                        views += Number(v.views) || 0;
-                        comments += v.comments && typeof v.comments === 'object' ? Object.keys(v.comments).length : 0;
-                    }
+                    const v = ch.val();
+                    if (!v || typeof v !== 'object') return;
+                    n++;
+                    const vw = Number(v.views) || 0;
+                    const lk = Number(v.likes) || 0;
+                    const cm = (v.comments && typeof v.comments === 'object') ? Object.keys(v.comments).length : 0;
+                    const cat = String(v.category || 'Others').trim() || 'Others';
+                    views += vw;
+                    likes += lk;
+                    comments += cm;
+                    if (v.timestamp && bdDayKey(Number(v.timestamp)) === todayKey) upToday++;
+
+                    if (!catStats[cat]) catStats[cat] = { count: 0, views: 0 };
+                    catStats[cat].count++;
+                    catStats[cat].views += vw;
+
+                    allArr.push({
+                        id: ch.key,
+                        title: v.title || '(শিরোনাম নেই)',
+                        category: cat,
+                        views: vw,
+                        likes: lk,
+                        comments: cm
+                    });
                 });
-                document.getElementById('stats-total-vids').innerText = n;
-                document.getElementById('stats-total-views').innerText = views;
-                document.getElementById('stats-total-comments').innerText = comments;
+
+                allArr.sort((a, b) => b.views - a.views || b.likes - a.likes);
+
+                allVideosSummary = {
+                    totalVideos: n,
+                    totalViews: views,
+                    totalLikes: likes,
+                    totalComments: comments,
+                    uploadedToday: upToday,
+                    topVideos: allArr.slice(0, 10),
+                    catStats: catStats
+                };
+
+                setText('stats-total-vids', fmtNum(n));
+                setText('stats-total-views', fmtNum(views));
+                setText('stats-avg-views', fmtNum(n > 0 ? Math.round(views / n) : 0));
+                setText('stats-vids-today', fmtNum(upToday));
+                setText('stats-total-likes', fmtNum(likes));
+                setText('stats-total-comments', fmtNum(comments));
+                setText('ana-views-alltime', fmtNum(views));
+
+                renderTopVideosAndCategories();
+                renderFilteredVideos();
             }).catch(e => console.error('stats error:', e)).finally(() => { statsBusy = false; });
-        }, 1500);
+        }, immediate ? 80 : 1000);
+    }
+
+    function manualRefreshAll() {
+        updateStats(true);
+        db.ref('analytics/summary').orderByKey().limitToLast(60).once('value').then(snap => {
+            dailySummaryMap = (snap && snap.val()) || {};
+            renderAnalyticsViews();
+            showToast("সব ডেটা রিফ্রেশ হয়েছে!", "success");
+        }).catch(() => showToast("রিফ্রেশ সম্পন্ন", "success"));
     }
 
     subscribeVideos();
+    renderAnalyticsViews();
 
-    // ১৫ সেকেন্ডেও ডেটা না এলে ফাঁকা/লোডিং না রেখে জানানো
     setTimeout(() => {
         if (!videosLoadedOnce) {
             showLoadError('video-manage-list', 'ভিডিও', { message: 'সংযোগে দেরি হচ্ছে' });
         }
     }, 15000);
 
+    // ── ভিডিও এডিট ও ডিলিট ──
     function deleteVideo(id) {
         if (!id) return;
         if (confirm("⚠️ আপনি কি সত্যিই এই লিঙ্কটি ডিলিট করতে চান?")) {
@@ -1115,6 +2363,8 @@
             }
             editSelect.value = catVal;
             document.getElementById('edit-thumb').value = v.thumb || "";
+            document.getElementById('edit-thumb2').value = v.thumb2 || "";
+            document.getElementById('edit-thumb3').value = v.thumb3 || "";
             document.getElementById('edit-url').value = v.url || "";
             document.getElementById('edit-watch-ads').value = v.watchAds || 1;
             document.getElementById('edit-fc-url').value = v.fullCollectionUrl || "";
@@ -1129,6 +2379,8 @@
         const t = document.getElementById('edit-title').value.trim();
         const c = document.getElementById('edit-category').value || "Others";
         const th = document.getElementById('edit-thumb').value.trim();
+        const th2 = document.getElementById('edit-thumb2').value.trim();
+        const th3 = document.getElementById('edit-thumb3').value.trim();
         const u = document.getElementById('edit-url').value.trim();
         const watchAds = Math.max(1, parseInt(document.getElementById('edit-watch-ads').value, 10) || 1);
         const fcUrl = document.getElementById('edit-fc-url').value.trim();
@@ -1137,12 +2389,16 @@
         if (!t || !u) return showToast("শিরোনাম এবং টার্গেট লিঙ্ক দিন!", "error");
         if (!isValidTargetUrl(u)) return showToast("সঠিক টার্গেট লিঙ্ক দিন (http://, https:// বা tg:// সহ)!", "error");
         if (th && !safeUrl(th)) return showToast("সঠিক থাম্বনেইল লিঙ্ক দিন (http:// বা https:// সহ)!", "error");
-        if (fcUrl && !isValidTargetUrl(fcUrl)) return showToast("সঠিক ফুল কালেকশন লিঙ্ক দিন (http://, https:// বা tg:// সহ)!", "error");
+        if (th2 && !safeUrl(th2)) return showToast("২য় থাম্বনেইল লিঙ্ক সঠিক নয়!", "error");
+        if (th3 && !safeUrl(th3)) return showToast("৩য় থাম্বনেইল লিঙ্ক সঠিক নয়!", "error");
+        if (fcUrl && !isValidTargetUrl(fcUrl)) return showToast("সঠিক ফুল কালেকশন লিঙ্ক দিন!", "error");
 
         db.ref('videos/' + id).update({
             title: t,
             category: c,
             thumb: th,
+            thumb2: th2 || null,
+            thumb3: th3 || null,
             url: u,
             watchAds: watchAds,
             fullCollectionUrl: fcUrl,
@@ -1153,9 +2409,10 @@
         }).catch(err => showToast("আপডেট ব্যর্থ হয়েছে: " + (err.message || err), "error"));
     }
 
+    // ── কমেন্ট ম্যানেজমেন্ট ──
     let activeVideoForComment = null;
     let activeCommentRef = null;
-    let commentCache = {};   // কমেন্টের টেক্সট onclick-এ না বসিয়ে এখান থেকে পড়া হয় (ইনজেকশন বন্ধ)
+    let commentCache = {};
 
     function closeCommentModal() {
         if (activeCommentRef) {
@@ -1191,11 +2448,15 @@
             Object.keys(comments).reverse().forEach(cid => {
                 let c = comments[cid];
                 if (!c || typeof c !== 'object') return;
+                const cTime = c.timestamp ? fmtTimeAgo(c.timestamp) : '';
                 rows += `
                     <div class="adm-comment">
-                        <div class="adm-comment-head"><i class="fa-solid fa-user"></i> ${esc(c.userName || 'Anonymous')}</div>
+                        <div class="adm-comment-head">
+                            <span><i class="fa-solid fa-user"></i> ${esc(c.userName || 'Anonymous')}</span>
+                            ${cTime ? `<span style="font-size:11px;color:var(--text-dim);font-weight:500;">${esc(cTime)}</span>` : ''}
+                        </div>
                         <p class="adm-comment-text">${esc(c.text)}</p>
-                        ${c.adminReply ? `<div class="admin-reply-box"><strong>Reply:</strong> ${esc(c.adminReply)}</div>` : ''}
+                        ${c.adminReply ? `<div class="admin-reply-box"><strong>Admin Reply:</strong> ${esc(c.adminReply)}</div>` : ''}
                         <div class="adm-comment-actions">
                             <button onclick="editComment(${escJsAttr(vidId)}, ${escJsAttr(cid)})"><i class="fa-solid fa-pen"></i> এডিট</button>
                             <button onclick="replyComment(${escJsAttr(vidId)}, ${escJsAttr(cid)})"><i class="fa-solid fa-reply"></i> রিপ্লাই</button>
@@ -1238,6 +2499,14 @@
                 .catch(err => showToast("কমেন্ট ডিলিট ব্যর্থ হয়েছে: " + (err.message || err), "error"));
         }
     }
+
+    // মোডালের বাইরে ক্লিক বা ESC চাপলে বন্ধ হওয়া
+    window.addEventListener('keydown', e => {
+        if (e.key === 'Escape') {
+            document.getElementById('editModal').style.display = 'none';
+            closeCommentModal();
+        }
+    });
 </script>
 </body>
 </html>
