@@ -521,7 +521,6 @@ def _post_to_category(cat_id, mtype, mid, user, d_link, s_link):
     pf = apply_filters(user.get('post_footer',''), user['chat_id'])
     ph_t = f"{ph}\n\n" if ph else ""
     pf_t = f"\n\n{pf}" if pf else ""
-    now_str = datetime.now().strftime("%d %b %Y, %I:%M %p")
     protect = bool(get_setting("protect_content", 0))
     rpt = max(1, min(user.get("link_repeat_count", 1), 5))
 
@@ -569,14 +568,14 @@ def _post_to_category(cat_id, mtype, mid, user, d_link, s_link):
         if ch_type == "premium":
             link = d_link
             links_str = "\n".join([link]*rpt)
-            caption = f"{ph_t}{fc_txt}{L['prem_caption_title']}\n{links_str}\n\n<i>🕐 {now_str}</i>{pf_t}".strip() if user.get("btn_link_in_caption",1) else f"{ph_t}{fc_txt}{pf_t}".strip()
+            caption = f"{ph_t}{fc_txt}{L['prem_caption_title']}\n{links_str}{pf_t}".strip() if user.get("btn_link_in_caption",1) else f"{ph_t}{fc_txt}{pf_t}".strip()
             clean_cap = clean_html(caption)
             markup = _build_post_markup(user, d_link, clean_cap, is_premium=True, ch=merged_ctx)
         elif ch_type == "log":
             caption = f"💾 <b>Backup</b> | 📅 {datetime.now().strftime('%Y-%m-%d %H:%M')}"
             markup = None
         else:  # ad
-            caption = f"{ph_t}{fc_txt}{L['ad_caption_cta']}\n\n<i>🕐 {now_str}</i>{pf_t}".strip()
+            caption = f"{ph_t}{fc_txt}{L['ad_caption_cta']}{pf_t}".strip()
             dl_share_link = user.get("pending_web_post_link") or s_link
             clean_cap = clean_html(caption) + f"\n\n{L['dl_share_prefix']}\n{dl_share_link}"
             markup = _build_post_markup(user, s_link, clean_cap, is_premium=False, ch=merged_ctx)
@@ -644,19 +643,18 @@ def _scheduled_post_worker():
                         pf = apply_filters(user.get('post_footer',''), admin_id)
                         ph_t = f"{ph}\n\n" if ph else ""
                         pf_t = f"\n\n{pf}" if pf else ""
-                        now_str = datetime.now().strftime("%d %b %Y, %I:%M %p")
                         protect = bool(get_setting("protect_content", 0))
                         rpt = max(1, min(user.get("link_repeat_count",1),5))
                         file_count = _get_file_count_from_link(d_link)
                         fc_txt = f"📁 <b>মোট ফাইল: {file_count}টি</b>\n" if file_count > 0 else ""
 
-                        ad_cap = f"{ph_t}{fc_txt}⬇️ ভিডিও ডাউনলোড করতে নিচের বাটনে ক্লিক করুন\n\n<i>🕐 {now_str}</i>{pf_t}".strip()
+                        ad_cap = f"{ph_t}{fc_txt}⬇️ ভিডিও ডাউনলোড করতে নিচের বাটনে ক্লিক করুন{pf_t}".strip()
                         dl_share_link = user.get("pending_web_post_link") or s_link
                         ad_share = clean_html(ad_cap) + f"\n\n⬇️ ডাউনলোড করুন:\n{dl_share_link}"
                         ad_mk = _build_post_markup(user, s_link, ad_share)
                         
                         pr_links = "\n".join([d_link]*rpt)
-                        pr_cap = f"{ph_t}{fc_txt}🔗 <b>Direct Download:</b>\n{pr_links}\n\n<i>🕐 {now_str}</i>{pf_t}".strip() if user.get("btn_link_in_caption",1) else f"{ph_t}{fc_txt}{pf_t}".strip()
+                        pr_cap = f"{ph_t}{fc_txt}🔗 <b>Direct Download:</b>\n{pr_links}{pf_t}".strip() if user.get("btn_link_in_caption",1) else f"{ph_t}{fc_txt}{pf_t}".strip()
                         pr_share = clean_html(pr_cap)
                         pr_mk = _build_post_markup(user, d_link, pr_share, is_premium=True)
                         _set_post_ctx(user, d_link)
@@ -1165,7 +1163,6 @@ def _do_post_all_channels(chat_id, user, mtype, mid, d_link, s_link, reset_state
     pf = apply_filters(user.get('post_footer',''), chat_id)
     ph_t = f"{ph}\n\n" if ph else ""
     pf_t = f"\n\n{pf}" if pf else ""
-    now_str = datetime.now().strftime("%d %b %Y, %I:%M %p")
     protect = bool(get_setting("protect_content", 0))
     rpt = max(1, min(user.get("link_repeat_count", 1), 5))
 
@@ -1190,7 +1187,7 @@ def _do_post_all_channels(chat_id, user, mtype, mid, d_link, s_link, reset_state
         if ch_type == "premium":
             pr_links = "\n".join([d_link]*rpt)
             links_str = pr_links   # আগে এই ভ্যারিয়েবল ছিল না → NameError হয়ে "পোস্ট অল" মাঝপথে থেমে যেত
-            prem_caption = f"{ph_t}{fc_txt}{L['prem_caption_title']}\n{links_str}\n\n<i>🕐 {now_str}</i>{pf_t}".strip() if user.get("btn_link_in_caption",1) else f"{ph_t}{fc_txt}{pf_t}".strip()
+            prem_caption = f"{ph_t}{fc_txt}{L['prem_caption_title']}\n{links_str}{pf_t}".strip() if user.get("btn_link_in_caption",1) else f"{ph_t}{fc_txt}{pf_t}".strip()
             pr_share = clean_html(prem_caption)
             prem_markup = _build_post_markup(user, d_link, pr_share, is_premium=True, ch=ch_ctx)
             try:
@@ -1205,7 +1202,7 @@ def _do_post_all_channels(chat_id, user, mtype, mid, d_link, s_link, reset_state
             except Exception as e:
                 logger.warning(f"Log post: {e}")
         else:  # ad
-            ad_caption = f"{ph_t}{fc_txt}{L['ad_caption_cta']}\n\n<i>🕐 {now_str}</i>{pf_t}".strip()
+            ad_caption = f"{ph_t}{fc_txt}{L['ad_caption_cta']}{pf_t}".strip()
             dl_share_link = user.get("pending_web_post_link") or s_link
             ad_share = clean_html(ad_caption) + f"\n\n{L['dl_share_prefix']}\n{dl_share_link}"
             ad_markup = _build_post_markup(user, s_link, ad_share, is_premium=False, ch=ch_ctx)
