@@ -1158,9 +1158,357 @@
             opacity: 0.6;
             cursor: not-allowed;
         }
+
+        /* ─── CINEMATIC FULL-SCREEN LAUNCH SPLASH ─── */
+        body.sx-launching {
+            overflow: hidden !important;
+        }
+        .sx-launch-splash {
+            position: fixed;
+            inset: 0;
+            z-index: 99999;
+            background: #06050b;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            padding: 28px 20px;
+            will-change: opacity, transform, filter;
+            transition: opacity 0.52s cubic-bezier(0.22, 1, 0.36, 1),
+                        transform 0.56s cubic-bezier(0.22, 1, 0.36, 1),
+                        filter 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .sx-launch-splash.sx-splash-exit {
+            opacity: 0;
+            transform: scale(1.09);
+            filter: blur(12px);
+            pointer-events: none;
+        }
+        /* Aurora ambient orbs */
+        .sx-orb {
+            position: absolute;
+            border-radius: 50%;
+            filter: blur(68px);
+            opacity: 0.48;
+            pointer-events: none;
+            will-change: transform;
+        }
+        .sx-orb-1 {
+            width: 300px;
+            height: 300px;
+            background: radial-gradient(circle, rgba(233, 30, 140, 0.72) 0%, transparent 70%);
+            top: -70px;
+            left: -70px;
+            animation: sxOrbFloat1 4.6s ease-in-out infinite alternate;
+        }
+        .sx-orb-2 {
+            width: 320px;
+            height: 320px;
+            background: radial-gradient(circle, rgba(139, 92, 246, 0.68) 0%, transparent 70%);
+            bottom: -90px;
+            right: -70px;
+            animation: sxOrbFloat2 5.2s ease-in-out infinite alternate;
+        }
+        .sx-orb-3 {
+            width: 210px;
+            height: 210px;
+            background: radial-gradient(circle, rgba(34, 211, 238, 0.36) 0%, transparent 72%);
+            top: 48%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            animation: sxCenterPulse 2.4s ease-in-out infinite;
+        }
+        /* Subtle perspective cyber grid */
+        .sx-grid-bg {
+            position: absolute;
+            inset: 0;
+            background-image:
+                linear-gradient(rgba(255, 255, 255, 0.028) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+            background-size: 36px 36px;
+            mask-image: radial-gradient(circle at center, rgba(0,0,0,0.85) 15%, transparent 75%);
+            -webkit-mask-image: radial-gradient(circle at center, rgba(0,0,0,0.85) 15%, transparent 75%);
+            pointer-events: none;
+        }
+
+        /* Center stage */
+        .sx-stage {
+            position: relative;
+            z-index: 2;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            text-align: center;
+            max-width: 310px;
+            width: 100%;
+        }
+        .sx-emblem-wrap {
+            position: relative;
+            width: 132px;
+            height: 132px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: 24px;
+        }
+        /* Shockwave ripple rings */
+        .sx-ripple {
+            position: absolute;
+            width: 82px;
+            height: 82px;
+            border-radius: 26px;
+            border: 1.5px solid rgba(233, 30, 140, 0.55);
+            animation: sxRippleOut 2.1s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+            pointer-events: none;
+        }
+        .sx-ripple.r2 {
+            animation-delay: 1.05s;
+            border-color: rgba(139, 92, 246, 0.55);
+        }
+        /* Counter-rotating neon orbital arcs */
+        .sx-orbit-outer {
+            position: absolute;
+            inset: 0;
+            border-radius: 50%;
+            border: 2px solid transparent;
+            border-top-color: #ff3e9d;
+            border-right-color: rgba(139, 92, 246, 0.65);
+            filter: drop-shadow(0 0 10px rgba(233, 30, 140, 0.6));
+            animation: sxSpinCW 2.2s linear infinite;
+        }
+        .sx-orbit-inner {
+            position: absolute;
+            inset: 12px;
+            border-radius: 50%;
+            border: 2px solid transparent;
+            border-bottom-color: #22d3ee;
+            border-left-color: rgba(233, 30, 140, 0.65);
+            filter: drop-shadow(0 0 8px rgba(34, 211, 238, 0.5));
+            animation: sxSpinCCW 1.7s linear infinite;
+        }
+        /* Floating 3D neon play prism */
+        .sx-prism-core {
+            position: relative;
+            width: 78px;
+            height: 78px;
+            border-radius: 24px;
+            background: linear-gradient(135deg, #ff2a85 0%, #c81d77 46%, #7c3aed 100%);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow:
+                0 14px 36px rgba(233, 30, 140, 0.52),
+                0 0 0 1px rgba(255, 255, 255, 0.22) inset,
+                0 -8px 18px rgba(0, 0, 0, 0.3) inset;
+            animation: sxCoreBreathe 1.8s ease-in-out infinite;
+            overflow: hidden;
+        }
+        .sx-prism-core::before {
+            content: '';
+            position: absolute;
+            top: -50%;
+            left: -75%;
+            width: 55%;
+            height: 200%;
+            background: linear-gradient(90deg, transparent, rgba(255,255,255,0.45), transparent);
+            transform: rotate(25deg);
+            animation: sxShineSweep 2.1s ease-in-out infinite;
+        }
+        .sx-play-svg {
+            width: 32px;
+            height: 32px;
+            margin-left: 4px;
+            filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.35));
+            position: relative;
+            z-index: 1;
+        }
+        .sx-launch-splash.sx-splash-exit .sx-prism-core {
+            transform: scale(1.18);
+            transition: transform 0.45s ease;
+        }
+
+        /* Brand & shimmer text */
+        .sx-brand-title {
+            font-size: 23px;
+            font-weight: 800;
+            letter-spacing: 1.4px;
+            text-transform: uppercase;
+            background: linear-gradient(90deg, #ffffff 0%, #ff85c0 38%, #c4b5fd 68%, #ffffff 100%);
+            background-size: 220% auto;
+            -webkit-background-clip: text;
+            background-clip: text;
+            -webkit-text-fill-color: transparent;
+            animation: sxTextShimmer 2.5s linear infinite;
+            margin-bottom: 7px;
+            max-width: 100%;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .sx-tagline {
+            font-size: 12.5px;
+            color: rgba(255, 255, 255, 0.68);
+            font-weight: 500;
+            margin-bottom: 22px;
+            min-height: 18px;
+            letter-spacing: 0.2px;
+        }
+
+        /* Equalizer wave bars */
+        .sx-eq-bars {
+            display: flex;
+            align-items: flex-end;
+            justify-content: center;
+            gap: 4px;
+            height: 18px;
+            margin-bottom: 14px;
+        }
+        .sx-eq-bars span {
+            width: 3.5px;
+            border-radius: 4px;
+            background: linear-gradient(180deg, #ff4da6, #8b5cf6);
+            animation: sxEqBounce 0.85s ease-in-out infinite alternate;
+        }
+        .sx-eq-bars span:nth-child(1) { height: 7px; animation-delay: 0.0s; }
+        .sx-eq-bars span:nth-child(2) { height: 15px; animation-delay: 0.14s; }
+        .sx-eq-bars span:nth-child(3) { height: 18px; animation-delay: 0.28s; }
+        .sx-eq-bars span:nth-child(4) { height: 12px; animation-delay: 0.42s; }
+        .sx-eq-bars span:nth-child(5) { height: 8px; animation-delay: 0.20s; }
+
+        /* Liquid neon progress bar */
+        .sx-prog-box {
+            width: 230px;
+            max-width: 86vw;
+        }
+        .sx-prog-track {
+            width: 100%;
+            height: 6px;
+            background: rgba(255, 255, 255, 0.08);
+            border-radius: 99px;
+            overflow: hidden;
+            position: relative;
+            box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.05);
+        }
+        .sx-prog-fill {
+            height: 100%;
+            width: 8%;
+            border-radius: 99px;
+            background: linear-gradient(90deg, #e91e8c, #a855f7, #22d3ee);
+            box-shadow: 0 0 14px rgba(233, 30, 140, 0.75);
+            position: relative;
+            transition: width 0.16s ease-out;
+        }
+        .sx-prog-fill::after {
+            content: '';
+            position: absolute;
+            right: 0;
+            top: 0;
+            bottom: 0;
+            width: 18px;
+            background: linear-gradient(90deg, transparent, #ffffff);
+            border-radius: 99px;
+            opacity: 0.85;
+        }
+        .sx-prog-meta {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-top: 8px;
+            font-size: 11px;
+            color: rgba(255, 255, 255, 0.5);
+            font-weight: 600;
+        }
+        .sx-prog-pct {
+            color: #ff6bb5;
+            font-variant-numeric: tabular-nums;
+            font-weight: 700;
+        }
+
+        /* Deep-linked target card spotlight glow upon reveal */
+        .card.sx-target-spotlight {
+            animation: sxCardSpotlight 1.8s ease-out 1;
+        }
+        @keyframes sxCardSpotlight {
+            0%   { box-shadow: 0 0 0 2px #e91e8c, 0 0 28px rgba(233, 30, 140, 0.48); background: rgba(233, 30, 140, 0.08); }
+            100% { box-shadow: none; background: transparent; }
+        }
+
+        @keyframes sxSpinCW { to { transform: rotate(360deg); } }
+        @keyframes sxSpinCCW { to { transform: rotate(-360deg); } }
+        @keyframes sxCoreBreathe {
+            0%, 100% { transform: scale(1) translateY(0); }
+            50%      { transform: scale(1.06) translateY(-3px); }
+        }
+        @keyframes sxRippleOut {
+            0%   { transform: scale(0.95); opacity: 0.75; }
+            100% { transform: scale(1.75); opacity: 0; }
+        }
+        @keyframes sxShineSweep {
+            0%   { left: -80%; }
+            55%, 100% { left: 145%; }
+        }
+        @keyframes sxTextShimmer {
+            to { background-position: 220% center; }
+        }
+        @keyframes sxEqBounce {
+            0%   { transform: scaleY(0.35); opacity: 0.65; }
+            100% { transform: scaleY(1.1); opacity: 1; }
+        }
+        @keyframes sxOrbFloat1 {
+            0%   { transform: translate(0, 0) scale(1); }
+            100% { transform: translate(35px, 40px) scale(1.15); }
+        }
+        @keyframes sxOrbFloat2 {
+            0%   { transform: translate(0, 0) scale(1); }
+            100% { transform: translate(-35px, -35px) scale(1.12); }
+        }
+        @keyframes sxCenterPulse {
+            0%, 100% { opacity: 0.25; transform: translate(-50%, -50%) scale(0.92); }
+            50%      { opacity: 0.5; transform: translate(-50%, -50%) scale(1.12); }
+        }
     </style>
 </head>
-<body oncontextmenu="return false;" ondragstart="return false;" ondrop="return false;">
+<body class="sx-launching" oncontextmenu="return false;" ondragstart="return false;" ondrop="return false;">
+
+<!-- ─── FULL-SCREEN LAUNCH ANIMATION OVERLAY ─── -->
+<div id="sx-launch-splash" class="sx-launch-splash" aria-label="Loading Video Portal">
+    <div class="sx-orb sx-orb-1"></div>
+    <div class="sx-orb sx-orb-2"></div>
+    <div class="sx-orb sx-orb-3"></div>
+    <div class="sx-grid-bg"></div>
+
+    <div class="sx-stage">
+        <div class="sx-emblem-wrap">
+            <div class="sx-ripple"></div>
+            <div class="sx-ripple r2"></div>
+            <div class="sx-orbit-outer"></div>
+            <div class="sx-orbit-inner"></div>
+            <div class="sx-prism-core">
+                <svg class="sx-play-svg" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M6.5 4.8C6.5 3.7 7.7 3.03 8.64 3.6L20.14 10.6C21.04 11.15 21.04 12.45 20.14 13L8.64 20C7.7 20.57 6.5 19.9 6.5 18.8V4.8Z" fill="#FFFFFF"/>
+                </svg>
+            </div>
+        </div>
+
+        <div class="sx-brand-title" id="sx-splash-brand">STREAMX PORTAL</div>
+        <div class="sx-tagline" id="sx-splash-status">প্রিমিয়াম ভিডিও লোড হচ্ছে...</div>
+
+        <div class="sx-eq-bars" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span>
+        </div>
+
+        <div class="sx-prog-box">
+            <div class="sx-prog-track">
+                <div class="sx-prog-fill" id="sx-splash-fill"></div>
+            </div>
+            <div class="sx-prog-meta">
+                <span id="sx-splash-step">থাম্বনেইল প্রস্তুত হচ্ছে</span>
+                <span class="sx-prog-pct" id="sx-splash-pct">8%</span>
+            </div>
+        </div>
+    </div>
+</div>
 
 <!-- ─── HEADER ─── -->
 <header>
@@ -1780,10 +2128,15 @@
         setTimeout(() => { toast.classList.remove('show'); setTimeout(() => toast.remove(), 350); }, 3000);
     }
 
+    let _sxSettingsReady = false;
     db.ref('settings').on('value', (snap) => {
+        _sxSettingsReady = true;
         const raw = snap.val();
         const data = (raw && typeof raw === 'object') ? raw : {};
-        document.getElementById('site-name').innerText = data.siteName || "VIDEO CALL LINKS";
+        const sName = data.siteName || "VIDEO CALL LINKS";
+        document.getElementById('site-name').innerText = sName;
+        const splashBrandEl = document.getElementById('sx-splash-brand');
+        if (splashBrandEl && data.siteName) splashBrandEl.textContent = String(data.siteName);
         tgAppUrl = data.tgAppUrl || "";
         tutorialUrl = data.tutorialUrl || "";
         repeatAdDelay = parseInt(data.repeatAdDelay, 10) || 0;
@@ -1978,11 +2331,12 @@
 
     let targetVideoId = new URLSearchParams(window.location.search).get('v') || window.Telegram?.WebApp?.initDataUnsafe?.start_param;
     let isDeepLinkVideo = false;
+    let _sxPendingDlUnprotectKey = '';
     if (targetVideoId && targetVideoId.startsWith('dl_unprotect_')) {
         let unprotectKey = targetVideoId.replace('dl_unprotect_', '');
         // শুধু অক্ষর-সংখ্যা অনুমোদিত (DOM XSS ফিক্স) — সার্ভারের _KEY_RE-র সাথে মিল রাখা
         if (/^[A-Za-z0-9]{1,32}$/.test(unprotectKey)) {
-            setTimeout(() => showDownloadUnlockModal(unprotectKey), 600);
+            _sxPendingDlUnprotectKey = unprotectKey;
         }
     } else if (targetVideoId && targetVideoId.startsWith('ref_')) {
         // রেফারেল স্টার্ট প্যারামিটার (startapp=ref_<user_id>) ভিডিও আইডি নয়; সার্ভার initData থেকে যাচাই করবে
@@ -2316,8 +2670,9 @@
 
             let cardEl = document.getElementById('card-' + id);
             let isNewCard = false;
+            const shouldEagerLoad = (idx < 4) || (isDeepLinkVideo && id === targetVideoId);
             if (!cardEl) {
-                cardEl = createVideoCardElement(id, v, idx < 3);
+                cardEl = createVideoCardElement(id, v, shouldEagerLoad);
                 isNewCard = true;
             } else {
                 updateVideoCardInPlace(id, v, cardEl);
@@ -2335,23 +2690,25 @@
         loadedCount = renderItems.length;
         applyFeedVisibility();
 
-        if (isDeepLinkVideo && targetVideoId && !scrolledToTarget) {
+        if (isDeepLinkVideo && targetVideoId && !scrolledToTarget && _sxSplashDone) {
             const targetEl = document.getElementById('card-' + targetVideoId);
             if (targetEl) {
                 scrolledToTarget = true;
                 setTimeout(() => {
                     const el = document.getElementById('card-' + targetVideoId);
                     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                }, 400);
+                }, 300);
             }
         }
     }
 
+    let _sxPinnedSettled = false;
     function ensurePinnedTargetSubscription() {
         if (!isDeepLinkVideo || !targetVideoId || pinnedTargetSubscribed) return;
         pinnedTargetSubscribed = true;
         pinnedTargetRef = db.ref('videos/' + targetVideoId);
         pinnedTargetRef.on('value', (snap) => {
+            _sxPinnedSettled = true;
             const val = snap.val();
             if (snap.exists() && val && typeof val === 'object') {
                 pinnedTargetData = val;
@@ -2359,7 +2716,10 @@
                 pinnedTargetData = null;
             }
             reconcileFeed(lastFeedItems);
-        }, err => console.error("Deep-link video fetch error:", err));
+        }, err => {
+            _sxPinnedSettled = true;
+            console.error("Deep-link video fetch error:", err);
+        });
     }
 
     function resetLoadMoreButton() {
@@ -2408,6 +2768,7 @@
             loadingMoreFeed = false;
             resetLoadMoreButton();
             console.error("Videos load error:", err);
+            initialFeedLoaded = true;
             if (loadedCount === 0) {
                 list.innerHTML = '<div class="empty-state"><i class="fa-solid fa-triangle-exclamation"></i> ভিডিও লোড করা যায়নি। পুনরায় চেষ্টা করুন।</div>';
             }
@@ -2431,6 +2792,164 @@
         subscribeFeed();
     }
 
+    // ─── Full-Screen Launch Splash & Pre-Decode Readiness Controller ───
+    let _sxSplashDone = false;
+    (function initSxLaunchController() {
+        const splashEl = document.getElementById('sx-launch-splash');
+        const fillEl   = document.getElementById('sx-splash-fill');
+        const pctEl    = document.getElementById('sx-splash-pct');
+        const statusEl = document.getElementById('sx-splash-status');
+        const stepEl   = document.getElementById('sx-splash-step');
+
+        try { window.Telegram?.WebApp?.ready?.(); } catch (e) {}
+
+        if (!splashEl) {
+            _sxSplashDone = true;
+            document.body.classList.remove('sx-launching');
+            if (_sxPendingDlUnprotectKey) setTimeout(() => showDownloadUnlockModal(_sxPendingDlUnprotectKey), 150);
+            return;
+        }
+
+        const startTs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+        const isQuickDl = Boolean(_sxPendingDlUnprotectKey);
+        const MIN_MS = isQuickDl ? 850 : 1380;
+        const MAX_MS = isQuickDl ? 1150 : 2850;
+        const decodedImgs = (typeof WeakSet !== 'undefined') ? new WeakSet() : null;
+        const decodeRequested = (typeof WeakSet !== 'undefined') ? new WeakSet() : null;
+        let displayPct = 8;
+
+        function nowElapsed() {
+            const cur = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+            return Math.max(0, cur - startTs);
+        }
+
+        function getPriorityCards() {
+            const out = [];
+            if (isDeepLinkVideo && targetVideoId) {
+                const tCard = document.getElementById('card-' + targetVideoId);
+                if (tCard) out.push(tCard);
+            }
+            const cards = list ? list.querySelectorAll('.card') : [];
+            for (let i = 0; i < cards.length && out.length < 3; i++) {
+                if (cards[i].style.display !== 'none' && out.indexOf(cards[i]) === -1) {
+                    out.push(cards[i]);
+                }
+            }
+            return out;
+        }
+
+        function checkPriorityImagesReady() {
+            const pCards = getPriorityCards();
+            if (pCards.length === 0) return { ready: loadedCount === 0 && initialFeedLoaded, ratio: 0 };
+            let totalImgs = 0;
+            let readyImgs = 0;
+            pCards.forEach(card => {
+                const imgs = card.querySelectorAll('img');
+                imgs.forEach(img => {
+                    totalImgs++;
+                    const step = parseInt(img.getAttribute('data-fallback-step') || '0', 10) || 0;
+                    if (step >= 3) {
+                        readyImgs++;
+                        return;
+                    }
+                    if (img.complete && img.naturalWidth > 0) {
+                        if (!decodedImgs) {
+                            readyImgs++;
+                            return;
+                        }
+                        if (decodedImgs.has(img)) {
+                            readyImgs++;
+                            return;
+                        }
+                        if (decodeRequested && !decodeRequested.has(img)) {
+                            decodeRequested.add(img);
+                            if (typeof img.decode === 'function') {
+                                img.decode().then(() => decodedImgs.add(img)).catch(() => decodedImgs.add(img));
+                            } else {
+                                decodedImgs.add(img);
+                            }
+                        }
+                    }
+                });
+            });
+            if (totalImgs === 0) return { ready: true, ratio: 1 };
+            return { ready: readyImgs >= totalImgs, ratio: readyImgs / totalImgs };
+        }
+
+        function finishSplash() {
+            if (_sxSplashDone) return;
+            _sxSplashDone = true;
+
+            if (fillEl) fillEl.style.width = '100%';
+            if (pctEl) pctEl.textContent = '100%';
+            if (statusEl) statusEl.textContent = 'সব প্রস্তুত! স্বাগতম ✨';
+            if (stepEl) stepEl.textContent = 'রেডি';
+
+            // পর্দা সরার আগেই টার্গেট ভিডিও কার্ডটি মাঝখানে বসিয়ে হাইলাইট করা
+            if (isDeepLinkVideo && targetVideoId && !scrolledToTarget) {
+                const targetEl = document.getElementById('card-' + targetVideoId);
+                if (targetEl) {
+                    scrolledToTarget = true;
+                    try { targetEl.scrollIntoView({ behavior: 'auto', block: 'center' }); }
+                    catch (e) { targetEl.scrollIntoView(); }
+                    targetEl.classList.add('sx-target-spotlight');
+                }
+            }
+
+            try { window.Telegram?.WebApp?.HapticFeedback?.impactOccurred?.('light'); } catch (e) {}
+
+            setTimeout(() => {
+                document.body.classList.remove('sx-launching');
+                splashEl.classList.add('sx-splash-exit');
+                if (_sxPendingDlUnprotectKey) {
+                    setTimeout(() => showDownloadUnlockModal(_sxPendingDlUnprotectKey), 180);
+                }
+                setTimeout(() => {
+                    if (splashEl && splashEl.parentNode) splashEl.parentNode.removeChild(splashEl);
+                }, 580);
+            }, 130);
+        }
+
+        function tick() {
+            if (_sxSplashDone) return;
+            const elapsed = nowElapsed();
+            const deepLinkReady = !isDeepLinkVideo || Boolean(document.getElementById('card-' + targetVideoId)) || _sxPinnedSettled;
+            const imgStatus = initialFeedLoaded ? checkPriorityImagesReady() : { ready: false, ratio: 0 };
+
+            // বাস্তব লোডিং অগ্রগতি অনুযায়ী প্রগ্রেস বার স্মুথভাবে এগোনো
+            let targetPct = 14 + Math.min(24, (elapsed / MAX_MS) * 30);
+            if (_sxSettingsReady) targetPct = Math.max(targetPct, 34);
+            if (initialFeedLoaded) {
+                targetPct = Math.max(targetPct, 60 + Math.round(imgStatus.ratio * 34));
+                if (statusEl) statusEl.textContent = 'থাম্বনেইল ও ক্যাপশন সাজানো হচ্ছে...';
+                if (stepEl) stepEl.textContent = imgStatus.ready ? 'অলমোস্ট রেডি' : 'এইচডি থাম্বনেইল লোডিং';
+            }
+            targetPct = Math.min(95, targetPct);
+            if (targetPct > displayPct) {
+                displayPct += Math.max(0.9, (targetPct - displayPct) * 0.22);
+            }
+            const shown = Math.min(95, Math.round(displayPct));
+            if (fillEl) fillEl.style.width = shown + '%';
+            if (pctEl) pctEl.textContent = shown + '%';
+
+            const allContentReady = isQuickDl
+                ? (elapsed >= MIN_MS)
+                : (initialFeedLoaded && deepLinkReady && imgStatus.ready);
+
+            if ((elapsed >= MIN_MS && allContentReady) || elapsed >= MAX_MS) {
+                finishSplash();
+                return;
+            }
+            requestAnimationFrame(tick);
+        }
+
+        requestAnimationFrame(tick);
+    })();
+
+    // প্যারালালে ডিপ-লিংক ভিডিও ও ফিড একসাথে লোড শুরু (যাতে অ্যানিমেশন চলাকালীনই দুটো রেডি হয়ে যায়)
+    if (isDeepLinkVideo && targetVideoId) {
+        ensurePinnedTargetSubscription();
+    }
     subscribeFeed();
 
     // Idle Timer
