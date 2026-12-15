@@ -503,7 +503,7 @@ def resolve_channel_tutorial(ch, cat, num, user=None):
         
     return ""
 
-def _post_to_category(cat_id, mtype, mid, user, d_link, s_link):
+def _post_to_category(cat_id, mtype, mid, user, d_link, s_link, is_scheduled=False):
     if cat_id == "__all_preview__":   # "সব চ্যানেল" প্রিভিউয়ের জন্য ভার্চুয়াল ক্যাটাগরি
         cat = {"name": "All", "channels": [
             {"name": c.get("name", "?"), "channel_id": c.get("channel_id", ""), "type": c.get("type", "ad"),
@@ -522,6 +522,7 @@ def _post_to_category(cat_id, mtype, mid, user, d_link, s_link):
     ph_t = f"{ph}\n\n" if ph else ""
     pf_t = f"\n\n{pf}" if pf else ""
     protect = bool(get_setting("protect_content", 0))
+    silent = bool(get_setting("schedule_silent_mode" if is_scheduled else "direct_silent_mode", 0))
     rpt = max(1, min(user.get("link_repeat_count", 1), 5))
 
     file_count = _get_file_count_from_link(d_link)
@@ -581,7 +582,7 @@ def _post_to_category(cat_id, mtype, mid, user, d_link, s_link):
             markup = _build_post_markup(user, s_link, clean_cap, is_premium=False, ch=merged_ctx)
 
         try:
-            _send_media(target_chat_id, mtype, mid, caption, markup, protect if ch_type!="log" else False, track=(ch_type!="log"))
+            _send_media(target_chat_id, mtype, mid, caption, markup, protect if ch_type!="log" else False, track=(ch_type!="log"), disable_notification=silent)
             count += 1
         except Exception as e:
             logger.error(f"Category post failed for [{cat.get('name')} / {ch.get('name')} ({target_chat_id})]: {e}")
@@ -628,13 +629,16 @@ def _scheduled_post_worker():
                     user["pending_web_post_link"] = item.get("web_post_link", "")
                     user["pending_web_ads"] = item.get("web_ads", 1)
 
+                    sched_silent = bool(get_setting("schedule_silent_mode", 0))
+                    silent_note = "\n🔕 সাইলেন্ট মোড: চালু" if sched_silent else ""
+
                     if cat_id:
                         cat = get_category(cat_id)
                         if not user.get("pending_web_post_link"):
                             user["pending_web_post_link"] = create_web_video_entry(user, cat.get("name", "Others") if cat else "Others", persist_to_user=False)
-                        count = _post_to_category(cat_id, mtype, mid_, user, d_link, s_link)
+                        count = _post_to_category(cat_id, mtype, mid_, user, d_link, s_link, is_scheduled=True)
                         cat_name = _html.escape(str(cat['name'])) if cat else "Unknown"
-                        try: bot.send_message(admin_id, f"⏰ <b>সিডিউল পোস্ট সম্পন্ন!</b>\n📂 ক্যাটাগরি: <b>{cat_name}</b>\n📤 {count}টি চ্যানেলে পোস্ট হয়েছে।")
+                        try: bot.send_message(admin_id, f"⏰ <b>সিডিউল পোস্ট সম্পন্ন!</b>\n📂 ক্যাটাগরি: <b>{cat_name}</b>\n📤 {count}টি চ্যানেলে পোস্ট হয়েছে।{silent_note}")
                         except: pass
                     else:
                         if not user.get("pending_web_post_link"):
@@ -660,12 +664,12 @@ def _scheduled_post_worker():
                         _set_post_ctx(user, d_link)
                         count = 0
                         for ch in auto_channels_col.find({"type":"ad","status":"on"}):
-                            try: _send_media(ch['channel_id'], mtype, mid_, ad_cap, ad_mk, protect); count+=1
+                            try: _send_media(ch['channel_id'], mtype, mid_, ad_cap, ad_mk, protect, disable_notification=sched_silent); count+=1
                             except: pass
                         for ch in auto_channels_col.find({"type":"premium","status":"on"}):
-                            try: _send_media(ch['channel_id'], mtype, mid_, pr_cap, pr_mk, protect); count+=1
+                            try: _send_media(ch['channel_id'], mtype, mid_, pr_cap, pr_mk, protect, disable_notification=sched_silent); count+=1
                             except: pass
-                        try: bot.send_message(admin_id, f"⏰ <b>সিডিউল পোস্ট সম্পন্ন!</b>\n📤 {count}টি চ্যানেলে পোস্ট হয়েছে।")
+                        try: bot.send_message(admin_id, f"⏰ <b>সিডিউল পোস্ট সম্পন্ন!</b>\n📤 {count}টি চ্যানেলে পোস্ট হয়েছে।{silent_note}")
                         except: pass
 
                     scheduled_col.update_one(
@@ -958,8 +962,7 @@ def _build_post_markup(user, dl_link, share_text, is_premium=False, ch=None):
 # ══════════════════════════════════════════════════
 #  পোস্ট অপশন
 # ══════════════════════════════════════════════════
-def _ask_post_options(chat_id, user, mtype, mid):
-    update_user(chat_id, {"temp_media_id": mid, "temp_media_type": mtype, "step":"wait_post_options"})
+def _build_post_options_markup(user):
     cats = get_categories()
     m = _mk()
     if cats:
@@ -972,7 +975,16 @@ def _ask_post_options(chat_id, user, mtype, mid):
     # অ্যাড সংখ্যা সেট করার বাটন (নতুন)
     m.add(_btn(f"🔢 অ্যাড সংখ্যা: {user.get('pending_web_ads', 1)}টি", "set_ads_count"))
     
+    # ডিরেক্ট পোস্ট সাইলেন্ট মোড টগল
+    d_silent = get_setting("direct_silent_mode", 0)
+    m.add(_btn(f"🔕 ডিরেক্ট পোস্ট সাইলেন্ট মোড: {_ico(d_silent)}", "toggle_direct_silent_post"))
+    
     m.add(_btn("⏰ সিডিউল করুন","ask_schedule"))
+    return m
+
+def _ask_post_options(chat_id, user, mtype, mid):
+    update_user(chat_id, {"temp_media_id": mid, "temp_media_type": mtype, "step":"wait_post_options"})
+    m = _build_post_options_markup(user)
     bot.send_message(chat_id,
         "📂 <b>পোস্ট অপশন সিলেক্ট করুন</b>\n\nকোন ক্যাটাগরিতে পোস্ট করবেন?\nঅথবা সিডিউল করতে ⏰ বাটনে চাপুন।",
         reply_markup=m
@@ -1093,7 +1105,7 @@ def _reenable_channel(ch_id):
         logger.warning(f"re-enable channel error: {e}")
     return n
 
-def _send_media(ch_id, mtype, mid, caption, markup, protect=False, track=True):
+def _send_media(ch_id, mtype, mid, caption, markup, protect=False, track=True, disable_notification=False):
     ctx = getattr(_post_ctx, "data", None) or {}
     pv = ctx.get("preview_to")
     if pv:   # প্রিভিউ মোড: শুধু এডমিনকে একবার দেখাও, চ্যানেলে পাঠাও না
@@ -1101,6 +1113,8 @@ def _send_media(ch_id, mtype, mid, caption, markup, protect=False, track=True):
         ctx["previewed"] = True
         ch_id = pv
     kw = {"caption": caption, "reply_markup": markup, "protect_content": False}
+    if disable_notification and not pv:
+        kw["disable_notification"] = True
     try:
         if mtype == 'photo': msg = bot.send_photo(ch_id, mid, **kw)
         elif mtype == 'video': msg = bot.send_video(ch_id, mid, **kw)
@@ -1131,17 +1145,19 @@ def execute_channel_post(chat_id, user, mtype, mid, scheduled_at=None):
         cat = get_category(user.get("pending_category","")) if user.get("pending_category") else None
         cat_name = f"📂 {_html.escape(str(cat['name']))}" if cat else "🌐 সব চ্যানেল"
         time_txt = "অনির্ধারিত (প্যানেল থেকে সেট করুন)" if is_draft else scheduled_at[:16].replace('T',' ')
-        bot.send_message(chat_id, f"⏰ <b>সিডিউল পোস্ট সেভ হয়েছে!</b>\n📅 সময়: <b>{time_txt}</b>\n📌 ক্যাটাগরি: {cat_name}\n🆔 ID: <code>{sched_id}</code>\n\n💡 <i>নির্ধারিত সময়ে পোস্ট হওয়ার সময় স্বয়ংক্রিয়ভাবে ওয়েবসাইট ও ওয়েব বটে ভিডিওটি যোগ হবে।</i>")
+        sched_silent = bool(get_setting("schedule_silent_mode", 0))
+        bot.send_message(chat_id, f"⏰ <b>সিডিউল পোস্ট সেভ হয়েছে!</b>\n📅 সময়: <b>{time_txt}</b>\n📌 ক্যাটাগরি: {cat_name}\n🔕 সাইলেন্ট মোড: {_ico(sched_silent)}\n🆔 ID: <code>{sched_id}</code>\n\n💡 <i>নির্ধারিত সময়ে পোস্ট হওয়ার সময় স্বয়ংক্রিয়ভাবে ওয়েবসাইট ও ওয়েব বটে ভিডিওটি যোগ হবে।</i>")
         update_user(chat_id, {"step":"none","pending_link":"","pending_short_link":"","pending_category":"","pending_schedule":"","temp_media_id":"","temp_media_type":"","pending_thumb_url":"","pending_web_title":"","pending_web_video_id":"","pending_web_post_link":""})
         return
 
     cat_id = user.get("pending_category","")
     if cat_id:
         cat = get_category(cat_id)
-        count = _post_to_category(cat_id, mtype, mid, user, d_link, s_link)
+        count = _post_to_category(cat_id, mtype, mid, user, d_link, s_link, is_scheduled=False)
         protect = bool(get_setting("protect_content", 0))
+        direct_silent = bool(get_setting("direct_silent_mode", 0))
         _inc_stat("uploads")
-        bot.send_message(chat_id, f"✅ <b>পোস্ট সম্পন্ন!</b>\n📂 ক্যাটাগরি: <b>{_html.escape(str(cat['name'])) if cat else 'Unknown'}</b>\n📤 <b>{count}</b>টি চ্যানেলে পোস্ট হয়েছে।\n🔒 Protect: {_ico(protect)} | 🔗 LF: {_ico(user.get('link_filter'))} | 📝 TF: {_ico(user.get('text_filter'))}")
+        bot.send_message(chat_id, f"✅ <b>পোস্ট সম্পন্ন!</b>\n📂 ক্যাটাগরি: <b>{_html.escape(str(cat['name'])) if cat else 'Unknown'}</b>\n📤 <b>{count}</b>টি চ্যানেলে পোস্ট হয়েছে।\n🔒 Protect: {_ico(protect)} | 🔕 Silent: {_ico(direct_silent)} | 🔗 LF: {_ico(user.get('link_filter'))} | 📝 TF: {_ico(user.get('text_filter'))}")
         update_user(chat_id, {"step":"none","pending_link":"","pending_short_link":"","pending_category":"","temp_media_id":"","temp_media_type":"","pending_thumb_url":"","pending_web_title":"","pending_web_video_id":"","pending_web_post_link":""})
         return
 
@@ -1157,13 +1173,14 @@ def execute_channel_post(chat_id, user, mtype, mid, scheduled_at=None):
 
     _do_post_all_channels(chat_id, user, mtype, mid, d_link, s_link)
 
-def _do_post_all_channels(chat_id, user, mtype, mid, d_link, s_link, reset_state=True):
+def _do_post_all_channels(chat_id, user, mtype, mid, d_link, s_link, reset_state=True, is_scheduled=False):
     _set_post_ctx(user, d_link)
     ph = apply_filters(user.get('post_header',''), chat_id)
     pf = apply_filters(user.get('post_footer',''), chat_id)
     ph_t = f"{ph}\n\n" if ph else ""
     pf_t = f"\n\n{pf}" if pf else ""
     protect = bool(get_setting("protect_content", 0))
+    silent = bool(get_setting("schedule_silent_mode" if is_scheduled else "direct_silent_mode", 0))
     rpt = max(1, min(user.get("link_repeat_count", 1), 5))
 
     file_count = _get_file_count_from_link(d_link)
@@ -1191,14 +1208,14 @@ def _do_post_all_channels(chat_id, user, mtype, mid, d_link, s_link, reset_state
             pr_share = clean_html(prem_caption)
             prem_markup = _build_post_markup(user, d_link, pr_share, is_premium=True, ch=ch_ctx)
             try:
-                _send_media(ch['channel_id'], mtype, mid, prem_caption, prem_markup, protect)
+                _send_media(ch['channel_id'], mtype, mid, prem_caption, prem_markup, protect, disable_notification=silent)
                 post_count += 1
             except Exception as e:
                 logger.warning(f"Premium post {ch.get('name')}: {e}")
         elif ch_type == "log":
             try:
                 log_cap = f"💾 <b>Backup</b> | 📅 {datetime.now().strftime('%Y-%m-%d %H:%M')}"
-                _send_media(ch['channel_id'], mtype, mid, log_cap, None, False, track=False)
+                _send_media(ch['channel_id'], mtype, mid, log_cap, None, False, track=False, disable_notification=silent)
             except Exception as e:
                 logger.warning(f"Log post: {e}")
         else:  # ad
@@ -1207,14 +1224,14 @@ def _do_post_all_channels(chat_id, user, mtype, mid, d_link, s_link, reset_state
             ad_share = clean_html(ad_caption) + f"\n\n{L['dl_share_prefix']}\n{dl_share_link}"
             ad_markup = _build_post_markup(user, s_link, ad_share, is_premium=False, ch=ch_ctx)
             try:
-                _send_media(ch['channel_id'], mtype, mid, ad_caption, ad_markup, protect)
+                _send_media(ch['channel_id'], mtype, mid, ad_caption, ad_markup, protect, disable_notification=silent)
                 post_count += 1
             except Exception as e:
                 logger.warning(f"Ad post {ch.get('name')}: {e}")
 
     _inc_stat("uploads")
     if reset_state:
-        bot.send_message(chat_id, f"✅ <b>পোস্ট সম্পন্ন!</b>\n📤 <b>{post_count}</b>টি চ্যানেলে পোস্ট হয়েছে।\n🔒 Protect: {_ico(protect)} | 🔗 LF: {_ico(user.get('link_filter'))} | 📝 TF: {_ico(user.get('text_filter'))}")
+        bot.send_message(chat_id, f"✅ <b>পোস্ট সম্পন্ন!</b>\n📤 <b>{post_count}</b>টি চ্যানেলে পোস্ট হয়েছে।\n🔒 Protect: {_ico(protect)} | 🔕 Silent: {_ico(silent)} | 🔗 LF: {_ico(user.get('link_filter'))} | 📝 TF: {_ico(user.get('text_filter'))}")
         update_user(chat_id, {"step":"none","pending_link":"","pending_short_link":"","pending_category":"","temp_media_id":"","temp_media_type":"","post_header":"","post_footer":"","pending_thumb_url":"","pending_web_title":"","pending_web_video_id":"","pending_web_post_link":""})
     return post_count
 
@@ -1435,10 +1452,11 @@ def _tp_is_parse_error(e):
     return "parse entities" in str(e).lower() or "can't parse" in str(e).lower()
 
 
-def _tp_send(target, text, mtype, mid):
+def _tp_send(target, text, mtype, mid, disable_notification=False):
     """একটি চ্যানেলে Temp Post পাঠায়। সফল হলে পাঠানো সব message_id-র লিস্ট ফেরত দেয়।"""
     text = text or ""
     ids = []
+    extra = {"disable_notification": True} if disable_notification else {}
 
     def attempt(fn, *a, **k):
         try:
@@ -1454,13 +1472,13 @@ def _tp_send(target, text, mtype, mid):
     if mid and mtype in ("photo", "video", "document", "audio"):
         senders = {"photo": bot.send_photo, "video": bot.send_video, "document": bot.send_document, "audio": bot.send_audio}
         cap = text if 0 < len(text) <= 1024 else None
-        res = attempt(senders[mtype], target, mid, caption=cap)
+        res = attempt(senders[mtype], target, mid, caption=cap, **extra)
         ids.append(res.message_id)
         if text and cap is None:                 # ক্যাপশন ১০২৪ অক্ষরের বেশি → আলাদা মেসেজ
-            res2 = attempt(bot.send_message, target, text=text)
+            res2 = attempt(bot.send_message, target, text=text, **extra)
             ids.append(res2.message_id)
     elif text:
-        res = attempt(bot.send_message, target, text=text)
+        res = attempt(bot.send_message, target, text=text, **extra)
         ids.append(res.message_id)
     return ids
 
@@ -1565,10 +1583,11 @@ def _tp_do_post(cid, user, cat_id):
     delete_at = int(time.time()) + minutes * 60
     summary = ((text or "").replace("\n", " ")[:40]) or {"video": "ভিডিও", "photo": "ছবি", "document": "ফাইল", "audio": "অডিও"}.get(mtype, "পোস্ট")
     ok, fail = [], []
+    tp_silent = bool(get_setting("direct_silent_mode", 0))
     status_msg = bot.send_message(cid, f"⏳ <b>{len(targets)}</b>টি চ্যানেলে পোস্ট হচ্ছে...")
     for name, target in targets:
         try:
-            ids = _tp_send(target, text, mtype, mid)
+            ids = _tp_send(target, text, mtype, mid, disable_notification=tp_silent)
             temp_posts_col.insert_one({
                 "group_id": group_id, "admin_id": str(cid), "chat_id": target, "channel_name": name,
                 "message_ids": ids, "delete_at": delete_at, "status": "active", "attempts": 0,
@@ -1583,6 +1602,8 @@ def _tp_do_post(cid, user, cat_id):
     lines = [f"✅ <b>Temp Post সম্পন্ন!</b>", f"📂 ক্যাটাগরি: <b>{_html.escape(str(cat_name))}</b>",
              f"📤 পোস্ট হয়েছে: <b>{len(ok)}/{len(targets)}</b>টি চ্যানেলে",
              f"🗑 অটো ডিলিট: <b>{_tp_local_time(delete_at)}</b> ({fmt_duration(minutes)} পর)", f"🆔 <code>{group_id}</code>"]
+    if tp_silent:
+        lines.insert(3, "🔕 সাইলেন্ট মোড: চালু")
     if fail:
         lines.append("\n⚠️ <b>ব্যর্থ:</b>\n" + "\n".join(f"• {_html.escape(x)}" for x in fail))
         lines.append("💡 বটকে চ্যানেলে অ্যাডমিন (পোস্ট করার অনুমতিসহ) করুন।")
@@ -2107,8 +2128,10 @@ def _post_preview(call, cid, mid, target):
     m = _mk()
     m.row(_sbtn("✅ কনফার্ম — পোস্ট করুন", f"postgo_{target}", "success"),
           _sbtn("❌ বাতিল", "postprev_cancel", "danger"))
+    d_silent_txt = "চালু 🟢 (নোটিফিকেশন যাবে না)" if get_setting("direct_silent_mode", 0) else "বন্ধ 🔴 (নোটিফিকেশন যাবে)"
     bot.send_message(cid, f"👆 <b>এটাই প্রিভিউ</b> (একটি চ্যানেলের নমুনা)\n"
-                          f"📂 {_html.escape(cat['name']) if cat else '🌐 সব চ্যানেল'} → <b>{n_ch}</b>টি চ্যানেলে যাবে।\n\nকনফার্ম করলে পোস্ট হবে।",
+                          f"📂 {_html.escape(cat['name']) if cat else '🌐 সব চ্যানেল'} → <b>{n_ch}</b>টি চ্যানেলে যাবে।\n"
+                          f"🔕 ডিরেক্ট পোস্ট সাইলেন্ট মোড: {d_silent_txt}\n\nকনফার্ম করলে পোস্ট হবে।",
                      reply_markup=m)
 
 # ══════════════════════════════════════════════════
@@ -2659,6 +2682,45 @@ def _cb_inner(call):
             reply_markup=m
         )
 
+    elif data == "toggle_direct_silent_post":
+        v = toggle_setting("direct_silent_mode")
+        msg = "🔕 ডিরেক্ট পোস্ট সাইলেন্ট মোড চালু!\nএখন ডিরেক্টলি পোস্ট করলে ইউজারদের কাছে নোটিফিকেশন যাবে না।" if v else "🔔 ডিরেক্ট পোস্ট সাইলেন্ট মোড বন্ধ!\nএখন ডিরেক্টলি পোস্ট করলে নোটিফিকেশন যাবে।"
+        bot.answer_callback_query(call.id, msg, show_alert=True)
+        u_cur = get_user(cid)
+        try:
+            bot.edit_message_reply_markup(cid, mid, reply_markup=_build_post_options_markup(u_cur))
+        except Exception:
+            pass
+        return
+
+    elif data == "toggle_sched_silent_ask":
+        v = toggle_setting("schedule_silent_mode")
+        msg = "🔕 শিডিউল পোস্ট সাইলেন্ট মোড চালু!\nশিডিউল করা পোস্ট হলে ইউজারদের কাছে নোটিফিকেশন যাবে না।" if v else "🔔 শিডিউল পোস্ট সাইলেন্ট মোড বন্ধ!\nশিডিউল করা পোস্ট হলে নোটিফিকেশন যাবে।"
+        bot.answer_callback_query(call.id, msg, show_alert=True)
+        call.data = "ask_schedule"; cb(call)
+        return
+
+    elif data == "toggle_sched_silent_menu":
+        v = toggle_setting("schedule_silent_mode")
+        msg = "🔕 শিডিউল পোস্ট সাইলেন্ট মোড চালু!\nশিডিউল করা পোস্ট হলে ইউজারদের কাছে নোটিফিকেশন যাবে না।" if v else "🔔 শিডিউল পোস্ট সাইলেন্ট মোড বন্ধ!\nশিডিউল করা পোস্ট হলে নোটিফিকেশন যাবে।"
+        bot.answer_callback_query(call.id, msg, show_alert=True)
+        call.data = "menu_schedule"; cb(call)
+        return
+
+    elif data == "toggle_direct_silent":
+        v = toggle_setting("direct_silent_mode")
+        msg = "🔕 ডিরেক্ট পোস্ট সাইলেন্ট মোড চালু!\nএখন ডিরেক্টলি পোস্ট করলে ইউজারদের কাছে নোটিফিকেশন যাবে না।" if v else "🔔 ডিরেক্ট পোস্ট সাইলেন্ট মোড বন্ধ!\nএখন ডিরেক্টলি পোস্ট করলে নোটিফিকেশন যাবে।"
+        bot.answer_callback_query(call.id, msg, show_alert=True)
+        call.data = "menu_post_settings"; cb(call)
+        return
+
+    elif data == "toggle_schedule_silent":
+        v = toggle_setting("schedule_silent_mode")
+        msg = "🔕 শিডিউল পোস্ট সাইলেন্ট মোড চালু!\nশিডিউল করা পোস্ট হলে ইউজারদের কাছে নোটিফিকেশন যাবে না।" if v else "🔔 শিডিউল পোস্ট সাইলেন্ট মোড বন্ধ!\nশিডিউল করা পোস্ট হলে নোটিফিকেশন যাবে।"
+        bot.answer_callback_query(call.id, msg, show_alert=True)
+        call.data = "menu_post_settings"; cb(call)
+        return
+
     elif data.startswith("postcat_"):
         user = get_user(cid)
         mtype = user.get("temp_media_type","")
@@ -2671,7 +2733,7 @@ def _cb_inner(call):
             if not user2.get("pending_web_post_link"):
                 user2["pending_web_post_link"] = create_web_video_entry(user2, "Others")
                 user2 = get_user(cid)
-            _do_post_all_channels(cid, user2, mtype, mmid, user2.get("pending_link",""), user2.get("pending_short_link",""))
+            _do_post_all_channels(cid, user2, mtype, mmid, user2.get("pending_link",""), user2.get("pending_short_link",""), is_scheduled=False)
         else:
             cat = get_category(cat_target)
             if cat:
@@ -2680,20 +2742,22 @@ def _cb_inner(call):
                 if not user2.get("pending_web_post_link"):
                     user2["pending_web_post_link"] = create_web_video_entry(user2, cat.get("name", "Others"))
                     user2 = get_user(cid)
-                count = _post_to_category(cat_target, mtype, mmid, user2, user2.get("pending_link",""), user2.get("pending_short_link",""))
+                count = _post_to_category(cat_target, mtype, mmid, user2, user2.get("pending_link",""), user2.get("pending_short_link",""), is_scheduled=False)
                 protect = bool(get_setting("protect_content", 0))
+                direct_silent = bool(get_setting("direct_silent_mode", 0))
                 _inc_stat("uploads")
                 safe_cat_name = _html.escape(str(cat['name']))
                 try:
-                    bot.edit_message_text(f"✅ <b>পোস্ট সম্পন্ন!</b>\n📂 ক্যাটাগরি: <b>{safe_cat_name}</b>\n📤 <b>{count}</b>টি চ্যানেলে পোস্ট হয়েছে।\n🔒 Protect: {_ico(protect)}", cid, mid)
+                    bot.edit_message_text(f"✅ <b>পোস্ট সম্পন্ন!</b>\n📂 ক্যাটাগরি: <b>{safe_cat_name}</b>\n📤 <b>{count}</b>টি চ্যানেলে পোস্ট হয়েছে।\n🔒 Protect: {_ico(protect)} | 🔕 Silent: {_ico(direct_silent)}", cid, mid)
                 except:
-                    bot.send_message(cid, f"✅ <b>পোস্ট সম্পন্ন!</b>\n📂 ক্যাটাগরি: <b>{safe_cat_name}</b>\n📤 <b>{count}</b>টি চ্যানেলে পোস্ট হয়েছে।")
+                    bot.send_message(cid, f"✅ <b>পোস্ট সম্পন্ন!</b>\n📂 ক্যাটাগরি: <b>{safe_cat_name}</b>\n📤 <b>{count}</b>টি চ্যানেলে পোস্ট হয়েছে।\n🔕 Silent: {_ico(direct_silent)}")
                 update_user(cid,{"step":"none","pending_link":"","pending_short_link":"","pending_category":"","temp_media_id":"","temp_media_type":"","post_header":"","post_footer":"","pending_thumb_url":"","pending_web_title":"","pending_web_video_id":"","pending_web_post_link":""})
             else:
                 bot.answer_callback_query(call.id,"⚠️ ক্যাটাগরি পাওয়া যায়নি!", show_alert=True)
 
     elif data == "ask_schedule":
         cats = get_categories()
+        s_silent = get_setting("schedule_silent_mode", 0)
         m = _mk()
         if cats:
             for c in cats:
@@ -2701,9 +2765,12 @@ def _cb_inner(call):
             m.add(_btn("🌐 সব চ্যানেলে সিডিউল করো", "schedcat_all"))
         else:
             m.add(_btn("⏰ সব চ্যানেলে সিডিউল করো", "schedcat_all"))
+        m.add(_btn(f"🔕 শিডিউল পোস্ট সাইলেন্ট মোড: {_ico(s_silent)}", "toggle_sched_silent_ask"))
         m.add(_back("back_to_post_options"))
         bot.edit_message_text(
-            "⏰ <b>সিডিউল পোস্টের জন্য ক্যাটাগরি সিলেক্ট করুন:</b>\n\nকোন ক্যাটাগরিতে সিডিউল পোস্টটি সেভ করতে চান?",
+            f"⏰ <b>সিডিউল পোস্টের জন্য ক্যাটাগরি সিলেক্ট করুন:</b>\n\n"
+            f"🔕 শিডিউল সাইলেন্ট মোড: <b>{'চালু 🟢' if s_silent else 'বন্ধ 🔴'}</b>\n\n"
+            f"কোন ক্যাটাগরিতে সিডিউল পোস্টটি সেভ করতে চান?",
             cid, mid, reply_markup=m
         )
 
@@ -2732,16 +2799,20 @@ def _cb_inner(call):
         unscheduled = [s for s in all_pending if str(s.get("scheduled_at","")).startswith("203") or s.get("time_set") is False]
         timed = [s for s in all_pending if not str(s.get("scheduled_at","")).startswith("203") and s.get("time_set") is not False]
         timed.sort(key=lambda x: x.get("scheduled_at",""))
+        s_silent = get_setting("schedule_silent_mode", 0)
+        silent_status = "চালু 🟢 (নোটিফিকেশন যাবে না)" if s_silent else "বন্ধ 🔴 (নোটিফিকেশন যাবে)"
 
         txt = (
             f"⏰ <b>সিডিউল পোস্ট ম্যানেজমেন্ট</b>\n"
             f"{'─'*26}\n"
             f"⏳ <b>টাইম সেট বাকি (ড্রাফট কিউ):</b> <b>{len(unscheduled)}</b>টি\n"
             f"⏰ <b>টাইম সেট করা (রেডি সিডিউল):</b> <b>{len(timed)}</b>টি\n"
+            f"🔕 <b>শিডিউল সাইলেন্ট মোড:</b> {silent_status}\n"
             f"{'─'*26}\n"
-            f"💡 <i>বট থেকে সিডিউল করা নতুন পোস্টগুলো 'টাইম সেট বাকি' কিউতে থাকে। সহজে সময় সেট করতে নিচের বাটনে ক্লিক করুন।</i>"
+            f"💡 <i>শিডিউল সাইলেন্ট মোড চালু থাকলে অটো-সিডিউল করা পোস্ট চ্যানেলে নোটিফিকেশন ছাড়াই পোস্ট হবে।</i>"
         )
         m = _mk()
+        m.add(_btn(f"🔕 শিডিউল পোস্ট সাইলেন্ট মোড: {_ico(s_silent)}", "toggle_sched_silent_menu"))
         m.add(_btn(f"⏳ টাইম সেট বাকি ড্রাফট ({len(unscheduled)}টি)", "schedlist_unscheduled"))
         m.add(_btn(f"⏰ টাইম সেট করা পোস্ট ({len(timed)}টি)", "schedlist_timed"))
         m.add(_back("main_menu"))
@@ -2832,11 +2903,11 @@ def _cb_inner(call):
                 cat = get_category(cat_id)
                 if not user.get("pending_web_post_link"):
                     user["pending_web_post_link"] = create_web_video_entry(user, cat.get("name", "Others") if cat else "Others", persist_to_user=False)
-                count = _post_to_category(cat_id, mtype, mid_, user, d_link, s_link)
+                count = _post_to_category(cat_id, mtype, mid_, user, d_link, s_link, is_scheduled=True)
             else:
                 if not user.get("pending_web_post_link"):
                     user["pending_web_post_link"] = create_web_video_entry(user, "Others", persist_to_user=False)
-                count = _do_post_all_channels(admin_id, user, mtype, mid_, d_link, s_link, reset_state=False)
+                count = _do_post_all_channels(admin_id, user, mtype, mid_, d_link, s_link, reset_state=False, is_scheduled=True)
 
             scheduled_col.update_one(
                 {"sched_id": sid},
@@ -3270,6 +3341,8 @@ def _cb_inner(call):
         st = u.get("saved_title","") or "—"
         lf = _ico(u.get("link_filter",0))
         tf = _ico(u.get("text_filter",0))
+        ds = get_setting("direct_silent_mode", 0)
+        ss = get_setting("schedule_silent_mode", 0)
         m = _mk()
         m.row(_btn("✏️ Header সেট",  "set_post_header"), _btn("🗑️ Header মুছুন","del_post_header"))
         m.row(_btn("✏️ Footer সেট",  "set_post_footer"), _btn("🗑️ Footer মুছুন","del_post_footer"))
@@ -3277,10 +3350,21 @@ def _cb_inner(call):
         m.add(_btn("─────────────────────────", "noop"))
         m.row(_btn(f"🔗 লিংক ফিল্টার {lf}",  "toggle_link_filter"), _btn(f"📝 টেক্সট ফিল্টার {tf}", "toggle_text_filter"))
         m.add(_btn("─────────────────────────", "noop"))
+        m.add(_btn(f"🔕 ডিরেক্ট পোস্ট সাইলেন্ট মোড: {_ico(ds)}", "toggle_direct_silent"))
+        m.add(_btn(f"🔕 শিডিউল পোস্ট সাইলেন্ট মোড: {_ico(ss)}", "toggle_schedule_silent"))
+        m.add(_btn("─────────────────────────", "noop"))
         m.add(_btn("🔘 পোস্ট বাটন অন/অফ ও কনফিগ", "menu_post_buttons"))
         m.add(_btn("🌐 ভাষা ভিত্তিক গ্লোবাল টিউটোরিয়াল", "menu_global_langtuts"))
         m.add(_back("settings"))
-        bot.edit_message_text(f"📝 <b>পোস্ট সেটিংস</b>\n{'─'*26}\n📌 <b>Header:</b>\n<i>{_html.escape(str(ph)[:80])}</i>\n\n📌 <b>Footer:</b>\n<i>{_html.escape(str(pf)[:80])}</i>\n\n📌 <b>Save Title:</b>\n<i>{_html.escape(str(st)[:80])}</i>", cid, mid, reply_markup=m)
+        bot.edit_message_text(
+            f"📝 <b>পোস্ট সেটিংস</b>\n{'─'*26}\n"
+            f"📌 <b>Header:</b>\n<i>{_html.escape(str(ph)[:80])}</i>\n\n"
+            f"📌 <b>Footer:</b>\n<i>{_html.escape(str(pf)[:80])}</i>\n\n"
+            f"📌 <b>Save Title:</b>\n<i>{_html.escape(str(st)[:80])}</i>\n\n"
+            f"🔕 <b>ডিরেক্ট পোস্ট সাইলেন্ট মোড:</b> {_ico(ds)}\n"
+            f"🔕 <b>শিডিউল পোস্ট সাইলেন্ট মোড:</b> {_ico(ss)}",
+            cid, mid, reply_markup=m
+        )
 
     elif data == "del_post_header":
         update_user(cid, {"post_header":""}); bot.answer_callback_query(call.id,"✅ Header মুছে ফেলা হয়েছে!", show_alert=True)
@@ -4874,11 +4958,11 @@ def api_post_now_sched(sched_id):
             cat = get_category(cat_id)
             if not user.get("pending_web_post_link"):
                 user["pending_web_post_link"] = create_web_video_entry(user, cat.get("name", "Others") if cat else "Others", persist_to_user=False)
-            count = _post_to_category(cat_id, mtype, mid_, user, d_link, s_link)
+            count = _post_to_category(cat_id, mtype, mid_, user, d_link, s_link, is_scheduled=True)
         else:
             if not user.get("pending_web_post_link"):
                 user["pending_web_post_link"] = create_web_video_entry(user, "Others", persist_to_user=False)
-            count = _do_post_all_channels(admin_id, user, mtype, mid_, d_link, s_link, reset_state=False)
+            count = _do_post_all_channels(admin_id, user, mtype, mid_, d_link, s_link, reset_state=False, is_scheduled=True)
 
         scheduled_col.update_one(
             {"sched_id": sched_id},
@@ -5103,7 +5187,7 @@ def api_settings():
             set_setting(key, value)
             return jsonify({"ok": True, "key": key, "value": value})
         return jsonify({"ok": False, "error": "key দিন"}), 400
-    keys = ['protect_content','short_link_on','force_sub_on','btn_download','btn_download_1','btn_download_2','btn_share','btn_tutorial']
+    keys = ['protect_content','short_link_on','force_sub_on','schedule_silent_mode','direct_silent_mode','btn_download','btn_download_1','btn_download_2','btn_share','btn_tutorial']
     return jsonify({k: get_setting(k, 0) for k in keys})
 
 @shortener_bp.route('/api/files/delete/<file_key>', methods=['DELETE','OPTIONS'])

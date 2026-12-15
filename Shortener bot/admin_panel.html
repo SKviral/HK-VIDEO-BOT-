@@ -506,6 +506,18 @@ select.fc{cursor:pointer}
       </div>
     </div>
 
+    <!-- Schedule Silent Mode Toggle -->
+    <div class="tgl-row" style="margin-bottom:14px;">
+      <div class="tgl-lbl" style="display:flex;align-items:center;gap:8px;">
+        <span class="svg-ico" style="color:var(--accent2)"><svg viewBox="0 0 24 24"><path d="M13.73 21a2 2 0 0 1-3.46 0"/><path d="M18.63 13A17.89 17.89 0 0 1 18 8"/><path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14"/><path d="M18 8a6 6 0 0 0-9.33-5"/><line x1="1" y1="1" x2="23" y2="23"/></svg></span>
+        <div>
+          <div style="font-weight:600;">শিডিউল পোস্ট সাইলেন্ট মোড</div>
+          <div style="font-size:11px;color:var(--text3);">চালু থাকলে শিডিউল পোস্ট চ্যানেলে নোটিফিকেশন ছাড়াই পোস্ট হবে</div>
+        </div>
+      </div>
+      <label class="tgl"><input type="checkbox" id="t-sched-silent-page" onchange="saveSetting('schedule_silent_mode',+this.checked)"><span class="ts"></span></label>
+    </div>
+
     <!-- Filter Buttons Row -->
     <div class="filter-row" id="sched-filters">
       <button class="ftag active" id="tab-unscheduled" onclick="filterSched('unscheduled',this)"><span class="svg-ico ico-sm"><svg viewBox="0 0 24 24"><path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/></svg></span> টাইম সেট বাকি (<span id="tag-cnt-unscheduled">0</span>)</button>
@@ -570,6 +582,10 @@ select.fc{cursor:pointer}
     <div class="tgl-row"><div class="tgl-lbl"><span class="svg-ico" style="margin-right:6px;color:var(--accent2)"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span> Protect Content (ফরওয়ার্ড বন্ধ)</div><label class="tgl"><input type="checkbox" id="t-protect" onchange="saveSetting('protect_content',+this.checked)"><span class="ts"></span></label></div>
     <div class="tgl-row"><div class="tgl-lbl"><span class="svg-ico" style="margin-right:6px;color:var(--accent2)"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span> Short Link চালু</div><label class="tgl"><input type="checkbox" id="t-sl" onchange="saveSetting('short_link_on',+this.checked)"><span class="ts"></span></label></div>
     <div class="tgl-row"><div class="tgl-lbl"><span class="svg-ico" style="margin-right:6px;color:var(--accent2)"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span> Force Subscribe চালু</div><label class="tgl"><input type="checkbox" id="t-fs" onchange="saveSetting('force_sub_on',+this.checked)"><span class="ts"></span></label></div>
+    <div class="divider"></div>
+    <div class="section-lbl">সাইলেন্ট মোড সেটিংস</div>
+    <div class="tgl-row"><div class="tgl-lbl"><span class="svg-ico" style="margin-right:6px;color:var(--accent2)"><svg viewBox="0 0 24 24"><path d="M13.73 21a2 2 0 0 1-3.46 0"/><path d="M18.63 13A17.89 17.89 0 0 1 18 8"/><path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14"/><path d="M18 8a6 6 0 0 0-9.33-5"/><line x1="1" y1="1" x2="23" y2="23"/></svg></span> ডিরেক্ট পোস্ট সাইলেন্ট মোড (ডিরেক্ট পোস্টে নোটিফিকেশন বন্ধ)</div><label class="tgl"><input type="checkbox" id="t-direct-silent" onchange="saveSetting('direct_silent_mode',+this.checked)"><span class="ts"></span></label></div>
+    <div class="tgl-row"><div class="tgl-lbl"><span class="svg-ico" style="margin-right:6px;color:var(--accent2)"><svg viewBox="0 0 24 24"><path d="M13.73 21a2 2 0 0 1-3.46 0"/><path d="M18.63 13A17.89 17.89 0 0 1 18 8"/><path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14"/><path d="M18 8a6 6 0 0 0-9.33-5"/><line x1="1" y1="1" x2="23" y2="23"/></svg></span> শিডিউল পোস্ট সাইলেন্ট মোড (শিডিউল পোস্টে নোটিফিকেশন বন্ধ)</div><label class="tgl"><input type="checkbox" id="t-sched-silent" onchange="saveSetting('schedule_silent_mode',+this.checked)"><span class="ts"></span></label></div>
     <div class="divider"></div>
     <div class="section-lbl">বাটন সেটিংস</div>
     <div class="tgl-row"><div class="tgl-lbl"><span class="svg-ico" style="margin-right:6px;color:var(--accent2)"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span> মাষ্টার ডাউনলোড বাটন দেখাবে</div><label class="tgl"><input type="checkbox" id="t-dl" onchange="saveSetting('btn_download',+this.checked)"><span class="ts"></span></label></div>
@@ -1241,11 +1257,16 @@ function filterSchedByTab(tabKey){
 }
 
 async function loadSched(){
-  const [res, cats] = await Promise.all([
+  const [res, cats, sets] = await Promise.all([
     api('/api/scheduled'),
-    D.categories.length ? Promise.resolve(null) : api('/api/categories')
+    D.categories.length ? Promise.resolve(null) : api('/api/categories'),
+    api('/api/settings')
   ]);
   if(Array.isArray(cats)) D.categories = cats;
+  if(sets){
+    const sEl = document.getElementById('t-sched-silent-page');
+    if(sEl) sEl.checked = !!sets.schedule_silent_mode;
+  }
   if(Array.isArray(res)){
     D.scheduled=res;
     const validPending = new Set(res.filter(x => x.status === 'pending').map(x => x.sched_id));
@@ -1714,11 +1735,16 @@ function searchF(q){clearTimeout(fTimer);fTimer=setTimeout(()=>loadFiles(q),400)
 async function loadSets(){
   const res=await api('/api/settings');
   if(!res){toast('সেটিংস লোড হয়নি','warn');return}
-  const m={protect_content:'t-protect',short_link_on:'t-sl',force_sub_on:'t-fs',btn_download:'t-dl',btn_download_1:'t-dl1',btn_download_2:'t-dl2',btn_share:'t-sh',btn_tutorial:'t-tut'};
+  const m={protect_content:'t-protect',short_link_on:'t-sl',force_sub_on:'t-fs',direct_silent_mode:'t-direct-silent',schedule_silent_mode:'t-sched-silent',btn_download:'t-dl',btn_download_1:'t-dl1',btn_download_2:'t-dl2',btn_share:'t-sh',btn_tutorial:'t-tut'};
   Object.entries(m).forEach(([k,id])=>{const el=document.getElementById(id);if(el)el.checked=!!res[k]});
+  const spEl=document.getElementById('t-sched-silent-page');
+  if(spEl) spEl.checked=!!res.schedule_silent_mode;
 }
 async function saveSetting(key,val){
   const r=await api('/api/settings','POST',{key,value:val});
+  if(r?.ok && key==='schedule_silent_mode'){
+    ['t-sched-silent','t-sched-silent-page'].forEach(id=>{const el=document.getElementById(id);if(el)el.checked=!!val});
+  }
   toast(r?.ok?'সেটিং সেভ হয়েছে':'সেভ ব্যর্থ',r?.ok?'success':'danger');
 }
 
