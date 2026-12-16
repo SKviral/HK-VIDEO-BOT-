@@ -6,7 +6,7 @@
 ╚══════════════════════════════════════════════════════════════╝
 """
 
-import os, io, re, time, json, uuid, threading, requests, telebot, logging, base64, hmac, hashlib, secrets
+import os, io, re, time, json, uuid, shutil, tempfile, subprocess, threading, requests, telebot, logging, base64, hmac, hashlib, secrets
 import html as _html
 from datetime import datetime, timedelta, timezone
 from functools import wraps
@@ -1121,6 +1121,182 @@ def _reenable_channel(ch_id):
         logger.warning(f"re-enable channel error: {e}")
     return n
 
+def _download_tg_file_bytes(file_id):
+    """Telegram file_id থেকে কাঁচা বাইটস ডাউনলোড করে (Thumbnail->Photo রূপান্তরের জন্য)।"""
+    if not file_id:
+        return None
+    tg_file = bot.get_file(file_id)
+    if not tg_file or not getattr(tg_file, "file_path", None):
+        return None
+    return bot.download_file(tg_file.file_path)
+
+
+def _materialize_thumb_as_photo(chat_id, thumb_file_id, thumb_url="", caption=""):
+    """
+    Video/Document এর Thumbnail file_id (যা Telegram send_photo-তে সরাসরি চলে না)
+    ডাউনলোড করে আসল Telegram Photo হিসেবে পাঠিয়ে বৈধ Photo file_id ফেরত দেয়।
+    """
+    raw = None
+    if thumb_file_id:
+        try:
+            raw = _download_tg_file_bytes(thumb_file_id)
+        except Exception as e:
+            logger.warning(f"Thumb bytes download from TG failed: {e}")
+    if not raw and thumb_url and str(thumb_url).startswith(("http://", "https://")):
+        try:
+            r = requests.get(thumb_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+            r.raise_for_status()
+            raw = r.content
+        except Exception as e:
+            logger.warning(f"Thumb bytes download from URL failed: {e}")
+    if raw:
+        try:
+            bio = io.BytesIO(raw)
+            bio.name = "thumb.jpg"
+            sent = bot.send_photo(chat_id, bio, caption=caption or None)
+            if sent and getattr(sent, "photo", None):
+                return sent.photo[-1].file_id, True
+        except Exception as e:
+            logger.warning(f"Materialize thumb preview send failed: {e}")
+    if thumb_url and str(thumb_url).startswith(("http://", "https://")):
+        return str(thumb_url).strip(), False
+    return thumb_file_id, False
+
+
+def _get_ffmpeg_bin():
+    """সিস্টেম ffmpeg অথবা imageio-ffmpeg বান্ডেল বাইনারি খুঁজে বের করে।"""
+    exe = shutil.which("ffmpeg")
+    if exe:
+        return exe
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return ""
+
+
+def _generate_video_gif_bytes(video_file_id, duration_sec=4, video_duration=0, file_size=0):
+    """
+    ভিডিও থেকে ৩-৫ সেকেন্ডের সাউন্ডবিহীন লুপিং MP4 GIF (Telegram Animation) তৈরি করে।
+    রিটার্ন: (bytes_or_None, error_code)
+    """
+    if not video_file_id:
+        return None, "no_video"
+    try:
+        if file_size and int(file_size) > 20 * 1024 * 1024:
+            return None, "too_big"
+    except (ValueError, TypeError):
+        pass
+
+    ffmpeg_bin = _get_ffmpeg_bin()
+    if not ffmpeg_bin:
+        return None, "no_ffmpeg"
+
+    try:
+        raw_video = _download_tg_file_bytes(video_file_id)
+    except Exception as e:
+        if "file is too big" in str(e).lower():
+            return None, "too_big"
+        logger.warning(f"GIF source video download failed: {e}")
+        return None, "download_failed"
+
+    if not raw_video:
+        return None, "download_failed"
+
+    clip_dur = max(2, min(int(duration_sec or 4), 8))
+    try:
+        vdur = float(video_duration or 0)
+    except (ValueError, TypeError):
+        vdur = 0.0
+
+    if vdur >= clip_dur + 6:
+        start_sec = min(max(2.0, vdur * 0.2), max(0.0, vdur - clip_dur - 1.0))
+    elif vdur > clip_dur + 1:
+        start_sec = 1.0
+    else:
+        start_sec = 0.0
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="botgif_") as td:
+            in_path = os.path.join(td, "input.mp4")
+            out_path = os.path.join(td, "preview.mp4")
+            with open(in_path, "wb") as f:
+                f.write(raw_video)
+
+            def _run_encode(ss_val):
+                cmd = [
+                    ffmpeg_bin, "-y",
+                    "-ss", f"{ss_val:.2f}",
+                    "-i", in_path,
+                    "-t", str(clip_dur),
+                    "-an",
+                    "-vf", "scale='min(480,iw)':-2:flags=lanczos,fps=15",
+                    "-c:v", "libx264",
+                    "-preset", "ultrafast",
+                    "-crf", "26",
+                    "-pix_fmt", "yuv420p",
+                    "-movflags", "+faststart",
+                    "-threads", "1",
+                    out_path,
+                ]
+                return subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=50)
+
+            res = _run_encode(start_sec)
+            if (res.returncode != 0 or not os.path.exists(out_path) or os.path.getsize(out_path) < 1024) and start_sec > 0:
+                res = _run_encode(0.0)
+
+            if res.returncode == 0 and os.path.exists(out_path) and os.path.getsize(out_path) >= 1024:
+                with open(out_path, "rb") as f:
+                    return f.read(), ""
+            err_tail = (res.stderr or b"").decode("utf-8", "ignore")[-250:]
+            logger.warning(f"ffmpeg GIF encode failed (rc={res.returncode}): {err_tail}")
+            return None, "encode_failed"
+    except Exception as e:
+        logger.warning(f"GIF generation exception: {e}")
+        return None, "encode_failed"
+
+
+def _materialize_video_as_gif(chat_id, video_file_id, duration_sec=4, video_duration=0, file_size=0, caption=""):
+    """ভিডিও থেকে GIF বানিয়ে অ্যাডমিনের চ্যাটে প্রিভিউ পাঠায় ও আসল Telegram animation file_id ফেরত দেয়।"""
+    clip_dur = max(2, min(int(duration_sec or 4), 8))
+    gif_bytes, err_code = _generate_video_gif_bytes(
+        video_file_id, duration_sec=clip_dur, video_duration=video_duration, file_size=file_size
+    )
+    if not gif_bytes:
+        return None, None, err_code
+    try:
+        bio = io.BytesIO(gif_bytes)
+        bio.name = "preview.mp4"
+        sent = bot.send_animation(chat_id, bio, duration=clip_dur, caption=caption or None)
+        if sent:
+            if getattr(sent, "animation", None):
+                return sent.animation.file_id, "animation", ""
+            if getattr(sent, "video", None):
+                return sent.video.file_id, "video", ""
+            if getattr(sent, "document", None):
+                return sent.document.file_id, "animation", ""
+    except Exception as e:
+        logger.warning(f"Materialize GIF send_animation failed: {e}")
+        return None, None, "send_failed"
+    return None, None, "send_failed"
+
+
+def _build_thumb_prompt_markup():
+    gif_on = bool(get_setting("auto_gif_mode", 0))
+    gif_dur = int(get_setting("auto_gif_duration", 4) or 4)
+    auto_lbl = f"🎞️ Auto Generate (GIF {gif_dur}s)" if gif_on else "🤖 Auto Generate (Image)"
+    m = InlineKeyboardMarkup()
+    m.row(
+        InlineKeyboardButton(auto_lbl, callback_data="autogen_thumb"),
+        InlineKeyboardButton("⏩ Skip", callback_data="skip_thumb")
+    )
+    m.row(
+        InlineKeyboardButton(f"🎞️ চ্যানেলে GIF মোড: {_ico(gif_on)}", callback_data="toggle_auto_gif_thumb"),
+        InlineKeyboardButton("🔗 ম্যানুয়াল লিংক", callback_data="manual_thumb_url")
+    )
+    return m
+
+
 def _send_media(ch_id, mtype, mid, caption, markup, protect=False, track=True, disable_notification=False):
     ctx = getattr(_post_ctx, "data", None) or {}
     pv = ctx.get("preview_to")
@@ -1132,29 +1308,38 @@ def _send_media(ch_id, mtype, mid, caption, markup, protect=False, track=True, d
     if disable_notification and not pv:
         kw["disable_notification"] = True
     try:
-        if mtype == 'photo':
-            photo_src = mid
-            if isinstance(mid, str) and mid.startswith(('http://', 'https://')):
-                cached_fid = ctx.get("_cached_photo_fid")
-                if cached_fid:
-                    photo_src = cached_fid
+        if mtype == 'photo' and mid:
+            photo_src = ctx.get("_cached_photo_fid") or mid
+            used_fallback = False
             try:
                 msg = bot.send_photo(ch_id, photo_src, **kw)
             except Exception as pe:
-                # এক্সটার্নাল থাম্বনেইল URL টেলিগ্রাম সরাসরি ফেচ করতে না পারলে ডাউনলোড করে পাঠানো
+                err_low = str(pe).lower()
+                # ১. এক্সটার্নাল থাম্বনেইল URL টেলিগ্রাম সরাসরি ফেচ করতে না পারলে ডাউনলোড করে পাঠানো
                 if isinstance(photo_src, str) and photo_src.startswith(('http://', 'https://')):
                     resp_img = requests.get(photo_src, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
                     resp_img.raise_for_status()
                     bio_img = io.BytesIO(resp_img.content)
                     bio_img.name = "thumb.jpg"
                     msg = bot.send_photo(ch_id, bio_img, **kw)
+                    used_fallback = True
+                # ২. পুরনো/ভিডিও Thumbnail file_id হলে ("can't use file of type Thumbnail as Photo") বাইটস ডাউনলোড করে আসল ফটো হিসেবে পাঠানো
+                elif isinstance(photo_src, str) and any(k in err_low for k in ("thumbnail", "type of file", "wrong file identifier", "file_id", "can't use file")):
+                    raw_bytes = _download_tg_file_bytes(photo_src)
+                    if not raw_bytes:
+                        raise pe
+                    bio_img = io.BytesIO(raw_bytes)
+                    bio_img.name = "thumb.jpg"
+                    msg = bot.send_photo(ch_id, bio_img, **kw)
+                    used_fallback = True
                 else:
                     raise pe
-            if msg and getattr(msg, "photo", None) and isinstance(mid, str) and mid.startswith(('http://', 'https://')) and ctx:
+            if msg and getattr(msg, "photo", None) and ctx and (used_fallback or (isinstance(mid, str) and mid.startswith(('http://', 'https://')))):
                 ctx["_cached_photo_fid"] = msg.photo[-1].file_id
-        elif mtype == 'video': msg = bot.send_video(ch_id, mid, **kw)
-        elif mtype == 'document': msg = bot.send_document(ch_id, mid, **kw)
-        elif mtype == 'audio': msg = bot.send_audio(ch_id, mid, **kw)
+        elif mtype == 'animation' and mid: msg = bot.send_animation(ch_id, mid, **kw)
+        elif mtype == 'video' and mid: msg = bot.send_video(ch_id, mid, **kw)
+        elif mtype == 'document' and mid: msg = bot.send_document(ch_id, mid, **kw)
+        elif mtype == 'audio' and mid: msg = bot.send_audio(ch_id, mid, **kw)
         elif mtype == 'text' or not mid:
             msg_kw = {"reply_markup": markup, "disable_web_page_preview": True}
             if disable_notification and not pv:
@@ -3570,10 +3755,10 @@ def _resolve_repost_media(d_link, thumb_url):
             key = m.group(1)
             fdoc = files_col.find_one({"$or": [{"file_key": key}, {"batch_id": key}]})
             if fdoc:
-                if fdoc.get("thumb_file_id"):
-                    return "photo", fdoc["thumb_file_id"]
                 if fdoc.get("auto_thumb_url") and str(fdoc["auto_thumb_url"]).startswith(("http://", "https://")):
                     return "photo", str(fdoc["auto_thumb_url"]).strip()
+                if fdoc.get("thumb_file_id"):
+                    return "photo", fdoc["thumb_file_id"]
     return "text", ""
 
 
@@ -4106,6 +4291,9 @@ def _cb_inner(call):
         orig_file_id = None
         orig_file_type = None
         thumb_file_id = None
+        vid_file_id = None
+        vid_duration = 0
+        vid_file_size = 0
         key = None
         file_doc = None
         
@@ -4117,7 +4305,19 @@ def _cb_inner(call):
                 orig_file_type = file_doc.get("type")
                 auto_thumb_url = file_doc.get("auto_thumb_url")
                 thumb_file_id = file_doc.get("thumb_file_id")
+                if orig_file_type == "video":
+                    vid_file_id = orig_file_id
+                    vid_duration = file_doc.get("duration") or 0
+                    vid_file_size = file_doc.get("file_size") or 0
                 
+                # Check batch for video (for GIF mode)
+                if not vid_file_id:
+                    other_vid = files_col.find_one({"batch_id": key, "type": "video"})
+                    if other_vid:
+                        vid_file_id = other_vid.get("file_id")
+                        vid_duration = other_vid.get("duration") or 0
+                        vid_file_size = other_vid.get("file_size") or 0
+
                 # Check batch for auto_thumb_url
                 if not auto_thumb_url:
                     other_doc = files_col.find_one({"batch_id": key, "auto_thumb_url": {"$exists": True, "$ne": ""}})
@@ -4133,41 +4333,91 @@ def _cb_inner(call):
         if not orig_file_id:
             bot.answer_callback_query(call.id, "❌ কোনো ফাইল পাওয়া যায়নি!", show_alert=True)
             return
+
+        if not thumb_file_id and orig_file_type == "photo":
+            thumb_file_id = orig_file_id
+
+        gif_mode = bool(get_setting("auto_gif_mode", 0))
+        gif_dur = int(get_setting("auto_gif_duration", 4) or 4)
             
-        if not thumb_file_id:
+        if not thumb_file_id and not (gif_mode and vid_file_id):
             bot.answer_callback_query(call.id, "⚠️ এই ফাইল থেকে থাম্বনেইল জেনারেট করা সম্ভব নয়!", show_alert=True)
             return
-            
-        # Fallback if auto_thumb_url is missing but thumb_file_id is present (e.g. older files)
-        if not auto_thumb_url:
-            bot.answer_callback_query(call.id, "⏳ থাম্বনেইল ডাউনলোড ও আপলোড হচ্ছে...")
-            status_msg = bot.send_message(cid, "⏳ ভিডিও থাম্বনেইল আপলোড হচ্ছে...")
+
+        cb_answered = False
+        # ওয়েবসাইটের জন্য সাধারণ ইমেজ সবসময় ImgBB-তে আপলোড হবে (GIF মোড অন থাকলেও!)
+        if thumb_file_id and not auto_thumb_url:
+            try:
+                bot.answer_callback_query(call.id, "⏳ থাম্বনেইল ও প্রিভিউ তৈরি হচ্ছে...")
+                cb_answered = True
+            except Exception:
+                pass
+            status_msg = bot.send_message(cid, "⏳ ওয়েবসাইটের জন্য থাম্বনেইল ইমেজ ImgBB-তে আপলোড হচ্ছে...")
             thumb_url = upload_photo_to_imgbb(thumb_file_id)
             if thumb_url:
                 auto_thumb_url = thumb_url
-                try: bot.delete_message(cid, status_msg.message_id)
-                except: pass
             else:
-                try: bot.delete_message(cid, status_msg.message_id)
-                except: pass
                 auto_thumb_url = ""
+            try: bot.delete_message(cid, status_msg.message_id)
+            except: pass
 
-        bot.answer_callback_query(call.id, "⏳ থাম্বনেইল সেট করা হচ্ছে...")
-        
+        if not cb_answered:
+            try: bot.answer_callback_query(call.id, "⏳ প্রিভিউ তৈরি হচ্ছে...")
+            except Exception: pass
+
+        final_mtype = "photo"
+        final_mid = ""
+        preview_sent = False
+        gif_fallback_note = ""
+
+        # 🎞️ GIF মোড চালু থাকলে ও ভিডিও থাকলে ৩-৫ সেকেন্ডের GIF (Telegram Animation) তৈরি হবে চ্যানেলের জন্য
+        if gif_mode and vid_file_id:
+            gif_status = bot.send_message(cid, f"🎞️ চ্যানেলের জন্য <b>{gif_dur} সেকেন্ডের অটো-GIF</b> তৈরি হচ্ছে...")
+            cap_gif = f"🎞️ <b>{gif_dur} সেকেন্ডের অটো-GIF তৈরি হয়েছে!</b>\n📢 চ্যানেলে এই GIF পোস্ট হবে\n🌐 ওয়েবসাইটে সাধারণ থাম্বনেইল ইমেজ যাবে।"
+            anim_fid, anim_mtype, gif_err = _materialize_video_as_gif(
+                cid, vid_file_id, duration_sec=gif_dur, video_duration=vid_duration, file_size=vid_file_size, caption=cap_gif
+            )
+            try: bot.delete_message(cid, gif_status.message_id)
+            except: pass
+            if anim_fid and anim_mtype:
+                final_mtype = anim_mtype
+                final_mid = anim_fid
+                preview_sent = True
+            else:
+                if gif_err == "too_big":
+                    gif_fallback_note = "⚠️ ভিডিওটি ২০ MB-এর বড় হওয়ায় Telegram API থেকে GIF তৈরি করা যায়নি (সীমা ২০ MB) — তাই ইমেজ থাম্বনেইল সেট করা হয়েছে।"
+                elif gif_err == "no_ffmpeg":
+                    gif_fallback_note = "⚠️ সার্ভারে FFmpeg না থাকায় GIF তৈরি করা যায়নি — ইমেজ থাম্বনেইল সেট করা হয়েছে।"
+                else:
+                    gif_fallback_note = "⚠️ এই ভিডিও থেকে GIF তৈরি করা যায়নি — বিকল্প হিসেবে ইমেজ থাম্বনেইল সেট করা হয়েছে।"
+
+        if not final_mid:
+            if orig_file_type == "photo" and thumb_file_id == orig_file_id:
+                final_mid, preview_sent = orig_file_id, False
+            elif thumb_file_id:
+                cap_prev = "✅ থাম্বনেইল অটো-জেনারেট করা হয়েছে।" if auto_thumb_url else ""
+                final_mid, preview_sent = _materialize_thumb_as_photo(cid, thumb_file_id, auto_thumb_url, caption=cap_prev)
+            elif auto_thumb_url:
+                final_mid = auto_thumb_url
+
         update_user(cid, {
-            "pending_thumb_url": auto_thumb_url,
-            "temp_media_id": thumb_file_id,
-            "temp_media_type": "photo",
-            "last_thumb_file_id": thumb_file_id or "",
+            "pending_thumb_url": auto_thumb_url or "",
+            "temp_media_id": final_mid,
+            "temp_media_type": final_mtype,
+            "last_thumb_file_id": thumb_file_id or final_mid or "",
             "step": "none"
         })
+
+        if gif_fallback_note:
+            bot.send_message(cid, gif_fallback_note)
         
         if auto_thumb_url:
-            bot.send_message(cid, "✅ থাম্বনেইল অটো-জেনারেট করা হয়েছে।")
+            if not preview_sent:
+                bot.send_message(cid, "✅ থাম্বনেইল অটো-জেনারেট করা হয়েছে।")
             try: bot.delete_message(cid, mid)
             except: pass
             user2 = get_user(cid)
-            _ask_web_title(cid, user2, "photo", thumb_file_id)
+            _ask_web_title(cid, user2, final_mtype, final_mid)
         else:
             m = InlineKeyboardMarkup()
             m.row(
@@ -4179,7 +4429,7 @@ def _cb_inner(call):
             )
             try: bot.delete_message(cid, mid)
             except: pass
-            bot.send_message(cid, "⚠️ ImgBB সার্ভার সমস্যার কারণে থাম্বনেইল আপলোড করা যায়নি।\nনিচের অপশন সিলেক্ট করুন:", reply_markup=m)
+            bot.send_message(cid, "⚠️ ImgBB সার্ভার সমস্যার কারণে ওয়েবসাইটের থাম্বনেইল ইমেজ আপলোড করা যায়নি।\nনিচের অপশন সিলেক্ট করুন:", reply_markup=m)
         return
 
     if data == "skip_thumb":
@@ -4247,12 +4497,13 @@ def _cb_inner(call):
         except: pass
         
         if thumb_url:
-            update_user(cid, {"pending_thumb_url": thumb_url})
+            mtype = user.get("temp_media_type") or "photo"
+            mid_val = user.get("temp_media_id") or thumb_url
+            update_user(cid, {"pending_thumb_url": thumb_url, "temp_media_type": mtype, "temp_media_id": mid_val})
             bot.send_message(cid, "✅ থাম্বনেইল সফলভাবে ImgBB তে রি-আপলোড হয়েছে!")
             try: bot.delete_message(cid, mid)
             except: pass
-            mtype = user.get("temp_media_type") or "photo"
-            _ask_web_title(cid, get_user(cid), mtype, last_fid)
+            _ask_web_title(cid, get_user(cid), mtype, mid_val)
         else:
             m = InlineKeyboardMarkup()
             m.row(
@@ -4394,16 +4645,39 @@ def _cb_inner(call):
         dl = f"https://t.me/{BOT_USERNAME}?start={bid}"
         sl = get_short_link(dl)
         update_user(cid, {"step":"wait_thumbnail","pending_link":dl,"pending_short_link":sl,"batch_id":"","pending_thumb_url":"","pending_web_title":"","pending_web_video_id":"","pending_web_post_link":""})
-        m = InlineKeyboardMarkup()
-        m.row(
-            InlineKeyboardButton("🤖 Auto Generate", callback_data="autogen_thumb"),
-            InlineKeyboardButton("⏩ Skip", callback_data="skip_thumb")
-        )
+        m = _build_thumb_prompt_markup()
         bot.edit_message_text(
-            f"✅ <b>{cnt}টি ফাইল সেভ হয়েছে!</b>\n\n💎 Direct Link:\n<code>{_html.escape(dl)}</code>\n\n📺 Short Link:\n<code>{_html.escape(sl)}</code>\n\n🖼️ থাম্বনেইল (ছবি/ভিডিও) পাঠান অথবা নিচের বাটন ব্যবহার করুন।",
+            f"✅ <b>{cnt}টি ফাইল সেভ হয়েছে!</b>\n\n💎 Direct Link:\n<code>{_html.escape(dl)}</code>\n\n📺 Short Link:\n<code>{_html.escape(sl)}</code>\n\n🖼️ থাম্বনেইল (ছবি/GIF/ভিডিও) পাঠান অথবা নিচের বাটন ব্যবহার করুন।",
             cid, mid, disable_web_page_preview=True,
             reply_markup=m
         )
+
+    elif data == "toggle_auto_gif_thumb":
+        v = toggle_setting("auto_gif_mode")
+        gd = int(get_setting("auto_gif_duration", 4) or 4)
+        msg = f"🎞️ অটো GIF মোড চালু ({gd} সেকেন্ড)!\nAuto Generate চাপলে চ্যানেলে GIF যাবে এবং ওয়েবসাইটে ইমেজ যাবে।" if v else "🖼️ অটো ইমেজ মোড চালু!\nAuto Generate চাপলে চ্যানেল ও ওয়েবসাইট দুটোতেই ইমেজ যাবে।"
+        bot.answer_callback_query(call.id, msg, show_alert=True)
+        try:
+            bot.edit_message_reply_markup(cid, mid, reply_markup=_build_thumb_prompt_markup())
+        except Exception:
+            pass
+        return
+
+    elif data == "toggle_auto_gif":
+        v = toggle_setting("auto_gif_mode")
+        gd = int(get_setting("auto_gif_duration", 4) or 4)
+        msg = f"🎞️ অটো থাম্বনেইল GIF মোড চালু ({gd} সেকেন্ড)!\nচ্যানেলে GIF পোস্ট হবে, আর ওয়েবসাইটে সাধারণ ইমেজ ImgBB-তে আপলোড হবে।" if v else "🖼️ অটো থাম্বনেইল GIF মোড বন্ধ!\nচ্যানেল ও ওয়েবসাইট দুটোতেই সাধারণ ইমেজ যাবে।"
+        bot.answer_callback_query(call.id, msg, show_alert=True)
+        call.data = "menu_post_settings"; cb(call)
+        return
+
+    elif data == "cycle_auto_gif_dur":
+        cur = int(get_setting("auto_gif_duration", 4) or 4)
+        nxt = {3: 4, 4: 5, 5: 3}.get(cur, 4)
+        set_setting("auto_gif_duration", nxt)
+        bot.answer_callback_query(call.id, f"⏱️ অটো GIF সময় সেট হয়েছে: {nxt} সেকেন্ড!", show_alert=True)
+        call.data = "menu_post_settings"; cb(call)
+        return
 
     elif data == "toggle_direct_silent_post":
         v = toggle_setting("direct_silent_mode")
@@ -5069,12 +5343,17 @@ def _cb_inner(call):
         tf = _ico(u.get("text_filter",0))
         ds = get_setting("direct_silent_mode", 0)
         ss = get_setting("schedule_silent_mode", 0)
+        gm = get_setting("auto_gif_mode", 0)
+        gd = int(get_setting("auto_gif_duration", 4) or 4)
         m = _mk()
         m.row(_btn("✏️ Header সেট",  "set_post_header"), _btn("🗑️ Header মুছুন","del_post_header"))
         m.row(_btn("✏️ Footer সেট",  "set_post_footer"), _btn("🗑️ Footer মুছুন","del_post_footer"))
         m.row(_btn("✏️ Save Title সেট", "set_saved_title"), _btn("🗑️ Save Title মুছুন","del_saved_title"))
         m.add(_btn("─────────────────────────", "noop"))
         m.row(_btn(f"🔗 লিংক ফিল্টার {lf}",  "toggle_link_filter"), _btn(f"📝 টেক্সট ফিল্টার {tf}", "toggle_text_filter"))
+        m.add(_btn("─────────────────────────", "noop"))
+        m.add(_btn(f"🎞️ চ্যানেলে অটো GIF মোড: {_ico(gm)}", "toggle_auto_gif"))
+        m.add(_btn(f"⏱️ অটো GIF সময়: {gd} সেকেন্ড (৩/৪/৫s)", "cycle_auto_gif_dur"))
         m.add(_btn("─────────────────────────", "noop"))
         m.add(_btn(f"🔕 ডিরেক্ট পোস্ট সাইলেন্ট মোড: {_ico(ds)}", "toggle_direct_silent"))
         m.add(_btn(f"🔕 শিডিউল পোস্ট সাইলেন্ট মোড: {_ico(ss)}", "toggle_schedule_silent"))
@@ -5087,6 +5366,7 @@ def _cb_inner(call):
             f"📌 <b>Header:</b>\n<i>{_html.escape(str(ph)[:80])}</i>\n\n"
             f"📌 <b>Footer:</b>\n<i>{_html.escape(str(pf)[:80])}</i>\n\n"
             f"📌 <b>Save Title:</b>\n<i>{_html.escape(str(st)[:80])}</i>\n\n"
+            f"🎞️ <b>চ্যানেলে অটো GIF মোড:</b> {_ico(gm)} ({gd} সেকেন্ড — ওয়েবসাইটে ইমেজ)\n"
             f"🔕 <b>ডিরেক্ট পোস্ট সাইলেন্ট মোড:</b> {_ico(ds)}\n"
             f"🔕 <b>শিডিউল পোস্ট সাইলেন্ট মোড:</b> {_ico(ss)}",
             cid, mid, reply_markup=m
@@ -5540,7 +5820,7 @@ def _bg_batch_post_process(cid, uid, fid, ftype, thumb_id):
         logger.error(f"bg batch post-process [{uid}]: {type(e).__name__}: {e}")
 
 
-@bot.message_handler(content_types=['text','photo','document','video','audio'])
+@bot.message_handler(content_types=['text','photo','document','video','audio','animation'])
 def handle_message(message):
     try:
         _handle_message_inner(message)
@@ -6048,12 +6328,15 @@ def _handle_message_inner(message):
         
         url_input = text.strip()
         if url_input.startswith("http://") or url_input.startswith("https://"):
-            update_user(cid, {"pending_thumb_url": url_input, "step": "none"})
+            cur_u = get_user(cid)
+            mtype = cur_u.get("temp_media_type") or "photo"
+            mid_val = cur_u.get("temp_media_id") or url_input
+            if not cur_u.get("temp_media_id"):
+                mtype = "photo"
+                mid_val = url_input
+            update_user(cid, {"pending_thumb_url": url_input, "temp_media_type": mtype, "temp_media_id": mid_val, "step": "none"})
             bot.send_message(cid, "✅ ম্যানুয়াল থাম্বনেইল URL সেট করা হয়েছে!")
-            user2 = get_user(cid)
-            mtype = user2.get("temp_media_type") or "photo"
-            mid_val = user2.get("temp_media_id") or ""
-            _ask_web_title(cid, user2, mtype, mid_val)
+            _ask_web_title(cid, get_user(cid), mtype, mid_val)
         else:
             bot.send_message(cid, "⚠️ সঠিক ছবির URL দিন (http:// বা https:// দিয়ে শুরু হতে হবে) অথবা <code>/skip</code> লিখুন।")
         return
@@ -6147,25 +6430,67 @@ def _handle_message_inner(message):
                     InlineKeyboardButton("⏩ স্কিপ / কনটিনিউ", callback_data="continue_no_thumb")
                 )
                 bot.send_message(cid, "⚠️ ImgBB সার্ভার সমস্যার কারণে থাম্বেইল আপলোড ফেল হয়েছে।\nনিচের অপশন সিলেক্ট করুন:", reply_markup=m); return
+        elif message.animation:
+            thumb_caption = message.caption or ""
+            if thumb_caption:
+                update_user(cid, {"post_header": thumb_caption})
+            bot.send_message(cid, "⏳ GIF থাম্বনেইল প্রসেস হচ্ছে...")
+            anim_fid = message.animation.file_id
+            a_thumb_fid = None
+            if hasattr(message.animation, 'thumbnail') and message.animation.thumbnail:
+                a_thumb_fid = message.animation.thumbnail.file_id
+            elif hasattr(message.animation, 'thumb') and message.animation.thumb:
+                a_thumb_fid = message.animation.thumb.file_id
+            thumb_url = upload_photo_to_imgbb(a_thumb_fid) if a_thumb_fid else ""
+            update_user(cid, {
+                "temp_media_id": anim_fid,
+                "temp_media_type": "animation",
+                "pending_thumb_url": thumb_url,
+                "last_thumb_file_id": a_thumb_fid or ""
+            })
+            if thumb_url:
+                bot.send_message(cid, "✅ GIF সেট হয়েছে ও ওয়েবসাইটের ইমেজ আপলোড হয়েছে।")
+                _ask_web_title(cid, get_user(cid), "animation", anim_fid); return
+            else:
+                m = InlineKeyboardMarkup()
+                m.row(
+                    InlineKeyboardButton("🔄 রি-আপলোড ImgBB", callback_data="reupload_thumb_imgbb"),
+                    InlineKeyboardButton("🔗 ম্যানুয়াল লিংক", callback_data="manual_thumb_url")
+                )
+                m.row(
+                    InlineKeyboardButton("⏩ স্কিপ / কনটিনিউ", callback_data="continue_no_thumb")
+                )
+                bot.send_message(cid, "✅ GIF সেট হয়েছে (চ্যানেলে GIF যাবে), তবে ওয়েবসাইটের ইমেজ ImgBB-তে আপলোড হয়নি।\nনিচের অপশন সিলেক্ট করুন:", reply_markup=m); return
         else:
-            bot.send_message(cid,"⚠️ ছবি বা ভিডিও দিন অথবা /skip লিখুন।"); return
+            bot.send_message(cid,"⚠️ ছবি, GIF বা ভিডিও দিন অথবা /skip লিখুন।"); return
 
     fid=ftype=None
     thumb_id=None
+    v_duration=0
+    v_file_size=0
     if message.document:
         fid,ftype=message.document.file_id,"document"
+        v_file_size = getattr(message.document, 'file_size', 0) or 0
         if hasattr(message.document, 'thumbnail') and message.document.thumbnail:
             thumb_id = message.document.thumbnail.file_id
         elif hasattr(message.document, 'thumb') and message.document.thumb:
             thumb_id = message.document.thumb.file_id
     elif message.video and step!="wait_thumbnail":
         fid,ftype=message.video.file_id,"video"
+        v_duration = getattr(message.video, 'duration', 0) or 0
+        v_file_size = getattr(message.video, 'file_size', 0) or 0
         if hasattr(message.video, 'thumbnail') and message.video.thumbnail:
             thumb_id = message.video.thumbnail.file_id
         elif hasattr(message.video, 'thumb') and message.video.thumb:
             thumb_id = message.video.thumb.file_id
     elif message.audio:                            fid,ftype=message.audio.file_id,"audio"
     elif message.photo and step!="wait_thumbnail": fid,ftype=message.photo[-1].file_id,"photo"
+    elif message.animation and step!="wait_thumbnail":
+        fid,ftype=message.animation.file_id,"document"
+        if hasattr(message.animation, 'thumbnail') and message.animation.thumbnail:
+            thumb_id = message.animation.thumbnail.file_id
+        elif hasattr(message.animation, 'thumb') and message.animation.thumb:
+            thumb_id = message.animation.thumb.file_id
 
     if fid:
         if message.caption:
@@ -6184,6 +6509,10 @@ def _handle_message_inner(message):
             doc["thumb_file_id"] = thumb_id
         if auto_thumb_url:
             doc["auto_thumb_url"] = auto_thumb_url
+        if v_duration:
+            doc["duration"] = v_duration
+        if v_file_size:
+            doc["file_size"] = v_file_size
 
         if step=="wait_batch":
             doc["batch_id"]=user.get("batch_id"); files_col.insert_one(doc)
@@ -6197,16 +6526,9 @@ def _handle_message_inner(message):
             dl=f"https://t.me/{BOT_USERNAME}?start={uid}"; sl=get_short_link(dl)
             update_user(cid,{"step":"wait_thumbnail","pending_link":dl,"pending_short_link":sl,"total_uploads":user.get("total_uploads",0)+1,"pending_thumb_url":"","pending_web_title":"","pending_web_video_id":"","pending_web_post_link":""})
             _inc_stat("uploads")
-            m = InlineKeyboardMarkup()
-            m.row(
-                InlineKeyboardButton("🤖 Auto Generate", callback_data="autogen_thumb"),
-                InlineKeyboardButton("⏩ Skip", callback_data="skip_thumb")
-            )
-            m.row(
-                InlineKeyboardButton("🔗 ম্যানুয়াল ইমেজ লিংক", callback_data="manual_thumb_url")
-            )
+            m = _build_thumb_prompt_markup()
             bot.send_message(cid,
-                f"✅ <b>ফাইল সেভ হয়েছে!</b>\n\n💎 Direct Link:\n<code>{_html.escape(dl)}</code>\n\n📺 Short Link:\n<code>{_html.escape(sl)}</code>\n\n🖼️ থাম্বনেইল (ছবি/ভিডিও) পাঠান অথবা নিচের বাটন ব্যবহার করুন।",
+                f"✅ <b>ফাইল সেভ হয়েছে!</b>\n\n💎 Direct Link:\n<code>{_html.escape(dl)}</code>\n\n📺 Short Link:\n<code>{_html.escape(sl)}</code>\n\n🖼️ থাম্বনেইল (ছবি/GIF/ভিডিও) পাঠান অথবা নিচের বাটন ব্যবহার করুন।",
                 disable_web_page_preview=True,
                 reply_markup=m
             )
@@ -6922,7 +7244,7 @@ def api_settings():
             set_setting(key, value)
             return jsonify({"ok": True, "key": key, "value": value})
         return jsonify({"ok": False, "error": "key দিন"}), 400
-    keys = ['protect_content','short_link_on','force_sub_on','schedule_silent_mode','direct_silent_mode','btn_download','btn_download_1','btn_download_2','btn_share','btn_tutorial']
+    keys = ['protect_content','short_link_on','force_sub_on','schedule_silent_mode','direct_silent_mode','auto_gif_mode','auto_gif_duration','btn_download','btn_download_1','btn_download_2','btn_share','btn_tutorial']
     return jsonify({k: get_setting(k, 0) for k in keys})
 
 @shortener_bp.route('/api/files/delete/<file_key>', methods=['DELETE','OPTIONS'])
