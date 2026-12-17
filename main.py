@@ -24,10 +24,12 @@ except ImportError:
 shortener_thread = None
 web_thread = None
 approve_thread = None
+post_thread = None
 bot_states = {
     "shortener_bot": "disabled",
     "web_bot": "disabled",
     "approve_bot": "disabled",
+    "post_bot": "disabled",
 }
 
 # ══════════════════════════════════════════════════
@@ -63,7 +65,7 @@ for _noisy in ("httpx", "httpcore"):
 
 logger = logging.getLogger(__name__)
 
-logger.info("🎬 Initializing Unified Server for Shortener Bot & Web Bot...")
+logger.info("🎬 Initializing Unified Server for Shortener Bot, Web Bot, Approve Bot & Post Bot...")
 
 # ══════════════════════════════════════════════════
 #  ডাইনামিক মডিউল ইমপোর্ট (ফোল্ডার নেমে স্পেস থাকার কারণে)
@@ -110,7 +112,7 @@ try:
 except Exception as _e:
     logger.warning(f"⚠️ Colorful buttons not enabled: {_e}")
 
-# Shortener Bot, Web Bot এবং Approve Bot মডিউল লোড করা
+# Shortener Bot, Web Bot, Approve Bot এবং Post Bot মডিউল লোড করা
 shortenerbot = load_module_from_path("shortenerbot", ["Shortener bot/shortenerbot.py", "shortener bot/shortenerbot.py"])
 webbot = load_module_from_path("webbot", ["Web bot/webbot.py", "web bot/webbot.py"])
 approvebot = load_module_from_path("approvebot", [
@@ -123,8 +125,14 @@ approvebot = load_module_from_path("approvebot", [
     "approve/bot.py",
     "Approve/bot.py"
 ])
+postbot = load_module_from_path("postbot", [
+    "Post bot/postbot.py",
+    "POST BOT/postbot.py",
+    "post bot/postbot.py",
+    "Post Bot/postbot.py",
+])
 
-if not any((shortenerbot, webbot, approvebot)):
+if not any((shortenerbot, webbot, approvebot, postbot)):
     logger.critical("❌ None of the bot modules could be loaded. Exiting.")
     sys.exit(1)
 
@@ -139,11 +147,13 @@ if webbot is None:
 
 app = Flask(__name__)
 
-# দুটি বটের Flask রাউটগুলোকে একটি সিঙ্গেল অ্যাপে রেজিস্টার করা
+# সব বটের Flask রাউটগুলোকে একটি সিঙ্গেল অ্যাপে রেজিস্টার করা
 if shortenerbot and hasattr(shortenerbot, "shortener_bp"):
     app.register_blueprint(shortenerbot.shortener_bp)
 if webbot and hasattr(webbot, "webbot_bp"):
     app.register_blueprint(webbot.webbot_bp)
+if postbot and hasattr(postbot, "postbot_bp"):
+    app.register_blueprint(postbot.postbot_bp)
 
 # রুট লেভেল হেলথ চেক রাউট
 def _get_bot_status(name, thread):
@@ -156,7 +166,8 @@ def global_health():
     status_shortener = _get_bot_status("shortener_bot", shortener_thread)
     status_web = _get_bot_status("web_bot", web_thread)
     status_approve = _get_bot_status("approve_bot", approve_thread)
-    statuses = (status_shortener, status_web, status_approve)
+    status_post = _get_bot_status("post_bot", post_thread)
+    statuses = (status_shortener, status_web, status_approve, status_post)
     
     is_healthy = any(s == "running" for s in statuses) and not any(s in ("stopped", "failed") for s in statuses)
     
@@ -166,7 +177,8 @@ def global_health():
         "bots": {
             "shortener_bot": status_shortener,
             "web_bot": status_web,
-            "approve_bot": status_approve
+            "approve_bot": status_approve,
+            "post_bot": status_post
         }
     })
 
@@ -218,6 +230,7 @@ if __name__ == "__main__":
     shortener_token = (os.environ.get("SHORTENER_BOT_TOKEN") or os.environ.get("BOT_TOKEN") or "").strip()
     web_token = (os.environ.get("WEBBOT_TOKEN") or "").strip()
     approve_token = (os.environ.get("APPROVE_BOT_TOKEN") or "").strip()
+    post_token = (os.environ.get("POST_BOT_TOKEN") or "").strip()
 
     # ১. শর্টনার বটের পোলিং থ্রেড চালু করা
     if shortener_token:
@@ -264,9 +277,24 @@ if __name__ == "__main__":
     else:
         logger.info("ℹ️ Approve Bot token is not configured or same as Shortener/Web Bot. Separate polling skipped.")
     
-    # ৪. সেলফ কিপ-অ্যালাইভ থ্রেড চালু করা
+    # ৪. পোস্ট বটের পোলিং + শিডিউলার থ্রেড চালু করা (টোকেন থাকলে এবং তা ভিন্ন হলে)
+    if post_token and post_token not in (shortener_token, web_token, approve_token):
+        if postbot and hasattr(postbot, "run_bot"):
+            post_thread = threading.Thread(
+                target=_run_bot_safely, args=("Post Bot", postbot.run_bot), daemon=True
+            )
+            post_thread.start()
+            bot_states["post_bot"] = "running"
+            logger.info("👉 Post Bot thread started.")
+        else:
+            bot_states["post_bot"] = "failed"
+            logger.error("❌ Post Bot token is set, but module failed to load!")
+    else:
+        logger.info("ℹ️ Post Bot token is not configured or same as another bot. Separate polling skipped.")
+    
+    # ৫. সেলফ কিপ-অ্যালাইভ থ্রেড চালু করা
     threading.Thread(target=keep_alive_worker, daemon=True).start()
     
-    # ৫. Flask ওয়েব সার্ভার চালু করা ( Render এর রিকোয়েস্ট এক্সেপ্ট করার জন্য)
+    # ৬. Flask ওয়েব সার্ভার চালু করা ( Render এর রিকোয়েস্ট এক্সেপ্ট করার জন্য)
     logger.info(f"🚀 Starting Unified Flask server on port {PORT}...")
     app.run(host='0.0.0.0', port=PORT, debug=False)
