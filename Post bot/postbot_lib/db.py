@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import logging
 import os
 import re
@@ -45,7 +46,26 @@ _channel_schedules_col = None
 _scheduled_posts_col = None
 _detected_channels_col = None
 _counters_col = None
+_daily_stats_col = None
+_channel_stats_col = None
 _mongo_initialized = False
+
+
+def get_local_now(ts: Optional[float] = None) -> datetime:
+    """Current datetime in Bangladesh timezone (Asia/Dhaka / UTC+6 by default)."""
+    tz_name = (os.environ.get("BOT_TZ") or "Asia/Dhaka").strip() or "Asia/Dhaka"
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo(tz_name)
+    except Exception:
+        tz = timezone(timedelta(hours=6))
+    if ts is not None:
+        return datetime.fromtimestamp(float(ts), tz=tz)
+    return datetime.now(tz)
+
+
+def get_today_date_key(ts: Optional[float] = None) -> str:
+    return get_local_now(ts).strftime("%Y-%m-%d")
 
 
 def _scrub_mongo_err(err) -> str:
@@ -57,6 +77,7 @@ def init_db() -> None:
     global USING_MONGO, _mongo_client, _mongo_db, _mongo_initialized
     global _settings_col, _categories_col, _channels_col, _pending_col
     global _channel_schedules_col, _scheduled_posts_col, _detected_channels_col, _counters_col
+    global _daily_stats_col, _channel_stats_col
 
     with _lock:
         if _mongo_initialized:
@@ -91,6 +112,8 @@ def init_db() -> None:
                 _scheduled_posts_col = _mongo_db["postbot_scheduled_posts"]
                 _detected_channels_col = _mongo_db["postbot_detected_channels"]
                 _counters_col = _mongo_db["postbot_counters"]
+                _daily_stats_col = _mongo_db["postbot_daily_stats"]
+                _channel_stats_col = _mongo_db["postbot_channel_stats"]
 
                 USING_MONGO = True
                 logger.info(
@@ -103,13 +126,17 @@ def init_db() -> None:
                     _channels_col.create_index("category", background=True)
                     _channels_col.create_index("added_at", background=True)
                     _scheduled_posts_col.create_index(
-                        [("channel_id", 1), ("status", 1), ("id", 1)],
+                        [("channel_id", 1), ("status", 1), ("priority", -1), ("id", 1)],
                         background=True,
                     )
                     _scheduled_posts_col.create_index("id", unique=True, background=True)
                     _channel_schedules_col.create_index(
                         [("is_active", 1), ("next_run_at", 1)],
                         background=True,
+                    )
+                    _scheduled_posts_col.update_many(
+                        {"priority": {"$exists": False}},
+                        {"$set": {"priority": 0}},
                     )
                 except Exception as idx_err:
                     logger.warning(f"⚠️ Post Bot MongoDB index creation skipped: {_scrub_mongo_err(idx_err)}")
@@ -183,6 +210,7 @@ CREATE TABLE IF NOT EXISTS scheduled_posts (
     media_type TEXT,
     link TEXT,
     status TEXT NOT NULL DEFAULT 'pending',
+    priority INTEGER NOT NULL DEFAULT 0,
     created_at REAL DEFAULT (strftime('%s','now')),
     posted_at REAL
 );
@@ -195,6 +223,27 @@ CREATE TABLE IF NOT EXISTS detected_channels (
     title TEXT DEFAULT '',
     detected_at REAL DEFAULT (strftime('%s','now'))
 );
+
+CREATE TABLE IF NOT EXISTS daily_stats (
+    date_key TEXT PRIMARY KEY,
+    ok_count INTEGER NOT NULL DEFAULT 0,
+    fail_count INTEGER NOT NULL DEFAULT 0,
+    direct_ok INTEGER NOT NULL DEFAULT 0,
+    scheduled_ok INTEGER NOT NULL DEFAULT 0,
+    media_photo INTEGER NOT NULL DEFAULT 0,
+    media_animation INTEGER NOT NULL DEFAULT 0,
+    media_video INTEGER NOT NULL DEFAULT 0,
+    media_text INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS channel_daily_stats (
+    channel_id TEXT NOT NULL,
+    date_key TEXT NOT NULL,
+    ok_count INTEGER NOT NULL DEFAULT 0,
+    fail_count INTEGER NOT NULL DEFAULT 0,
+    last_posted_at REAL,
+    PRIMARY KEY (channel_id, date_key)
+);
 """
 
 
@@ -205,6 +254,10 @@ def _get_conn() -> sqlite3.Connection:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.executescript(_SCHEMA_SQL)
+        # Ensure priority column exists on older SQLite databases
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(scheduled_posts)").fetchall()}
+        if "priority" not in cols:
+            conn.execute("ALTER TABLE scheduled_posts ADD COLUMN priority INTEGER NOT NULL DEFAULT 0")
         conn.commit()
         _conn = conn
     return _conn
@@ -692,6 +745,7 @@ def add_scheduled_post(channel_id: str, file_id: Optional[str], media_type: str,
                 "media_type": media_type,
                 "link": link,
                 "status": "pending",
+                "priority": 0,
                 "created_at": time.time(),
                 "posted_at": None,
             }
@@ -702,8 +756,8 @@ def add_scheduled_post(channel_id: str, file_id: Optional[str], media_type: str,
         conn = _get_conn()
         conn.execute(
             """
-            INSERT INTO scheduled_posts (channel_id, file_id, media_type, link, status, created_at)
-            VALUES (?, ?, ?, ?, 'pending', ?)
+            INSERT INTO scheduled_posts (channel_id, file_id, media_type, link, status, priority, created_at)
+            VALUES (?, ?, ?, ?, 'pending', 0, ?)
             """,
             (cid, file_id, media_type, link, time.time()),
         )
@@ -804,7 +858,7 @@ def get_next_scheduled_post(channel_id: str) -> Optional[dict]:
     if USING_MONGO:
         doc = _scheduled_posts_col.find_one(
             {"channel_id": cid, "status": "pending"},
-            sort=[("id", 1)],
+            sort=[("priority", -1), ("id", 1)],
         )
         return _clean_doc(doc)
     with _lock:
@@ -813,7 +867,7 @@ def get_next_scheduled_post(channel_id: str) -> Optional[dict]:
             """
             SELECT * FROM scheduled_posts
             WHERE channel_id = ? AND status = 'pending'
-            ORDER BY id ASC
+            ORDER BY priority DESC, id ASC
             LIMIT 1
             """,
             (cid,),
@@ -822,14 +876,14 @@ def get_next_scheduled_post(channel_id: str) -> Optional[dict]:
 
 
 def claim_next_scheduled_post(channel_id: str) -> Optional[dict]:
-    """Atomically claim the oldest pending post for a channel so concurrent runs never double-post."""
+    """Atomically claim the highest-priority / oldest pending post for a channel so concurrent runs never double-post."""
     _ensure_ready()
     cid = str(channel_id)
     if USING_MONGO:
         doc = _scheduled_posts_col.find_one_and_update(
             {"channel_id": cid, "status": "pending"},
             {"$set": {"status": "processing"}},
-            sort=[("id", 1)],
+            sort=[("priority", -1), ("id", 1)],
             return_document=ReturnDocument.AFTER,
         )
         return _clean_doc(doc)
@@ -840,7 +894,7 @@ def claim_next_scheduled_post(channel_id: str) -> Optional[dict]:
             """
             SELECT * FROM scheduled_posts
             WHERE channel_id = ? AND status = 'pending'
-            ORDER BY id ASC
+            ORDER BY priority DESC, id ASC
             LIMIT 1
             """,
             (cid,),
@@ -853,6 +907,190 @@ def claim_next_scheduled_post(channel_id: str) -> Optional[dict]:
         )
         conn.commit()
         return dict(row)
+
+
+def count_total_pending_scheduled_posts() -> int:
+    _ensure_ready()
+    if USING_MONGO:
+        return int(_scheduled_posts_col.count_documents({"status": "pending"}))
+    with _lock:
+        conn = _get_conn()
+        return int(conn.execute("SELECT COUNT(*) FROM scheduled_posts WHERE status = 'pending'").fetchone()[0])
+
+
+def list_pending_scheduled_posts(channel_id: str, limit: int = 5, offset: int = 0) -> list:
+    _ensure_ready()
+    cid = str(channel_id)
+    lim = max(1, int(limit))
+    off = max(0, int(offset))
+    if USING_MONGO:
+        docs = list(
+            _scheduled_posts_col.find({"channel_id": cid, "status": "pending"})
+            .sort([("priority", -1), ("id", 1)])
+        )
+        return [_clean_doc(d) for d in docs[off : off + lim]]
+    with _lock:
+        conn = _get_conn()
+        rows = conn.execute(
+            """
+            SELECT * FROM scheduled_posts
+            WHERE channel_id = ? AND status = 'pending'
+            ORDER BY priority DESC, id ASC
+            LIMIT ? OFFSET ?
+            """,
+            (cid, lim, off),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_scheduled_post_by_id(post_id: int) -> Optional[dict]:
+    _ensure_ready()
+    pid = int(post_id)
+    if USING_MONGO:
+        return _clean_doc(_scheduled_posts_col.find_one({"id": pid}))
+    with _lock:
+        conn = _get_conn()
+        row = conn.execute("SELECT * FROM scheduled_posts WHERE id = ?", (pid,)).fetchone()
+        return dict(row) if row else None
+
+
+def claim_scheduled_post_by_id(post_id: int) -> Optional[dict]:
+    """Atomically claim a specific pending post by ID so it cannot be double-posted."""
+    _ensure_ready()
+    pid = int(post_id)
+    if USING_MONGO:
+        doc = _scheduled_posts_col.find_one_and_update(
+            {"id": pid, "status": "pending"},
+            {"$set": {"status": "processing"}},
+            return_document=ReturnDocument.AFTER,
+        )
+        return _clean_doc(doc)
+    with _lock:
+        conn = _get_conn()
+        row = conn.execute(
+            "SELECT * FROM scheduled_posts WHERE id = ? AND status = 'pending'",
+            (pid,),
+        ).fetchone()
+        if not row:
+            return None
+        conn.execute("UPDATE scheduled_posts SET status = 'processing' WHERE id = ?", (pid,))
+        conn.commit()
+        return dict(row)
+
+
+def delete_scheduled_post_by_id(post_id: int) -> Optional[dict]:
+    """Delete a single pending post by ID and return the deleted post record."""
+    _ensure_ready()
+    pid = int(post_id)
+    if USING_MONGO:
+        doc = _scheduled_posts_col.find_one({"id": pid, "status": "pending"})
+        if not doc:
+            return None
+        _scheduled_posts_col.delete_one({"id": pid, "status": "pending"})
+        return _clean_doc(doc)
+    with _lock:
+        conn = _get_conn()
+        row = conn.execute(
+            "SELECT * FROM scheduled_posts WHERE id = ? AND status = 'pending'",
+            (pid,),
+        ).fetchone()
+        if not row:
+            return None
+        conn.execute("DELETE FROM scheduled_posts WHERE id = ? AND status = 'pending'", (pid,))
+        conn.commit()
+        return dict(row)
+
+
+def move_scheduled_post_to_top(post_id: int) -> Optional[dict]:
+    """Bump a pending queued post to the front of its channel's queue."""
+    _ensure_ready()
+    pid = int(post_id)
+    if USING_MONGO:
+        doc = _scheduled_posts_col.find_one({"id": pid, "status": "pending"})
+        if not doc:
+            return None
+        cid = doc["channel_id"]
+        top_doc = _scheduled_posts_col.find_one(
+            {"channel_id": cid, "status": "pending"},
+            sort=[("priority", -1), ("id", 1)],
+        )
+        max_prio = int((top_doc or {}).get("priority") or 0)
+        new_prio = max_prio + 1
+        _scheduled_posts_col.update_one({"id": pid, "status": "pending"}, {"$set": {"priority": new_prio}})
+        doc["priority"] = new_prio
+        return _clean_doc(doc)
+    with _lock:
+        conn = _get_conn()
+        row = conn.execute(
+            "SELECT * FROM scheduled_posts WHERE id = ? AND status = 'pending'",
+            (pid,),
+        ).fetchone()
+        if not row:
+            return None
+        cid = row["channel_id"]
+        max_prio = conn.execute(
+            "SELECT COALESCE(MAX(priority), 0) FROM scheduled_posts WHERE channel_id = ? AND status = 'pending'",
+            (cid,),
+        ).fetchone()[0]
+        new_prio = int(max_prio or 0) + 1
+        conn.execute(
+            "UPDATE scheduled_posts SET priority = ? WHERE id = ? AND status = 'pending'",
+            (new_prio, pid),
+        )
+        conn.commit()
+        out = dict(row)
+        out["priority"] = new_prio
+        return out
+
+
+def set_all_schedules_active(active: bool) -> int:
+    """Pause or resume all configured channel schedules. Returns number of schedules updated."""
+    _ensure_ready()
+    now = time.time()
+    if USING_MONGO:
+        scheds = list(_channel_schedules_col.find({}))
+        changed = 0
+        for s in scheds:
+            cid = s.get("channel_id")
+            if not cid:
+                continue
+            if active:
+                existing_next = s.get("next_run_at")
+                mins = int(s.get("interval_minutes") or 60)
+                next_run = existing_next if (existing_next and existing_next > now) else (now + mins * 60)
+                _channel_schedules_col.update_one(
+                    {"_id": cid},
+                    {"$set": {"is_active": True, "next_run_at": next_run}},
+                )
+            else:
+                _channel_schedules_col.update_one(
+                    {"_id": cid},
+                    {"$set": {"is_active": False}},
+                )
+            changed += 1
+        return changed
+    with _lock:
+        conn = _get_conn()
+        rows = conn.execute("SELECT channel_id, interval_minutes, next_run_at FROM channel_schedules").fetchall()
+        changed = 0
+        for r in rows:
+            cid = r["channel_id"]
+            if active:
+                existing_next = r["next_run_at"]
+                mins = int(r["interval_minutes"] or 60)
+                next_run = existing_next if (existing_next and existing_next > now) else (now + mins * 60)
+                conn.execute(
+                    "UPDATE channel_schedules SET is_active = 1, next_run_at = ? WHERE channel_id = ?",
+                    (next_run, cid),
+                )
+            else:
+                conn.execute(
+                    "UPDATE channel_schedules SET is_active = 0 WHERE channel_id = ?",
+                    (cid,),
+                )
+            changed += 1
+        conn.commit()
+        return changed
 
 
 def mark_scheduled_post_done(post_id: int, channel_id: str, ok: bool) -> None:
@@ -979,3 +1217,236 @@ def clear_pending(admin_chat_id: int) -> None:
         conn = _get_conn()
         conn.execute("DELETE FROM pending WHERE chat_id = ?", (cid,))
         conn.commit()
+
+
+# ---------- post analytics (all-time / today / yesterday / 7d / 30d / per-channel) ----------
+
+def record_post_event(
+    channel_id: str,
+    source: str = "direct",
+    media_type: str = "photo",
+    ok: bool = True,
+    ts: Optional[float] = None,
+) -> None:
+    """Record a direct or scheduled post attempt into isolated daily & per-channel analytics."""
+    try:
+        _ensure_ready()
+        cid = str(channel_id)
+        now_ts = float(ts) if ts is not None else time.time()
+        date_key = get_today_date_key(now_ts)
+        src = "scheduled" if source == "scheduled" else "direct"
+        mtype = media_type if media_type in ("photo", "animation", "video", "text") else "text"
+
+        ok_i = 1 if ok else 0
+        fail_i = 0 if ok else 1
+        direct_ok_i = 1 if (ok and src == "direct") else 0
+        sched_ok_i = 1 if (ok and src == "scheduled") else 0
+        m_photo = 1 if (ok and mtype == "photo") else 0
+        m_anim = 1 if (ok and mtype == "animation") else 0
+        m_video = 1 if (ok and mtype == "video") else 0
+        m_text = 1 if (ok and mtype == "text") else 0
+
+        if USING_MONGO:
+            inc_daily = {
+                "ok_count": ok_i,
+                "fail_count": fail_i,
+                "direct_ok": direct_ok_i,
+                "scheduled_ok": sched_ok_i,
+                "media_photo": m_photo,
+                "media_animation": m_anim,
+                "media_video": m_video,
+                "media_text": m_text,
+            }
+            for target_id in (date_key, "__total__"):
+                _daily_stats_col.update_one(
+                    {"_id": target_id},
+                    {"$set": {"date_key": target_id}, "$inc": inc_daily},
+                    upsert=True,
+                )
+
+            ch_inc = {"ok_count": ok_i, "fail_count": fail_i}
+            if ok:
+                ch_inc[f"days.{date_key}"] = 1
+            _channel_stats_col.update_one(
+                {"_id": cid},
+                {
+                    "$set": {"channel_id": cid, "last_posted_at": now_ts},
+                    "$inc": ch_inc,
+                },
+                upsert=True,
+            )
+            return
+
+        with _lock:
+            conn = _get_conn()
+            for target_id in (date_key, "__total__"):
+                conn.execute(
+                    """
+                    INSERT INTO daily_stats (
+                        date_key, ok_count, fail_count, direct_ok, scheduled_ok,
+                        media_photo, media_animation, media_video, media_text
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(date_key) DO UPDATE SET
+                        ok_count = ok_count + excluded.ok_count,
+                        fail_count = fail_count + excluded.fail_count,
+                        direct_ok = direct_ok + excluded.direct_ok,
+                        scheduled_ok = scheduled_ok + excluded.scheduled_ok,
+                        media_photo = media_photo + excluded.media_photo,
+                        media_animation = media_animation + excluded.media_animation,
+                        media_video = media_video + excluded.media_video,
+                        media_text = media_text + excluded.media_text
+                    """,
+                    (target_id, ok_i, fail_i, direct_ok_i, sched_ok_i, m_photo, m_anim, m_video, m_text),
+                )
+            conn.execute(
+                """
+                INSERT INTO channel_daily_stats (channel_id, date_key, ok_count, fail_count, last_posted_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(channel_id, date_key) DO UPDATE SET
+                    ok_count = ok_count + excluded.ok_count,
+                    fail_count = fail_count + excluded.fail_count,
+                    last_posted_at = excluded.last_posted_at
+                """,
+                (cid, date_key, ok_i, fail_i, now_ts),
+            )
+            conn.commit()
+    except Exception as e:
+        logger.warning(f"⚠️ PostBot analytics record error: {e}")
+
+
+def get_analytics_summary() -> dict:
+    """Return all-time, today, yesterday, last 7 days, last 30 days, and 7-day breakdown stats."""
+    _ensure_ready()
+    today_date = get_local_now().date()
+    keys_30 = [(today_date - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(30)]
+    today_key = keys_30[0]
+    yesterday_key = keys_30[1]
+    keys_7 = keys_30[:7]
+
+    by_key: dict[str, dict] = {}
+    if USING_MONGO:
+        docs = _daily_stats_col.find({"_id": {"$in": ["__total__", *keys_30]}})
+        for d in docs:
+            dk = d.get("date_key") or d.get("_id")
+            if dk:
+                by_key[str(dk)] = dict(d)
+    else:
+        with _lock:
+            conn = _get_conn()
+            all_keys = ["__total__", *keys_30]
+            placeholders = ",".join("?" * len(all_keys))
+            rows = conn.execute(
+                f"SELECT * FROM daily_stats WHERE date_key IN ({placeholders})",
+                all_keys,
+            ).fetchall()
+            for r in rows:
+                by_key[str(r["date_key"])] = dict(r)
+
+    def _g(key: str, field: str) -> int:
+        return int((by_key.get(key) or {}).get(field) or 0)
+
+    daily_7d = []
+    for k in keys_7:
+        daily_7d.append(
+            {
+                "date_key": k,
+                "ok": _g(k, "ok_count"),
+                "fail": _g(k, "fail_count"),
+                "direct_ok": _g(k, "direct_ok"),
+                "scheduled_ok": _g(k, "scheduled_ok"),
+            }
+        )
+
+    return {
+        "today_key": today_key,
+        "yesterday_key": yesterday_key,
+        "total_ok": _g("__total__", "ok_count"),
+        "total_fail": _g("__total__", "fail_count"),
+        "total_direct_ok": _g("__total__", "direct_ok"),
+        "total_scheduled_ok": _g("__total__", "scheduled_ok"),
+        "media": {
+            "photo": _g("__total__", "media_photo"),
+            "animation": _g("__total__", "media_animation"),
+            "video": _g("__total__", "media_video"),
+            "text": _g("__total__", "media_text"),
+        },
+        "today_ok": _g(today_key, "ok_count"),
+        "today_fail": _g(today_key, "fail_count"),
+        "today_direct_ok": _g(today_key, "direct_ok"),
+        "today_scheduled_ok": _g(today_key, "scheduled_ok"),
+        "yesterday_ok": _g(yesterday_key, "ok_count"),
+        "yesterday_direct_ok": _g(yesterday_key, "direct_ok"),
+        "yesterday_scheduled_ok": _g(yesterday_key, "scheduled_ok"),
+        "last_7d_ok": sum(_g(k, "ok_count") for k in keys_7),
+        "last_7d_direct_ok": sum(_g(k, "direct_ok") for k in keys_7),
+        "last_7d_scheduled_ok": sum(_g(k, "scheduled_ok") for k in keys_7),
+        "last_30d_ok": sum(_g(k, "ok_count") for k in keys_30),
+        "last_30d_direct_ok": sum(_g(k, "direct_ok") for k in keys_30),
+        "last_30d_scheduled_ok": sum(_g(k, "scheduled_ok") for k in keys_30),
+        "daily_7d": daily_7d,
+    }
+
+
+def get_channel_analytics() -> list:
+    """Return per-channel analytics sorted by total successful posts descending."""
+    _ensure_ready()
+    today_date = get_local_now().date()
+    today_key = today_date.strftime("%Y-%m-%d")
+    keys_7 = {(today_date - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(7)}
+
+    results: list[dict] = []
+    if USING_MONGO:
+        for d in _channel_stats_col.find({}):
+            cid = str(d.get("channel_id") or d.get("_id") or "")
+            if not cid:
+                continue
+            days_map = d.get("days") if isinstance(d.get("days"), dict) else {}
+            today_ok = int(days_map.get(today_key) or 0)
+            last_7d_ok = sum(int(days_map.get(k) or 0) for k in keys_7)
+            results.append(
+                {
+                    "channel_id": cid,
+                    "total_ok": int(d.get("ok_count") or 0),
+                    "total_fail": int(d.get("fail_count") or 0),
+                    "today_ok": today_ok,
+                    "last_7d_ok": last_7d_ok,
+                    "last_posted_at": d.get("last_posted_at"),
+                }
+            )
+    else:
+        with _lock:
+            conn = _get_conn()
+            rows = conn.execute(
+                "SELECT channel_id, date_key, ok_count, fail_count, last_posted_at FROM channel_daily_stats"
+            ).fetchall()
+            agg: dict[str, dict] = {}
+            for r in rows:
+                cid = str(r["channel_id"])
+                dk = str(r["date_key"])
+                entry = agg.setdefault(
+                    cid,
+                    {
+                        "channel_id": cid,
+                        "total_ok": 0,
+                        "total_fail": 0,
+                        "today_ok": 0,
+                        "last_7d_ok": 0,
+                        "last_posted_at": None,
+                    },
+                )
+                ok_v = int(r["ok_count"] or 0)
+                fail_v = int(r["fail_count"] or 0)
+                entry["total_ok"] += ok_v
+                entry["total_fail"] += fail_v
+                if dk == today_key:
+                    entry["today_ok"] += ok_v
+                if dk in keys_7:
+                    entry["last_7d_ok"] += ok_v
+                lp = r["last_posted_at"]
+                if lp is not None and (entry["last_posted_at"] is None or lp > entry["last_posted_at"]):
+                    entry["last_posted_at"] = lp
+            results = list(agg.values())
+
+    results.sort(key=lambda x: (-x["total_ok"], -x["today_ok"], x["channel_id"]))
+    return results

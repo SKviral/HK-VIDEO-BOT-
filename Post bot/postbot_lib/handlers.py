@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 import threading
+import time
+from datetime import datetime
 from typing import Optional
 
 from postbot_lib.config import get_admin_ids
@@ -82,12 +85,16 @@ def build_main_menu(settings: dict = None) -> dict:
     s = settings if settings is not None else db.get_settings()
     mode = s.get("order_mode", "link_first")
     silent = s.get("silent_mode", "off") == "on"
+    total_q = db.count_total_pending_scheduled_posts()
+    q_label = f"📥 কিউ ম্যানেজার ({total_q})" if total_q > 0 else "📥 কিউ ম্যানেজার"
     return inline_keyboard([
         [{"text": "➕ চ্যানেল যোগ", "callback_data": "add_channel", "style": "success"},
          {"text": "➖ চ্যানেল বাদ", "callback_data": "remove_channel", "style": "danger"}],
         [{"text": "📋 চ্যানেল লিস্ট", "callback_data": "list_channels", "style": "primary"},
          {"text": "📁 ক্যাটাগরি", "callback_data": "manage_categories", "style": "primary"}],
-        [{"text": "⏰ শিডিউল পোস্ট", "callback_data": "schedule_menu", "style": "success"}],
+        [{"text": "⏰ শিডিউল পোস্ট", "callback_data": "schedule_menu", "style": "success"},
+         {"text": q_label, "callback_data": "queue_manager", "style": "primary"}],
+        [{"text": "📊 পোস্ট অ্যানালিটিক্স", "callback_data": "analytics_menu", "style": "success"}],
         [{"text": "✏️ হেডার সেট", "callback_data": "set_header", "style": "primary"},
          {"text": "✏️ ফুটার সেট", "callback_data": "set_footer", "style": "primary"}],
         [{"text": "👁 হেডার/ফুটার দেখাও", "callback_data": "view_hf", "style": "success"}],
@@ -117,8 +124,10 @@ def help_text(settings: dict = None) -> str:
         f"সাইলেন্ট মোড: {silent_label(silent)}\n\n"
         "ব্যবহার:\n" + steps + "\n"
         "   - ক্যাটাগরি যোগ করা থাকলে পোস্ট করার আগে ক্যাটাগরি সিলেক্ট করতে পারবে\n"
-        "   - '⏰ শিডিউল পোস্ট' থেকে নির্দিষ্ট চ্যানেলে অনেকগুলো পোস্ট কিউ করে টাইম পরপর অটো পোস্ট করতে পারবে\n\n"
-        "মেনু থেকে অর্ডার, সাইলেন্ট মোড, ক্যাটাগরি, শিডিউল, চ্যানেল, হেডার ও ফুটার ম্যানেজ করতে পারো।"
+        "   - '⏰ শিডিউল পোস্ট' থেকে নির্দিষ্ট চ্যানেলে অনেকগুলো পোস্ট কিউ করে টাইম পরপর অটো পোস্ট করতে পারবে\n"
+        "   - '📥 কিউ ম্যানেজার' থেকে সব কিউ পোস্ট দেখা, প্রিভিউ, সবার আগে আনা ও ডিলিট করা যাবে\n"
+        "   - '📊 পোস্ট অ্যানালিটিক্স' থেকে আজ, গতকাল, ৭ দিন, ৩০ দিন ও মোট সফল পোস্টের হিসাব দেখা যাবে\n\n"
+        "মেনু থেকে অর্ডার, সাইলেন্ট মোড, ক্যাটাগরি, শিডিউল, কিউ, অ্যানালিটিক্স, চ্যানেল, হেডার ও ফুটার ম্যানেজ করতে পারো।"
     )
 
 
@@ -175,7 +184,9 @@ def post_to_channels(admin_chat_id, file_id: str, link: str, media_type: str, ca
     sent, failed = 0, []
     for ch in channels:
         result = send_single_post(ch["chat_id"], file_id, link, media_type, settings=settings)
-        if result.get("ok"):
+        ok = bool(result.get("ok"))
+        db.record_post_event(ch["chat_id"], source="direct", media_type=media_type, ok=ok)
+        if ok:
             sent += 1
         else:
             logger.warning(
@@ -203,14 +214,16 @@ def process_due_schedules() -> dict:
             post = db.claim_next_scheduled_post(ch_id)
             if not post:
                 continue
+            mtype = post.get("media_type") or "photo"
             result = send_single_post(
                 ch_id,
                 post.get("file_id"),
                 post.get("link") or "",
-                post.get("media_type") or "photo",
+                mtype,
                 settings=settings,
             )
             ok = bool(result.get("ok"))
+            db.record_post_event(ch_id, source="scheduled", media_type=mtype, ok=ok)
             if not ok:
                 logger.warning(
                     f"PostBot scheduled post #{post['id']} failed for channel {ch_id}: {result.get('description') or result}"
@@ -448,8 +461,9 @@ def show_channel_schedule_dashboard(chat_id, channel_id: str) -> None:
         [{"text": toggle_btn_text, "callback_data": f"sched_toggle:{channel_id}", "style": toggle_btn_style}],
     ]
     if pending_cnt > 0:
+        rows.append([{"text": f"📋 কিউ পোস্ট দেখো ও ম্যানেজ ({pending_cnt})", "callback_data": f"q_view:{channel_id}:0", "style": "primary"}])
         rows.append([{"text": "🚀 এখনই ১টা পোস্ট করো", "callback_data": f"sched_post_now:{channel_id}", "style": "primary"}])
-        rows.append([{"text": "🗑️ কিউ খালি করো", "callback_data": f"sched_clear:{channel_id}", "style": "danger"}])
+        rows.append([{"text": "🗑️ কিউ খালি করো", "callback_data": f"q_clear_ask:{channel_id}", "style": "danger"}])
     rows.append([
         {"text": "🔙 চ্যানেল লিস্ট", "callback_data": "schedule_menu", "style": "primary"},
         {"text": "🏠 মেইন মেনু", "callback_data": "main_menu", "style": "primary"},
@@ -488,6 +502,364 @@ def show_header_footer(chat_id) -> None:
     header = s.get("header") or "(খালি)"
     footer = s.get("footer") or "(খালি)"
     send_message(chat_id, f"হেডার:\n{header}\n\nফুটার:\n{footer}")
+
+
+# ---------- analytics & queue manager views ----------
+
+_MEDIA_ICONS = {
+    "photo": "🖼️ ছবি",
+    "animation": "🎞️ GIF",
+    "video": "🎬 ভিডিও",
+    "text": "📝 টেক্সট",
+}
+_QUEUE_PAGE_SIZE = 5
+
+
+def _short_date_label(date_key: str) -> str:
+    try:
+        dt = datetime.strptime(date_key, "%Y-%m-%d")
+        return dt.strftime("%d %b")
+    except Exception:
+        return date_key
+
+
+def _format_eta(target_ts: Optional[float], is_active: bool) -> str:
+    if not is_active:
+        return "বিরতিতে ⏸️"
+    if not target_ts:
+        return "শিগগিরই"
+    diff = int(round(target_ts - time.time()))
+    if diff <= 30:
+        return "শিগগিরই"
+    mins = max(1, (diff + 30) // 60)
+    if mins < 60:
+        return f"~{mins} মিনিট পর"
+    hours, rem = divmod(mins, 60)
+    if hours < 24:
+        return f"~{hours} ঘন্টা {rem} মি." if rem else f"~{hours} ঘন্টা পর"
+    days, rem_h = divmod(hours, 24)
+    return f"~{days} দিন {rem_h} ঘ." if rem_h else f"~{days} দিন পর"
+
+
+def _truncate(text: str, limit: int = 38) -> str:
+    clean = " ".join((text or "").split())
+    if not clean:
+        return "(ক্যাপশন/লিংক নেই)"
+    return clean if len(clean) <= limit else clean[: limit - 1] + "…"
+
+
+def _bar(value: int, max_val: int, width: int = 8) -> str:
+    if max_val <= 0 or value <= 0:
+        return "░" * width
+    filled = max(1, int(round((value / max_val) * width)))
+    filled = min(width, filled)
+    return ("▓" * filled) + ("░" * (width - filled))
+
+
+def show_analytics_dashboard(chat_id) -> None:
+    stats = db.get_analytics_summary()
+    counts = db.count_pending_scheduled_posts()
+    schedules = db.list_channel_schedules()
+
+    total_q = sum(counts.values())
+    q_channels = sum(1 for v in counts.values() if v > 0)
+    active_sched = sum(1 for sc in schedules.values() if sc.get("is_active"))
+    paused_sched = sum(1 for sc in schedules.values() if not sc.get("is_active"))
+
+    today_lbl = _short_date_label(stats["today_key"])
+    yest_lbl = _short_date_label(stats["yesterday_key"])
+    media = stats["media"]
+
+    fail_line = f"\n   • ❌ ব্যর্থ পোস্ট: {stats['total_fail']} টি" if stats["total_fail"] > 0 else ""
+    today_sub = (
+        f" (⚡{stats['today_direct_ok']} | ⏰{stats['today_scheduled_ok']})"
+        if stats["today_ok"] > 0
+        else ""
+    )
+
+    text = (
+        "📊 পোস্ট অ্যানালিটিক্স ড্যাশবোর্ড\n\n"
+        f"✅ সর্বমোট সফল পোস্ট: {stats['total_ok']} টি\n"
+        f"   • ⚡ ডিরেক্ট পোস্ট: {stats['total_direct_ok']} টি\n"
+        f"   • ⏰ শিডিউল পোস্ট: {stats['total_scheduled_ok']} টি"
+        f"{fail_line}\n\n"
+        "📅 সময়ভিত্তিক সফল পোস্ট (BD সময়):\n"
+        f"   • 🟢 আজ ({today_lbl}): {stats['today_ok']} টি{today_sub}\n"
+        f"   • 🔵 গতকাল ({yest_lbl}): {stats['yesterday_ok']} টি\n"
+        f"   • 📆 গত ৭ দিন: {stats['last_7d_ok']} টি\n"
+        f"   • 🗓️ গত ৩০ দিন: {stats['last_30d_ok']} টি\n\n"
+        "🎬 মিডিয়া ধরন (মোট সফল):\n"
+        f"   🖼️ ছবি: {media['photo']} | 🎞️ GIF: {media['animation']} | 🎬 ভিডিও: {media['video']}"
+        + (f" | 📝 টেক্সট: {media['text']}" if media.get("text") else "")
+        + "\n\n"
+        "📥 বর্তমান কিউ স্ট্যাটাস:\n"
+        f"   • কিউতে আছে: {total_q} টি পোস্ট ({q_channels} টি চ্যানেলে)\n"
+        f"   • শিডিউল চালু: {active_sched} টি | বিরতিতে: {paused_sched} টি"
+    )
+
+    q_btn = f"📥 কিউ ম্যানেজার ({total_q})" if total_q > 0 else "📥 কিউ ম্যানেজার"
+    kb = inline_keyboard([
+        [{"text": "📅 গত ৭ দিনের দিনভিত্তিক", "callback_data": "analytics_days", "style": "primary"},
+         {"text": "📢 চ্যানেল-ভিত্তিক", "callback_data": "analytics_channels", "style": "primary"}],
+        [{"text": q_btn, "callback_data": "queue_manager", "style": "success"},
+         {"text": "🔄 রিফ্রেশ", "callback_data": "analytics_menu", "style": "primary"}],
+        [{"text": "🔙 মেইন মেনু", "callback_data": "main_menu", "style": "primary"}],
+    ])
+    send_message(chat_id, text, reply_markup=kb)
+
+
+def show_analytics_7days(chat_id) -> None:
+    stats = db.get_analytics_summary()
+    days = stats["daily_7d"]
+    max_ok = max((d["ok"] for d in days), default=0)
+
+    lines = ["📅 গত ৭ দিনের সফল পোস্ট (দিনভিত্তিক)\n"]
+    for idx, d in enumerate(days):
+        if idx == 0:
+            tag = f"আজ ({_short_date_label(d['date_key'])})"
+        elif idx == 1:
+            tag = f"গতকাল ({_short_date_label(d['date_key'])})"
+        else:
+            tag = _short_date_label(d["date_key"])
+        bar = _bar(d["ok"], max_ok)
+        sub = f" [⚡{d['direct_ok']}|⏰{d['scheduled_ok']}]" if d["ok"] > 0 else ""
+        lines.append(f"{bar}  {tag}: {d['ok']} টি{sub}")
+
+    avg = stats["last_7d_ok"] / 7.0
+    lines.append(f"\n📊 ৭ দিনের মোট: {stats['last_7d_ok']} টি (দৈনিক গড়: {avg:.1f} টি)")
+    lines.append(f"🗓️ গত ৩০ দিনের মোট: {stats['last_30d_ok']} টি")
+
+    kb = inline_keyboard([
+        [{"text": "📊 মূল অ্যানালিটিক্স", "callback_data": "analytics_menu", "style": "success"},
+         {"text": "📢 চ্যানেল-ভিত্তিক", "callback_data": "analytics_channels", "style": "primary"}],
+        [{"text": "🔙 মেইন মেনু", "callback_data": "main_menu", "style": "primary"}],
+    ])
+    send_message(chat_id, "\n".join(lines), reply_markup=kb)
+
+
+def show_analytics_channels(chat_id) -> None:
+    ch_stats = db.get_channel_analytics()
+    counts = db.count_pending_scheduled_posts()
+    channels = db.list_channels()
+
+    stats_map = {item["channel_id"]: item for item in ch_stats}
+    all_cids = list(stats_map.keys())
+    for ch in channels:
+        if ch["chat_id"] not in stats_map:
+            all_cids.append(ch["chat_id"])
+
+    if not all_cids:
+        send_message(
+            chat_id,
+            "📢 এখনো কোনো চ্যানেল বা পোস্টের ডেটা নেই।",
+            reply_markup=inline_keyboard([
+                [{"text": "📊 মূল অ্যানালিটিক্স", "callback_data": "analytics_menu", "style": "primary"}],
+                [{"text": "🔙 মেইন মেনু", "callback_data": "main_menu", "style": "primary"}],
+            ]),
+        )
+        return
+
+    lines = ["📢 চ্যানেল-ভিত্তিক পোস্ট অ্যানালিটিক্স\n"]
+    for idx, cid in enumerate(all_cids[:25], start=1):
+        st = stats_map.get(cid) or {}
+        name = resolve_channel_name(cid)
+        tot = st.get("total_ok", 0)
+        tod = st.get("today_ok", 0)
+        d7 = st.get("last_7d_ok", 0)
+        q_cnt = counts.get(cid, 0)
+        lines.append(f"{idx}. 📢 {name}\n   ✅ মোট: {tot} | 🟢 আজ: {tod} | 📆 ৭ দিন: {d7} | 📥 কিউ: {q_cnt}")
+
+    if len(all_cids) > 25:
+        lines.append(f"\n… এবং আরও {len(all_cids) - 25} টি চ্যানেল")
+
+    kb = inline_keyboard([
+        [{"text": "📊 মূল অ্যানালিটিক্স", "callback_data": "analytics_menu", "style": "success"},
+         {"text": "📥 কিউ ম্যানেজার", "callback_data": "queue_manager", "style": "primary"}],
+        [{"text": "🔙 মেইন মেনু", "callback_data": "main_menu", "style": "primary"}],
+    ])
+    send_message(chat_id, "\n".join(lines), reply_markup=kb)
+
+
+def show_queue_manager(chat_id) -> None:
+    channels = db.list_channels()
+    counts = db.count_pending_scheduled_posts()
+    schedules = db.list_channel_schedules()
+
+    ch_map = {c["chat_id"]: c for c in channels}
+    # Include any channel IDs that still have pending posts even if removed from channel list
+    ordered_cids = [c["chat_id"] for c in channels]
+    for cid in counts:
+        if cid not in ch_map:
+            ordered_cids.append(cid)
+
+    if not ordered_cids:
+        send_message(
+            chat_id,
+            "📥 কিউ ম্যানেজার\n\nকোনো চ্যানেল যোগ করা নেই। আগে মেনু থেকে চ্যানেল যোগ করো।",
+            reply_markup=build_main_menu(),
+        )
+        return
+
+    # Sort channels with pending posts first (descending count), then others
+    ordered_cids.sort(key=lambda cid: (-counts.get(cid, 0), resolve_channel_name(ch_map.get(cid, cid)).lower()))
+
+    total_q = sum(counts.values())
+    q_ch = sum(1 for v in counts.values() if v > 0)
+    active_cnt = sum(1 for sc in schedules.values() if sc.get("is_active"))
+    paused_cnt = sum(1 for sc in schedules.values() if not sc.get("is_active"))
+
+    lines = [
+        "📥 কিউ ম্যানেজার (সব চ্যানেল)\n",
+        f"📦 মোট কিউতে থাকা পোস্ট: {total_q} টি ({q_ch}/{len(ordered_cids)} চ্যানেলে)",
+        f"⚙️ শিডিউল: ▶️ চালু {active_cnt} টি | ⏸️ বিরতি {paused_cnt} টি\n",
+        "চ্যানেল সিলেক্ট করে কিউ পোস্ট দেখতে ও ম্যানেজ করতে পারো:",
+    ]
+
+    rows = []
+    for cid in ordered_cids:
+        cname = resolve_channel_name(ch_map.get(cid, cid))
+        cnt = counts.get(cid, 0)
+        sched = schedules.get(cid)
+        if sched:
+            icon = "▶️" if sched["is_active"] else "⏸️"
+            eta = _format_eta(sched.get("next_run_at"), sched["is_active"]) if cnt > 0 else "খালি"
+            meta = f"{cnt}টি | {format_interval(sched['interval_minutes'])} {icon}"
+            if cnt > 0 and sched["is_active"]:
+                lines.append(f"• 📢 {cname}: {cnt}টি ({eta})")
+            elif cnt > 0:
+                lines.append(f"• 📢 {cname}: {cnt}টি (বিরতিতে ⏸️)")
+            style = "success" if (cnt > 0 and sched["is_active"]) else "primary"
+        else:
+            meta = f"{cnt}টি | টাইম নেই"
+            if cnt > 0:
+                lines.append(f"• 📢 {cname}: {cnt}টি (টাইম সেট নেই)")
+            style = "primary"
+        rows.append([{"text": f"📢 {cname} ({meta})", "callback_data": f"q_view:{cid}:0", "style": style}])
+
+    if schedules:
+        rows.append([
+            {"text": "▶️ সব শিডিউল চালু", "callback_data": "q_all_on", "style": "success"},
+            {"text": "⏸️ সব শিডিউল বিরতি", "callback_data": "q_all_off", "style": "danger"},
+        ])
+    rows.append([
+        {"text": "📊 অ্যানালিটিক্স", "callback_data": "analytics_menu", "style": "primary"},
+        {"text": "🔄 রিফ্রেশ", "callback_data": "queue_manager", "style": "primary"},
+    ])
+    rows.append([{"text": "🔙 মেইন মেনু", "callback_data": "main_menu", "style": "primary"}])
+
+    send_message(chat_id, "\n".join(lines), reply_markup=inline_keyboard(rows))
+
+
+def show_channel_queue_page(chat_id, channel_id: str, page: int = 0) -> None:
+    ch_name = resolve_channel_name(channel_id)
+    total = db.count_pending_scheduled_posts(channel_id)
+    sched = db.get_channel_schedule(channel_id)
+
+    if sched:
+        interval_txt = format_interval(sched["interval_minutes"])
+        is_active = bool(sched["is_active"])
+        status_txt = "চালু ▶️" if is_active else "বিরতি ⏸️"
+        eta_txt = _format_eta(sched.get("next_run_at"), is_active) if total > 0 else "কিউ খালি"
+        toggle_txt = "⏸️ বিরতি দাও" if is_active else "▶️ চালু করো"
+        toggle_style = "danger" if is_active else "success"
+    else:
+        interval_txt = "সেট নেই"
+        is_active = False
+        status_txt = "বন্ধ ⏸️"
+        eta_txt = "টাইম সেট নেই"
+        toggle_txt = "▶️ চালু (১ ঘন্টা)"
+        toggle_style = "success"
+
+    total_pages = max(1, math.ceil(total / _QUEUE_PAGE_SIZE)) if total > 0 else 1
+    page = max(0, min(int(page), total_pages - 1))
+    offset = page * _QUEUE_PAGE_SIZE
+    items = db.list_pending_scheduled_posts(channel_id, limit=_QUEUE_PAGE_SIZE, offset=offset) if total > 0 else []
+
+    lines = [
+        f"📥 চ্যানেল কিউ ম্যানেজার — 📢 {ch_name}\n",
+        f"📦 মোট কিউ পোস্ট: {total} টি (পৃষ্ঠা {page + 1}/{total_pages})",
+        f"⏱️ ইন্টারভাল: {interval_txt} | স্ট্যাটাস: {status_txt}",
+        f"🕒 পরবর্তী পোস্ট: {eta_txt}\n",
+    ]
+
+    rows = []
+    if not items:
+        lines.append("এই চ্যানেলের কিউ বর্তমানে খালি। নিচের বাটন থেকে নতুন পোস্ট যোগ করতে পারো।")
+    else:
+        lines.append("কোনো পোস্ট প্রিভিউ, এখনই পোস্ট, সবার আগে আনা বা মুছতে নিচে ক্লিক করো:\n")
+        base_next = (sched.get("next_run_at") or time.time()) if sched else None
+        interval_sec = (int(sched["interval_minutes"]) * 60) if sched else 0
+        for idx, item in enumerate(items):
+            pos = offset + idx + 1
+            m_icon = _MEDIA_ICONS.get(item.get("media_type") or "photo", "📎 মিডিয়া")
+            prio_tag = " ⭐" if int(item.get("priority") or 0) > 0 else ""
+            preview = _truncate(item.get("link") or "", 42)
+            eta_part = ""
+            if is_active and base_next is not None:
+                est_ts = max(time.time(), base_next) + (pos - 1) * interval_sec
+                eta_part = f" • {_format_eta(est_ts, True)}"
+            lines.append(f"#{pos}{prio_tag} [{m_icon}]{eta_part}\n   🔗 {preview}")
+            btn_label = f"#{pos}{prio_tag} {m_icon} — {_truncate(item.get('link') or '', 24)}"
+            rows.append([{"text": btn_label, "callback_data": f"q_item:{item['id']}:{page}", "style": "primary"}])
+
+        if total_pages > 1:
+            nav_row = []
+            if page > 0:
+                nav_row.append({"text": "◀️ আগে", "callback_data": f"q_view:{channel_id}:{page - 1}", "style": "primary"})
+            nav_row.append({"text": f"{page + 1}/{total_pages}", "callback_data": f"q_view:{channel_id}:{page}", "style": "primary"})
+            if page + 1 < total_pages:
+                nav_row.append({"text": "পরে ▶️", "callback_data": f"q_view:{channel_id}:{page + 1}", "style": "primary"})
+            rows.append(nav_row)
+
+    rows.append([
+        {"text": "📥 পোস্ট যোগ করো", "callback_data": f"sched_add:{channel_id}", "style": "success"},
+        {"text": "⏱️ টাইম সেট", "callback_data": f"sched_time:{channel_id}", "style": "primary"},
+    ])
+    ctrl_row = [{"text": toggle_txt, "callback_data": f"sched_toggle:{channel_id}", "style": toggle_style}]
+    if total > 0:
+        ctrl_row.append({"text": "🚀 পরেরটা পোস্ট করো", "callback_data": f"sched_post_now:{channel_id}", "style": "success"})
+    rows.append(ctrl_row)
+    if total > 0:
+        rows.append([{"text": f"🗑️ সব কিউ মুছুন ({total}টি)", "callback_data": f"q_clear_ask:{channel_id}", "style": "danger"}])
+    rows.append([
+        {"text": "🔙 কিউ ম্যানেজার", "callback_data": "queue_manager", "style": "primary"},
+        {"text": "🏠 মেইন মেনু", "callback_data": "main_menu", "style": "primary"},
+    ])
+
+    send_message(chat_id, "\n".join(lines), reply_markup=inline_keyboard(rows))
+
+
+def show_queue_item_detail(chat_id, post_id: int, page: int = 0) -> None:
+    post = db.get_scheduled_post_by_id(post_id)
+    if not post or post.get("status") != "pending":
+        send_message(chat_id, "এই পোস্টটি আর কিউতে নেই (হয়তো আগেই পোস্ট বা ডিলিট হয়ে গেছে)।", reply_markup=build_main_menu())
+        return
+
+    ch_id = post["channel_id"]
+    ch_name = resolve_channel_name(ch_id)
+    m_icon = _MEDIA_ICONS.get(post.get("media_type") or "photo", "📎 মিডিয়া")
+    prio = int(post.get("priority") or 0)
+    prio_txt = "হ্যাঁ ⭐ (সবার আগে যাবে)" if prio > 0 else "সাধারণ (সিরিয়াল অনুযায়ী)"
+    created_ts = post.get("created_at")
+    created_str = db.get_local_now(created_ts).strftime("%d %b %Y, %I:%M %p") if created_ts else "অজানা"
+    link_txt = (post.get("link") or "(খালি)")[:500]
+
+    text = (
+        f"📌 কিউ পোস্ট বিস্তারিত (#{post['id']})\n\n"
+        f"📢 চ্যানেল: {ch_name}\n"
+        f"🎬 মিডিয়া: {m_icon}\n"
+        f"⭐ অগ্রাধিকার: {prio_txt}\n"
+        f"🕒 যোগ করা হয়েছে: {created_str}\n\n"
+        f"🔗 লিংক/ক্যাপশন:\n{link_txt}"
+    )
+    kb = inline_keyboard([
+        [{"text": "👁️ প্রিভিউ দেখো", "callback_data": f"q_prev:{post_id}:{page}", "style": "primary"},
+         {"text": "🚀 এখনই পোস্ট করো", "callback_data": f"q_send:{post_id}:{page}", "style": "success"}],
+        [{"text": "⬆️ সবার আগে আনো", "callback_data": f"q_top:{post_id}:{page}", "style": "primary"},
+         {"text": "🗑️ এই পোস্ট মুছুন", "callback_data": f"q_del:{post_id}:{page}", "style": "danger"}],
+        [{"text": "🔙 কিউ লিস্ট", "callback_data": f"q_view:{ch_id}:{page}", "style": "primary"}],
+    ])
+    send_message(chat_id, text, reply_markup=kb)
 
 
 def handle_callback(cq: dict) -> None:
@@ -687,8 +1059,10 @@ def handle_callback(cq: dict) -> None:
         if not post:
             send_message(chat_id, "এই চ্যানেলের কিউতে কোনো পোস্ট নেই।")
         else:
-            result = send_single_post(ch_id, post.get("file_id"), post.get("link") or "", post.get("media_type") or "photo")
+            mtype = post.get("media_type") or "photo"
+            result = send_single_post(ch_id, post.get("file_id"), post.get("link") or "", mtype)
             ok = bool(result.get("ok"))
+            db.record_post_event(ch_id, source="scheduled", media_type=mtype, ok=ok)
             db.mark_scheduled_post_done(post["id"], ch_id, ok=ok)
             if ok:
                 send_message(chat_id, f"🚀 ১টি শিডিউল পোস্ট এখনই {ch_name}-এ পাঠানো হয়েছে ✅")
@@ -702,6 +1076,128 @@ def handle_callback(cq: dict) -> None:
         deleted = db.clear_scheduled_posts(ch_id)
         send_message(chat_id, f"🗑️ {ch_name}-এর {deleted}টি কিউ পোস্ট মুছে ফেলা হয়েছে।")
         show_channel_schedule_dashboard(chat_id, ch_id)
+
+    # ---------- analytics & queue manager callbacks ----------
+    elif data == "analytics_menu":
+        db.set_pending(chat_id, state=None, schedule_channel_id=None)
+        show_analytics_dashboard(chat_id)
+
+    elif data == "analytics_days":
+        show_analytics_7days(chat_id)
+
+    elif data == "analytics_channels":
+        show_analytics_channels(chat_id)
+
+    elif data == "queue_manager":
+        db.set_pending(chat_id, state=None, schedule_channel_id=None)
+        show_queue_manager(chat_id)
+
+    elif data == "q_all_on":
+        cnt = db.set_all_schedules_active(True)
+        send_message(chat_id, f"▶️ মোট {cnt}টি চ্যানেলের শিডিউল চালু করা হয়েছে ✅")
+        show_queue_manager(chat_id)
+
+    elif data == "q_all_off":
+        cnt = db.set_all_schedules_active(False)
+        send_message(chat_id, f"⏸️ মোট {cnt}টি চ্যানেলের শিডিউল বিরতিতে রাখা হয়েছে।")
+        show_queue_manager(chat_id)
+
+    elif data.startswith("q_view:"):
+        parts = data.split(":", 2)
+        if len(parts) < 2:
+            return
+        ch_id = parts[1]
+        page = _safe_int(parts[2]) if len(parts) >= 3 else 0
+        db.set_pending(chat_id, state=None, schedule_channel_id=None)
+        show_channel_queue_page(chat_id, ch_id, page or 0)
+
+    elif data.startswith("q_item:"):
+        parts = data.split(":", 2)
+        post_id = _safe_int(parts[1]) if len(parts) >= 2 else None
+        page = _safe_int(parts[2]) if len(parts) >= 3 else 0
+        if post_id is not None:
+            show_queue_item_detail(chat_id, post_id, page or 0)
+
+    elif data.startswith("q_prev:"):
+        parts = data.split(":", 2)
+        post_id = _safe_int(parts[1]) if len(parts) >= 2 else None
+        page = _safe_int(parts[2]) if len(parts) >= 3 else 0
+        post = db.get_scheduled_post_by_id(post_id) if post_id is not None else None
+        if not post or post.get("status") != "pending":
+            send_message(chat_id, "এই পোস্টটি আর কিউতে নেই।")
+            return
+        send_single_post(chat_id, post.get("file_id"), post.get("link") or "", post.get("media_type") or "photo")
+        show_queue_item_detail(chat_id, post_id, page or 0)
+
+    elif data.startswith("q_send:"):
+        parts = data.split(":", 2)
+        post_id = _safe_int(parts[1]) if len(parts) >= 2 else None
+        page = _safe_int(parts[2]) if len(parts) >= 3 else 0
+        post = db.claim_scheduled_post_by_id(post_id) if post_id is not None else None
+        if not post:
+            send_message(chat_id, "এই পোস্টটি আর কিউতে নেই (হয়তো আগেই পোস্ট হয়ে গেছে)।")
+            show_queue_manager(chat_id)
+            return
+        ch_id = post["channel_id"]
+        ch_name = resolve_channel_name(ch_id)
+        mtype = post.get("media_type") or "photo"
+        result = send_single_post(ch_id, post.get("file_id"), post.get("link") or "", mtype)
+        ok = bool(result.get("ok"))
+        db.record_post_event(ch_id, source="scheduled", media_type=mtype, ok=ok)
+        db.mark_scheduled_post_done(post["id"], ch_id, ok=ok)
+        if ok:
+            send_message(chat_id, f"🚀 পোস্ট #{post['id']} এখনই {ch_name}-এ পাঠানো হয়েছে ✅")
+        else:
+            send_message(chat_id, f"❌ পোস্ট #{post['id']} পাঠাতে ব্যর্থ হয়েছে ({ch_name})।")
+        show_channel_queue_page(chat_id, ch_id, page or 0)
+
+    elif data.startswith("q_top:"):
+        parts = data.split(":", 2)
+        post_id = _safe_int(parts[1]) if len(parts) >= 2 else None
+        moved = db.move_scheduled_post_to_top(post_id) if post_id is not None else None
+        if not moved:
+            send_message(chat_id, "এই পোস্টটি আর কিউতে নেই।")
+            show_queue_manager(chat_id)
+            return
+        send_message(chat_id, f"⬆️ পোস্ট #{moved['id']} সবার আগে আনা হয়েছে ⭐ — পরের শিডিউলে এটিই আগে পোস্ট হবে।")
+        show_channel_queue_page(chat_id, moved["channel_id"], 0)
+
+    elif data.startswith("q_del:"):
+        parts = data.split(":", 2)
+        post_id = _safe_int(parts[1]) if len(parts) >= 2 else None
+        page = _safe_int(parts[2]) if len(parts) >= 3 else 0
+        deleted = db.delete_scheduled_post_by_id(post_id) if post_id is not None else None
+        if not deleted:
+            send_message(chat_id, "এই পোস্টটি আর কিউতে নেই।")
+            show_queue_manager(chat_id)
+            return
+        send_message(chat_id, f"🗑️ কিউ পোস্ট #{deleted['id']} মুছে ফেলা হয়েছে ✅")
+        show_channel_queue_page(chat_id, deleted["channel_id"], page or 0)
+
+    elif data.startswith("q_clear_ask:"):
+        ch_id = data.split(":", 1)[1]
+        ch_name = resolve_channel_name(ch_id)
+        cnt = db.count_pending_scheduled_posts(ch_id)
+        if cnt <= 0:
+            send_message(chat_id, f"📢 {ch_name}-এর কিউ আগেই খালি আছে।")
+            show_channel_queue_page(chat_id, ch_id, 0)
+            return
+        kb = inline_keyboard([
+            [{"text": f"✅ হ্যাঁ, {cnt}টি পোস্ট মুছুন", "callback_data": f"q_clear_yes:{ch_id}", "style": "danger"},
+             {"text": "❌ বাতিল", "callback_data": f"q_view:{ch_id}:0", "style": "primary"}],
+        ])
+        send_message(
+            chat_id,
+            f"⚠️ নিশ্চিত তো?\n\n📢 {ch_name}-এর কিউতে থাকা সব {cnt}টি পোস্ট স্থায়ীভাবে মুছে যাবে!",
+            reply_markup=kb,
+        )
+
+    elif data.startswith("q_clear_yes:"):
+        ch_id = data.split(":", 1)[1]
+        ch_name = resolve_channel_name(ch_id)
+        deleted = db.clear_scheduled_posts(ch_id)
+        send_message(chat_id, f"🗑️ {ch_name}-এর {deleted}টি কিউ পোস্ট মুছে ফেলা হয়েছে ✅")
+        show_channel_queue_page(chat_id, ch_id, 0)
 
     # ---------- other settings ----------
     elif data == "set_header":
@@ -917,6 +1413,16 @@ def handle_update(update: dict) -> None:
         db.set_pending(chat_id, state=None, selected_category=None, schedule_channel_id=None)
         s = db.get_settings()
         send_message(chat_id, help_text(s), reply_markup=build_main_menu(s))
+        return
+
+    if text.startswith("/stats") or text.startswith("/analytics"):
+        db.set_pending(chat_id, state=None, selected_category=None, schedule_channel_id=None)
+        show_analytics_dashboard(chat_id)
+        return
+
+    if text.startswith("/queue"):
+        db.set_pending(chat_id, state=None, selected_category=None, schedule_channel_id=None)
+        show_queue_manager(chat_id)
         return
 
     pending = db.get_pending(chat_id)
