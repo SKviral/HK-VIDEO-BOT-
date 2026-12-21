@@ -32,6 +32,7 @@ _PENDING_COLUMNS = {
     "state",
     "selected_category",
     "schedule_channel_id",
+    "schedule_category",
 }
 
 # ── Isolated MongoDB collections (never touches Shortener Bot or Approve Bot channels/data) ──
@@ -44,11 +45,37 @@ _channels_col = None
 _pending_col = None
 _channel_schedules_col = None
 _scheduled_posts_col = None
+_schedule_categories_col = None
 _detected_channels_col = None
 _counters_col = None
 _daily_stats_col = None
 _channel_stats_col = None
 _mongo_initialized = False
+
+
+def _norm_sched_cat(category: Optional[str]) -> str:
+    return (category or "").strip() or DEFAULT_CATEGORY
+
+
+def _schedule_key(channel_id: str, category: Optional[str] = None) -> str:
+    """Keep legacy `_id = channel_id` for DEFAULT_CATEGORY so existing Mongo schedules migrate seamlessly."""
+    cid = str(channel_id)
+    cat = _norm_sched_cat(category)
+    return cid if cat == DEFAULT_CATEGORY else f"{cid}::{cat}"
+
+
+def _mongo_cat_filter(category: str) -> dict:
+    cat = _norm_sched_cat(category)
+    if cat == DEFAULT_CATEGORY:
+        return {
+            "$or": [
+                {"category": DEFAULT_CATEGORY},
+                {"category": ""},
+                {"category": None},
+                {"category": {"$exists": False}},
+            ]
+        }
+    return {"category": cat}
 
 
 def get_local_now(ts: Optional[float] = None) -> datetime:
@@ -76,7 +103,8 @@ def init_db() -> None:
     """Initialize shared MongoDB connection with isolated `postbot_*` collections (SQLite fallback if no MONGO_URL)."""
     global USING_MONGO, _mongo_client, _mongo_db, _mongo_initialized
     global _settings_col, _categories_col, _channels_col, _pending_col
-    global _channel_schedules_col, _scheduled_posts_col, _detected_channels_col, _counters_col
+    global _channel_schedules_col, _scheduled_posts_col, _schedule_categories_col
+    global _detected_channels_col, _counters_col
     global _daily_stats_col, _channel_stats_col
 
     with _lock:
@@ -110,6 +138,7 @@ def init_db() -> None:
                 _pending_col = _mongo_db["postbot_pending"]
                 _channel_schedules_col = _mongo_db["postbot_channel_schedules"]
                 _scheduled_posts_col = _mongo_db["postbot_scheduled_posts"]
+                _schedule_categories_col = _mongo_db["postbot_schedule_categories"]
                 _detected_channels_col = _mongo_db["postbot_detected_channels"]
                 _counters_col = _mongo_db["postbot_counters"]
                 _daily_stats_col = _mongo_db["postbot_daily_stats"]
@@ -119,14 +148,14 @@ def init_db() -> None:
                 logger.info(
                     f"✅ Post Bot MongoDB ready (db={MONGO_DB_NAME}, prefix=postbot_* — channels isolated)."
                 )
-                # Best-effort index creation (non-fatal if Atlas is temporarily slow at boot)
+                # Best-effort index creation & non-destructive legacy migration to DEFAULT_CATEGORY
                 try:
                     _categories_col.create_index("name", unique=True, background=True)
                     _categories_col.create_index("id", unique=True, background=True)
                     _channels_col.create_index("category", background=True)
                     _channels_col.create_index("added_at", background=True)
                     _scheduled_posts_col.create_index(
-                        [("channel_id", 1), ("status", 1), ("priority", -1), ("id", 1)],
+                        [("channel_id", 1), ("category", 1), ("status", 1), ("priority", -1), ("id", 1)],
                         background=True,
                     )
                     _scheduled_posts_col.create_index("id", unique=True, background=True)
@@ -134,12 +163,27 @@ def init_db() -> None:
                         [("is_active", 1), ("next_run_at", 1)],
                         background=True,
                     )
+                    _channel_schedules_col.create_index("channel_id", background=True)
+                    _schedule_categories_col.create_index(
+                        [("channel_id", 1), ("name", 1)],
+                        unique=True,
+                        background=True,
+                    )
+                    _schedule_categories_col.create_index("id", unique=True, background=True)
                     _scheduled_posts_col.update_many(
                         {"priority": {"$exists": False}},
                         {"$set": {"priority": 0}},
                     )
+                    _scheduled_posts_col.update_many(
+                        {"$or": [{"category": {"$exists": False}}, {"category": None}, {"category": ""}]},
+                        {"$set": {"category": DEFAULT_CATEGORY}},
+                    )
+                    _channel_schedules_col.update_many(
+                        {"$or": [{"category": {"$exists": False}}, {"category": None}, {"category": ""}]},
+                        {"$set": {"category": DEFAULT_CATEGORY}},
+                    )
                 except Exception as idx_err:
-                    logger.warning(f"⚠️ Post Bot MongoDB index creation skipped: {_scrub_mongo_err(idx_err)}")
+                    logger.warning(f"⚠️ Post Bot MongoDB index/migration skipped: {_scrub_mongo_err(idx_err)}")
                 return
             except Exception as err:
                 logger.error(f"❌ Post Bot MongoDB init failed, falling back to SQLite: {_scrub_mongo_err(err)}")
@@ -192,6 +236,7 @@ CREATE TABLE IF NOT EXISTS pending (
     state TEXT,
     selected_category TEXT,
     schedule_channel_id TEXT,
+    schedule_category TEXT,
     updated_at REAL DEFAULT (strftime('%s','now'))
 );
 
@@ -203,14 +248,34 @@ CREATE TABLE IF NOT EXISTS channel_schedules (
     next_run_at REAL
 );
 
+CREATE TABLE IF NOT EXISTS channel_category_schedules (
+    schedule_key TEXT PRIMARY KEY,
+    channel_id TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT '{DEFAULT_CATEGORY}',
+    interval_minutes INTEGER NOT NULL DEFAULT 60,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    last_posted_at REAL,
+    next_run_at REAL
+);
+
+CREATE TABLE IF NOT EXISTS schedule_categories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    channel_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    created_at REAL DEFAULT (strftime('%s','now')),
+    UNIQUE(channel_id, name)
+);
+
 CREATE TABLE IF NOT EXISTS scheduled_posts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     channel_id TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT '{DEFAULT_CATEGORY}',
     file_id TEXT,
     media_type TEXT,
     link TEXT,
     status TEXT NOT NULL DEFAULT 'pending',
     priority INTEGER NOT NULL DEFAULT 0,
+    claimed_at REAL,
     created_at REAL DEFAULT (strftime('%s','now')),
     posted_at REAL
 );
@@ -254,10 +319,31 @@ def _get_conn() -> sqlite3.Connection:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.executescript(_SCHEMA_SQL)
-        # Ensure priority column exists on older SQLite databases
-        cols = {r["name"] for r in conn.execute("PRAGMA table_info(scheduled_posts)").fetchall()}
-        if "priority" not in cols:
+        # Ensure new columns & legacy schedule migration on older SQLite databases
+        sp_cols = {r["name"] for r in conn.execute("PRAGMA table_info(scheduled_posts)").fetchall()}
+        if "priority" not in sp_cols:
             conn.execute("ALTER TABLE scheduled_posts ADD COLUMN priority INTEGER NOT NULL DEFAULT 0")
+        if "category" not in sp_cols:
+            conn.execute(f"ALTER TABLE scheduled_posts ADD COLUMN category TEXT NOT NULL DEFAULT '{DEFAULT_CATEGORY}'")
+        if "claimed_at" not in sp_cols:
+            conn.execute("ALTER TABLE scheduled_posts ADD COLUMN claimed_at REAL")
+        conn.execute(
+            "UPDATE scheduled_posts SET category = ? WHERE category IS NULL OR category = ''",
+            (DEFAULT_CATEGORY,),
+        )
+        p_cols = {r["name"] for r in conn.execute("PRAGMA table_info(pending)").fetchall()}
+        if "schedule_category" not in p_cols:
+            conn.execute("ALTER TABLE pending ADD COLUMN schedule_category TEXT")
+        # Migrate legacy channel_schedules rows into channel_category_schedules under DEFAULT_CATEGORY
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO channel_category_schedules
+                (schedule_key, channel_id, category, interval_minutes, is_active, last_posted_at, next_run_at)
+            SELECT channel_id, channel_id, ?, interval_minutes, is_active, last_posted_at, next_run_at
+            FROM channel_schedules
+            """,
+            (DEFAULT_CATEGORY,),
+        )
         conn.commit()
         _conn = conn
     return _conn
@@ -585,56 +671,250 @@ def delete_detected_channel(chat_id: str) -> None:
         conn.commit()
 
 
-# ---------- scheduled posts & channel schedules ----------
+# ---------- per-channel schedule categories (queue categories) ----------
+
+def list_schedule_categories(channel_id: str) -> list:
+    """Return custom schedule categories created for a specific channel (sorted by id ASC)."""
+    _ensure_ready()
+    cid = str(channel_id)
+    if USING_MONGO:
+        docs = _schedule_categories_col.find(
+            {"channel_id": cid}, {"_id": 0, "id": 1, "channel_id": 1, "name": 1}
+        ).sort("id", 1)
+        return [{"id": int(d["id"]), "channel_id": str(d["channel_id"]), "name": d["name"]} for d in docs]
+    with _lock:
+        conn = _get_conn()
+        rows = conn.execute(
+            "SELECT id, channel_id, name FROM schedule_categories WHERE channel_id = ? ORDER BY id ASC",
+            (cid,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_schedule_category_by_id(cat_id: int) -> Optional[dict]:
+    _ensure_ready()
+    pid = int(cat_id)
+    if pid == 0:
+        return None
+    if USING_MONGO:
+        doc = _schedule_categories_col.find_one(
+            {"id": pid}, {"_id": 0, "id": 1, "channel_id": 1, "name": 1}
+        )
+        return {"id": int(doc["id"]), "channel_id": str(doc["channel_id"]), "name": doc["name"]} if doc else None
+    with _lock:
+        conn = _get_conn()
+        row = conn.execute(
+            "SELECT id, channel_id, name FROM schedule_categories WHERE id = ?",
+            (pid,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def get_schedule_category_id(channel_id: str, category: Optional[str]) -> int:
+    """Resolve (channel_id, category_name) to its integer ID (0 for DEFAULT_CATEGORY)."""
+    cat = _norm_sched_cat(category)
+    if cat == DEFAULT_CATEGORY:
+        return 0
+    _ensure_ready()
+    cid = str(channel_id)
+    if USING_MONGO:
+        doc = _schedule_categories_col.find_one({"channel_id": cid, "name": cat}, {"_id": 0, "id": 1})
+        return int(doc["id"]) if doc else 0
+    with _lock:
+        conn = _get_conn()
+        row = conn.execute(
+            "SELECT id FROM schedule_categories WHERE channel_id = ? AND name = ?",
+            (cid, cat),
+        ).fetchone()
+        return int(row["id"]) if row else 0
+
+
+def add_schedule_category(channel_id: str, name: str) -> Optional[dict]:
+    """Create a custom schedule category for a channel. Returns dict with id, channel_id, name, existed."""
+    _ensure_ready()
+    cid = str(channel_id)
+    clean_name = (name or "").strip()
+    if not clean_name:
+        return None
+    if clean_name == DEFAULT_CATEGORY:
+        return {"id": 0, "channel_id": cid, "name": DEFAULT_CATEGORY, "existed": True}
+
+    if USING_MONGO:
+        existing = _schedule_categories_col.find_one({"channel_id": cid, "name": clean_name})
+        if existing:
+            return {"id": int(existing["id"]), "channel_id": cid, "name": existing["name"], "existed": True}
+        cat_id = _next_seq("schedule_category_id")
+        try:
+            _schedule_categories_col.insert_one(
+                {
+                    "_id": cat_id,
+                    "id": cat_id,
+                    "channel_id": cid,
+                    "name": clean_name,
+                    "created_at": time.time(),
+                }
+            )
+            return {"id": cat_id, "channel_id": cid, "name": clean_name, "existed": False}
+        except DuplicateKeyError:
+            existing = _schedule_categories_col.find_one({"channel_id": cid, "name": clean_name})
+            if existing:
+                return {"id": int(existing["id"]), "channel_id": cid, "name": existing["name"], "existed": True}
+            return None
+
+    with _lock:
+        conn = _get_conn()
+        existing = conn.execute(
+            "SELECT id, name FROM schedule_categories WHERE channel_id = ? AND name = ?",
+            (cid, clean_name),
+        ).fetchone()
+        if existing:
+            return {"id": int(existing["id"]), "channel_id": cid, "name": existing["name"], "existed": True}
+        cur = conn.execute(
+            "INSERT INTO schedule_categories (channel_id, name, created_at) VALUES (?, ?, ?)",
+            (cid, clean_name, time.time()),
+        )
+        conn.commit()
+        return {"id": int(cur.lastrowid), "channel_id": cid, "name": clean_name, "existed": False}
+
+
+def remove_schedule_category(cat_id: int) -> Optional[dict]:
+    """Delete a custom schedule category; safely move its pending posts to DEFAULT_CATEGORY."""
+    _ensure_ready()
+    pid = int(cat_id)
+    if pid == 0:
+        return None
+
+    if USING_MONGO:
+        doc = _schedule_categories_col.find_one({"id": pid})
+        if not doc:
+            return None
+        cid = str(doc["channel_id"])
+        name = doc["name"]
+        moved_cnt = int(_scheduled_posts_col.count_documents({"channel_id": cid, "category": name, "status": "pending"}))
+        _scheduled_posts_col.update_many(
+            {"channel_id": cid, "category": name, "status": "pending"},
+            {"$set": {"category": DEFAULT_CATEGORY}},
+        )
+        _channel_schedules_col.delete_one({"_id": _schedule_key(cid, name)})
+        _schedule_categories_col.delete_one({"id": pid})
+        return {"id": pid, "channel_id": cid, "name": name, "moved_posts": moved_cnt}
+
+    with _lock:
+        conn = _get_conn()
+        row = conn.execute(
+            "SELECT id, channel_id, name FROM schedule_categories WHERE id = ?",
+            (pid,),
+        ).fetchone()
+        if not row:
+            return None
+        cid = str(row["channel_id"])
+        name = row["name"]
+        cur = conn.execute(
+            "UPDATE scheduled_posts SET category = ? WHERE channel_id = ? AND category = ? AND status = 'pending'",
+            (DEFAULT_CATEGORY, cid, name),
+        )
+        moved_cnt = cur.rowcount
+        conn.execute(
+            "DELETE FROM channel_category_schedules WHERE schedule_key = ?",
+            (_schedule_key(cid, name),),
+        )
+        conn.execute("DELETE FROM schedule_categories WHERE id = ?", (pid,))
+        conn.commit()
+        return {"id": pid, "channel_id": cid, "name": name, "moved_posts": moved_cnt}
+
+
+# ---------- scheduled posts & channel-category schedules ----------
 
 def _schedule_dict(row) -> dict:
     d = dict(row)
     d.pop("_id", None)
     d["is_active"] = bool(d.get("is_active"))
+    d["category"] = _norm_sched_cat(d.get("category"))
     return d
 
 
-def get_channel_schedule(channel_id: str) -> Optional[dict]:
+def _norm_post_doc(doc: Optional[dict]) -> Optional[dict]:
+    cleaned = _clean_doc(doc)
+    if cleaned is None:
+        return None
+    cleaned["category"] = _norm_sched_cat(cleaned.get("category"))
+    return cleaned
+
+
+def _mongo_post_query(channel_id: str, category: Optional[str] = None, status: str = "pending") -> dict:
+    q = {"channel_id": str(channel_id), "status": status}
+    if category is not None:
+        q.update(_mongo_cat_filter(category))
+    return q
+
+
+def get_channel_schedule(channel_id: str, category: Optional[str] = DEFAULT_CATEGORY) -> Optional[dict]:
     _ensure_ready()
-    cid = str(channel_id)
+    skey = _schedule_key(channel_id, category)
     if USING_MONGO:
-        doc = _channel_schedules_col.find_one({"_id": cid})
+        doc = _channel_schedules_col.find_one({"_id": skey})
         return _schedule_dict(doc) if doc else None
     with _lock:
         conn = _get_conn()
         row = conn.execute(
-            "SELECT * FROM channel_schedules WHERE channel_id = ?",
-            (cid,),
+            "SELECT * FROM channel_category_schedules WHERE schedule_key = ?",
+            (skey,),
         ).fetchone()
         return _schedule_dict(row) if row else None
 
 
-def list_channel_schedules() -> dict:
-    """Return {channel_id: schedule_dict}."""
+def list_all_schedules(channel_id: Optional[str] = None) -> list:
+    """Return list of all (channel_id, category) schedule dicts, optionally filtered to one channel."""
     _ensure_ready()
     if USING_MONGO:
-        return {
-            doc["channel_id"]: _schedule_dict(doc)
-            for doc in _channel_schedules_col.find({})
-            if doc.get("channel_id")
-        }
+        query = {"channel_id": str(channel_id)} if channel_id is not None else {}
+        return [_schedule_dict(doc) for doc in _channel_schedules_col.find(query) if doc.get("channel_id")]
     with _lock:
         conn = _get_conn()
-        rows = conn.execute("SELECT * FROM channel_schedules").fetchall()
-        return {r["channel_id"]: _schedule_dict(r) for r in rows}
+        if channel_id is not None:
+            rows = conn.execute(
+                "SELECT * FROM channel_category_schedules WHERE channel_id = ?",
+                (str(channel_id),),
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM channel_category_schedules").fetchall()
+        return [_schedule_dict(r) for r in rows]
 
 
-def set_channel_schedule_interval(channel_id: str, interval_minutes: int, activate: bool = True) -> None:
+def get_channel_schedules_map(channel_id: str) -> dict:
+    """Return {category_name: schedule_dict} for a specific channel."""
+    return {s["category"]: s for s in list_all_schedules(channel_id=channel_id)}
+
+
+def list_channel_schedules() -> dict:
+    """Backwards-compatible map {channel_id: schedule_dict} preferring DEFAULT_CATEGORY or active schedule."""
+    out: dict[str, dict] = {}
+    for s in list_all_schedules():
+        cid = s["channel_id"]
+        if cid not in out or s["category"] == DEFAULT_CATEGORY or (s["is_active"] and not out[cid]["is_active"]):
+            out[cid] = s
+    return out
+
+
+def set_channel_schedule_interval(
+    channel_id: str,
+    interval_minutes: int,
+    activate: bool = True,
+    category: Optional[str] = DEFAULT_CATEGORY,
+) -> None:
     _ensure_ready()
     cid = str(channel_id)
+    cat = _norm_sched_cat(category)
+    skey = _schedule_key(cid, cat)
     mins = int(interval_minutes)
     next_run = time.time() + mins * 60
     if USING_MONGO:
         _channel_schedules_col.update_one(
-            {"_id": cid},
+            {"_id": skey},
             {
                 "$set": {
                     "channel_id": cid,
+                    "category": cat,
                     "interval_minutes": mins,
                     "is_active": bool(activate),
                     "next_run_at": next_run,
@@ -648,30 +928,33 @@ def set_channel_schedule_interval(channel_id: str, interval_minutes: int, activa
         conn = _get_conn()
         conn.execute(
             """
-            INSERT INTO channel_schedules (channel_id, interval_minutes, is_active, next_run_at)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(channel_id) DO UPDATE SET
+            INSERT INTO channel_category_schedules (schedule_key, channel_id, category, interval_minutes, is_active, next_run_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(schedule_key) DO UPDATE SET
                 interval_minutes = excluded.interval_minutes,
                 is_active = excluded.is_active,
                 next_run_at = excluded.next_run_at
             """,
-            (cid, mins, 1 if activate else 0, next_run),
+            (skey, cid, cat, mins, 1 if activate else 0, next_run),
         )
         conn.commit()
 
 
-def toggle_channel_schedule(channel_id: str) -> bool:
-    """Toggle is_active for a channel schedule; creates default 60m schedule if missing. Returns new is_active."""
+def toggle_channel_schedule(channel_id: str, category: Optional[str] = DEFAULT_CATEGORY) -> bool:
+    """Toggle is_active for a (channel_id, category) schedule; creates default 60m schedule if missing."""
     _ensure_ready()
     cid = str(channel_id)
+    cat = _norm_sched_cat(category)
+    skey = _schedule_key(cid, cat)
     now = time.time()
     if USING_MONGO:
-        doc = _channel_schedules_col.find_one({"_id": cid})
+        doc = _channel_schedules_col.find_one({"_id": skey})
         if not doc:
             _channel_schedules_col.insert_one(
                 {
-                    "_id": cid,
+                    "_id": skey,
                     "channel_id": cid,
+                    "category": cat,
                     "interval_minutes": 60,
                     "is_active": True,
                     "last_posted_at": None,
@@ -686,29 +969,29 @@ def toggle_channel_schedule(channel_id: str) -> bool:
             mins = int(doc.get("interval_minutes") or 60)
             next_run = existing_next if (existing_next and existing_next > now) else (now + mins * 60)
             _channel_schedules_col.update_one(
-                {"_id": cid},
-                {"$set": {"is_active": True, "next_run_at": next_run}},
+                {"_id": skey},
+                {"$set": {"is_active": True, "next_run_at": next_run, "category": cat}},
             )
         else:
             _channel_schedules_col.update_one(
-                {"_id": cid},
-                {"$set": {"is_active": False}},
+                {"_id": skey},
+                {"$set": {"is_active": False, "category": cat}},
             )
         return new_state
 
     with _lock:
         conn = _get_conn()
         row = conn.execute(
-            "SELECT is_active, interval_minutes, next_run_at FROM channel_schedules WHERE channel_id = ?",
-            (cid,),
+            "SELECT is_active, interval_minutes, next_run_at FROM channel_category_schedules WHERE schedule_key = ?",
+            (skey,),
         ).fetchone()
         if not row:
             conn.execute(
                 """
-                INSERT INTO channel_schedules (channel_id, interval_minutes, is_active, next_run_at)
-                VALUES (?, 60, 1, ?)
+                INSERT INTO channel_category_schedules (schedule_key, channel_id, category, interval_minutes, is_active, next_run_at)
+                VALUES (?, ?, ?, 60, 1, ?)
                 """,
-                (cid, now + 3600),
+                (skey, cid, cat, now + 3600),
             )
             conn.commit()
             return True
@@ -718,22 +1001,29 @@ def toggle_channel_schedule(channel_id: str) -> bool:
             existing_next = row["next_run_at"]
             next_run = existing_next if (existing_next and existing_next > now) else (now + row["interval_minutes"] * 60)
             conn.execute(
-                "UPDATE channel_schedules SET is_active = 1, next_run_at = ? WHERE channel_id = ?",
-                (next_run, cid),
+                "UPDATE channel_category_schedules SET is_active = 1, next_run_at = ? WHERE schedule_key = ?",
+                (next_run, skey),
             )
         else:
             conn.execute(
-                "UPDATE channel_schedules SET is_active = 0 WHERE channel_id = ?",
-                (cid,),
+                "UPDATE channel_category_schedules SET is_active = 0 WHERE schedule_key = ?",
+                (skey,),
             )
         conn.commit()
         return new_state
 
 
-def add_scheduled_post(channel_id: str, file_id: Optional[str], media_type: str, link: str) -> int:
-    """Add a post to the channel's queue and return the new pending count for that channel."""
+def add_scheduled_post(
+    channel_id: str,
+    file_id: Optional[str],
+    media_type: str,
+    link: str,
+    category: Optional[str] = DEFAULT_CATEGORY,
+) -> int:
+    """Add a post to the (channel_id, category) queue and return its new pending count."""
     _ensure_ready()
     cid = str(channel_id)
+    cat = _norm_sched_cat(category)
     if USING_MONGO:
         post_id = _next_seq("scheduled_post_id")
         _scheduled_posts_col.insert_one(
@@ -741,39 +1031,45 @@ def add_scheduled_post(channel_id: str, file_id: Optional[str], media_type: str,
                 "_id": post_id,
                 "id": post_id,
                 "channel_id": cid,
+                "category": cat,
                 "file_id": file_id,
                 "media_type": media_type,
                 "link": link,
                 "status": "pending",
                 "priority": 0,
+                "claimed_at": None,
                 "created_at": time.time(),
                 "posted_at": None,
             }
         )
-        return int(_scheduled_posts_col.count_documents({"channel_id": cid, "status": "pending"}))
+        return int(_scheduled_posts_col.count_documents(_mongo_post_query(cid, cat, "pending")))
 
     with _lock:
         conn = _get_conn()
         conn.execute(
             """
-            INSERT INTO scheduled_posts (channel_id, file_id, media_type, link, status, priority, created_at)
-            VALUES (?, ?, ?, ?, 'pending', 0, ?)
+            INSERT INTO scheduled_posts (channel_id, category, file_id, media_type, link, status, priority, created_at)
+            VALUES (?, ?, ?, ?, ?, 'pending', 0, ?)
             """,
-            (cid, file_id, media_type, link, time.time()),
+            (cid, cat, file_id, media_type, link, time.time()),
         )
         count = conn.execute(
-            "SELECT COUNT(*) FROM scheduled_posts WHERE channel_id = ? AND status = 'pending'",
-            (cid,),
+            """
+            SELECT COUNT(*) FROM scheduled_posts
+            WHERE channel_id = ? AND COALESCE(NULLIF(category, ''), ?) = ? AND status = 'pending'
+            """,
+            (cid, DEFAULT_CATEGORY, cat),
         ).fetchone()[0]
         conn.commit()
         return count
 
 
-def count_pending_scheduled_posts(channel_id: Optional[str] = None):
+def count_pending_scheduled_posts(channel_id: Optional[str] = None, category: Optional[str] = None):
     _ensure_ready()
     if USING_MONGO:
         if channel_id is not None:
-            return int(_scheduled_posts_col.count_documents({"channel_id": str(channel_id), "status": "pending"}))
+            q = _mongo_post_query(str(channel_id), category=category, status="pending")
+            return int(_scheduled_posts_col.count_documents(q))
         pipeline = [
             {"$match": {"status": "pending"}},
             {"$group": {"_id": "$channel_id", "cnt": {"$sum": 1}}},
@@ -783,6 +1079,15 @@ def count_pending_scheduled_posts(channel_id: Optional[str] = None):
     with _lock:
         conn = _get_conn()
         if channel_id is not None:
+            if category is not None:
+                cat = _norm_sched_cat(category)
+                return conn.execute(
+                    """
+                    SELECT COUNT(*) FROM scheduled_posts
+                    WHERE channel_id = ? AND COALESCE(NULLIF(category, ''), ?) = ? AND status = 'pending'
+                    """,
+                    (str(channel_id), DEFAULT_CATEGORY, cat),
+                ).fetchone()[0]
             return conn.execute(
                 "SELECT COUNT(*) FROM scheduled_posts WHERE channel_id = ? AND status = 'pending'",
                 (str(channel_id),),
@@ -798,24 +1103,84 @@ def count_pending_scheduled_posts(channel_id: Optional[str] = None):
         return {r["channel_id"]: r["cnt"] for r in rows}
 
 
-def clear_scheduled_posts(channel_id: str) -> int:
+def count_pending_by_category(channel_id: str) -> dict:
+    """Return {category_name: pending_count} for a specific channel."""
     _ensure_ready()
     cid = str(channel_id)
     if USING_MONGO:
-        res = _scheduled_posts_col.delete_many({"channel_id": cid, "status": "pending"})
+        pipeline = [
+            {"$match": {"channel_id": cid, "status": "pending"}},
+            {"$group": {"_id": "$category", "cnt": {"$sum": 1}}},
+        ]
+        out: dict[str, int] = {}
+        for row in _scheduled_posts_col.aggregate(pipeline):
+            cat = _norm_sched_cat(row.get("_id"))
+            out[cat] = out.get(cat, 0) + int(row["cnt"])
+        return out
+
+    with _lock:
+        conn = _get_conn()
+        rows = conn.execute(
+            """
+            SELECT COALESCE(NULLIF(category, ''), ?) AS cat, COUNT(*) AS cnt
+            FROM scheduled_posts
+            WHERE channel_id = ? AND status = 'pending'
+            GROUP BY cat
+            """,
+            (DEFAULT_CATEGORY, cid),
+        ).fetchall()
+        return {str(r["cat"]): int(r["cnt"]) for r in rows}
+
+
+def clear_scheduled_posts(channel_id: str, category: Optional[str] = None) -> int:
+    _ensure_ready()
+    cid = str(channel_id)
+    if USING_MONGO:
+        q = _mongo_post_query(cid, category=category, status="pending")
+        res = _scheduled_posts_col.delete_many(q)
         return int(res.deleted_count)
     with _lock:
         conn = _get_conn()
+        if category is not None:
+            cat = _norm_sched_cat(category)
+            cur = conn.execute(
+                """
+                DELETE FROM scheduled_posts
+                WHERE channel_id = ? AND COALESCE(NULLIF(category, ''), ?) = ? AND status = 'pending'
+                """,
+                (cid, DEFAULT_CATEGORY, cat),
+            )
+        else:
+            cur = conn.execute(
+                "DELETE FROM scheduled_posts WHERE channel_id = ? AND status = 'pending'",
+                (cid,),
+            )
+        conn.commit()
+        return cur.rowcount
+
+
+def recover_stale_processing_posts(max_age_seconds: int = 600) -> int:
+    """Reset posts stuck in 'processing' (e.g. due to Render restart mid-send) back to 'pending'."""
+    _ensure_ready()
+    cutoff = time.time() - int(max_age_seconds)
+    if USING_MONGO:
+        res = _scheduled_posts_col.update_many(
+            {"status": "processing", "claimed_at": {"$lte": cutoff}},
+            {"$set": {"status": "pending", "claimed_at": None}},
+        )
+        return int(getattr(res, "modified_count", 0) or 0)
+    with _lock:
+        conn = _get_conn()
         cur = conn.execute(
-            "DELETE FROM scheduled_posts WHERE channel_id = ? AND status = 'pending'",
-            (cid,),
+            "UPDATE scheduled_posts SET status = 'pending', claimed_at = NULL WHERE status = 'processing' AND claimed_at IS NOT NULL AND claimed_at <= ?",
+            (cutoff,),
         )
         conn.commit()
         return cur.rowcount
 
 
 def get_due_schedules() -> list:
-    """Return active channel schedules whose next_run_at has arrived and have at least 1 pending post."""
+    """Return active (channel_id, category) schedules whose next_run_at has arrived and have >=1 pending post."""
     _ensure_ready()
     now = time.time()
     if USING_MONGO:
@@ -830,7 +1195,8 @@ def get_due_schedules() -> list:
         due = []
         for sched in candidates:
             cid = sched.get("channel_id")
-            if cid and _scheduled_posts_col.find_one({"channel_id": cid, "status": "pending"}, {"_id": 1}):
+            cat = _norm_sched_cat(sched.get("category"))
+            if cid and _scheduled_posts_col.find_one(_mongo_post_query(cid, cat, "pending"), {"_id": 1}):
                 due.append(_schedule_dict(sched))
         return due
 
@@ -839,74 +1205,101 @@ def get_due_schedules() -> list:
         rows = conn.execute(
             """
             SELECT cs.*
-            FROM channel_schedules cs
+            FROM channel_category_schedules cs
             WHERE cs.is_active = 1
               AND (cs.next_run_at IS NULL OR cs.next_run_at <= ?)
               AND EXISTS (
                   SELECT 1 FROM scheduled_posts sp
-                  WHERE sp.channel_id = cs.channel_id AND sp.status = 'pending'
+                  WHERE sp.channel_id = cs.channel_id
+                    AND COALESCE(NULLIF(sp.category, ''), ?) = COALESCE(NULLIF(cs.category, ''), ?)
+                    AND sp.status = 'pending'
               )
             """,
-            (now,),
+            (now, DEFAULT_CATEGORY, DEFAULT_CATEGORY),
         ).fetchall()
         return [_schedule_dict(r) for r in rows]
 
 
-def get_next_scheduled_post(channel_id: str) -> Optional[dict]:
+def get_next_scheduled_post(channel_id: str, category: Optional[str] = None) -> Optional[dict]:
     _ensure_ready()
     cid = str(channel_id)
     if USING_MONGO:
         doc = _scheduled_posts_col.find_one(
-            {"channel_id": cid, "status": "pending"},
+            _mongo_post_query(cid, category=category, status="pending"),
             sort=[("priority", -1), ("id", 1)],
         )
-        return _clean_doc(doc)
+        return _norm_post_doc(doc)
     with _lock:
         conn = _get_conn()
-        row = conn.execute(
-            """
-            SELECT * FROM scheduled_posts
-            WHERE channel_id = ? AND status = 'pending'
-            ORDER BY priority DESC, id ASC
-            LIMIT 1
-            """,
-            (cid,),
-        ).fetchone()
-        return dict(row) if row else None
+        if category is not None:
+            cat = _norm_sched_cat(category)
+            row = conn.execute(
+                """
+                SELECT * FROM scheduled_posts
+                WHERE channel_id = ? AND COALESCE(NULLIF(category, ''), ?) = ? AND status = 'pending'
+                ORDER BY priority DESC, id ASC
+                LIMIT 1
+                """,
+                (cid, DEFAULT_CATEGORY, cat),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                """
+                SELECT * FROM scheduled_posts
+                WHERE channel_id = ? AND status = 'pending'
+                ORDER BY priority DESC, id ASC
+                LIMIT 1
+                """,
+                (cid,),
+            ).fetchone()
+        return _norm_post_doc(dict(row)) if row else None
 
 
-def claim_next_scheduled_post(channel_id: str) -> Optional[dict]:
-    """Atomically claim the highest-priority / oldest pending post for a channel so concurrent runs never double-post."""
+def claim_next_scheduled_post(channel_id: str, category: Optional[str] = None) -> Optional[dict]:
+    """Atomically claim the highest-priority / oldest pending post for a (channel_id, category)."""
     _ensure_ready()
     cid = str(channel_id)
+    now = time.time()
     if USING_MONGO:
         doc = _scheduled_posts_col.find_one_and_update(
-            {"channel_id": cid, "status": "pending"},
-            {"$set": {"status": "processing"}},
+            _mongo_post_query(cid, category=category, status="pending"),
+            {"$set": {"status": "processing", "claimed_at": now}},
             sort=[("priority", -1), ("id", 1)],
             return_document=ReturnDocument.AFTER,
         )
-        return _clean_doc(doc)
+        return _norm_post_doc(doc)
 
     with _lock:
         conn = _get_conn()
-        row = conn.execute(
-            """
-            SELECT * FROM scheduled_posts
-            WHERE channel_id = ? AND status = 'pending'
-            ORDER BY priority DESC, id ASC
-            LIMIT 1
-            """,
-            (cid,),
-        ).fetchone()
+        if category is not None:
+            cat = _norm_sched_cat(category)
+            row = conn.execute(
+                """
+                SELECT * FROM scheduled_posts
+                WHERE channel_id = ? AND COALESCE(NULLIF(category, ''), ?) = ? AND status = 'pending'
+                ORDER BY priority DESC, id ASC
+                LIMIT 1
+                """,
+                (cid, DEFAULT_CATEGORY, cat),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                """
+                SELECT * FROM scheduled_posts
+                WHERE channel_id = ? AND status = 'pending'
+                ORDER BY priority DESC, id ASC
+                LIMIT 1
+                """,
+                (cid,),
+            ).fetchone()
         if not row:
             return None
         conn.execute(
-            "UPDATE scheduled_posts SET status = 'processing' WHERE id = ?",
-            (row["id"],),
+            "UPDATE scheduled_posts SET status = 'processing', claimed_at = ? WHERE id = ?",
+            (now, row["id"]),
         )
         conn.commit()
-        return dict(row)
+        return _norm_post_doc(dict(row))
 
 
 def count_total_pending_scheduled_posts() -> int:
@@ -918,53 +1311,71 @@ def count_total_pending_scheduled_posts() -> int:
         return int(conn.execute("SELECT COUNT(*) FROM scheduled_posts WHERE status = 'pending'").fetchone()[0])
 
 
-def list_pending_scheduled_posts(channel_id: str, limit: int = 5, offset: int = 0) -> list:
+def list_pending_scheduled_posts(
+    channel_id: str,
+    limit: int = 5,
+    offset: int = 0,
+    category: Optional[str] = None,
+) -> list:
     _ensure_ready()
     cid = str(channel_id)
     lim = max(1, int(limit))
     off = max(0, int(offset))
     if USING_MONGO:
         docs = list(
-            _scheduled_posts_col.find({"channel_id": cid, "status": "pending"})
+            _scheduled_posts_col.find(_mongo_post_query(cid, category=category, status="pending"))
             .sort([("priority", -1), ("id", 1)])
         )
-        return [_clean_doc(d) for d in docs[off : off + lim]]
+        return [_norm_post_doc(d) for d in docs[off : off + lim]]
     with _lock:
         conn = _get_conn()
-        rows = conn.execute(
-            """
-            SELECT * FROM scheduled_posts
-            WHERE channel_id = ? AND status = 'pending'
-            ORDER BY priority DESC, id ASC
-            LIMIT ? OFFSET ?
-            """,
-            (cid, lim, off),
-        ).fetchall()
-        return [dict(r) for r in rows]
+        if category is not None:
+            cat = _norm_sched_cat(category)
+            rows = conn.execute(
+                """
+                SELECT * FROM scheduled_posts
+                WHERE channel_id = ? AND COALESCE(NULLIF(category, ''), ?) = ? AND status = 'pending'
+                ORDER BY priority DESC, id ASC
+                LIMIT ? OFFSET ?
+                """,
+                (cid, DEFAULT_CATEGORY, cat, lim, off),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT * FROM scheduled_posts
+                WHERE channel_id = ? AND status = 'pending'
+                ORDER BY priority DESC, id ASC
+                LIMIT ? OFFSET ?
+                """,
+                (cid, lim, off),
+            ).fetchall()
+        return [_norm_post_doc(dict(r)) for r in rows]
 
 
 def get_scheduled_post_by_id(post_id: int) -> Optional[dict]:
     _ensure_ready()
     pid = int(post_id)
     if USING_MONGO:
-        return _clean_doc(_scheduled_posts_col.find_one({"id": pid}))
+        return _norm_post_doc(_scheduled_posts_col.find_one({"id": pid}))
     with _lock:
         conn = _get_conn()
         row = conn.execute("SELECT * FROM scheduled_posts WHERE id = ?", (pid,)).fetchone()
-        return dict(row) if row else None
+        return _norm_post_doc(dict(row)) if row else None
 
 
 def claim_scheduled_post_by_id(post_id: int) -> Optional[dict]:
     """Atomically claim a specific pending post by ID so it cannot be double-posted."""
     _ensure_ready()
     pid = int(post_id)
+    now = time.time()
     if USING_MONGO:
         doc = _scheduled_posts_col.find_one_and_update(
             {"id": pid, "status": "pending"},
-            {"$set": {"status": "processing"}},
+            {"$set": {"status": "processing", "claimed_at": now}},
             return_document=ReturnDocument.AFTER,
         )
-        return _clean_doc(doc)
+        return _norm_post_doc(doc)
     with _lock:
         conn = _get_conn()
         row = conn.execute(
@@ -973,9 +1384,9 @@ def claim_scheduled_post_by_id(post_id: int) -> Optional[dict]:
         ).fetchone()
         if not row:
             return None
-        conn.execute("UPDATE scheduled_posts SET status = 'processing' WHERE id = ?", (pid,))
+        conn.execute("UPDATE scheduled_posts SET status = 'processing', claimed_at = ? WHERE id = ?", (now, pid))
         conn.commit()
-        return dict(row)
+        return _norm_post_doc(dict(row))
 
 
 def delete_scheduled_post_by_id(post_id: int) -> Optional[dict]:
@@ -987,7 +1398,7 @@ def delete_scheduled_post_by_id(post_id: int) -> Optional[dict]:
         if not doc:
             return None
         _scheduled_posts_col.delete_one({"id": pid, "status": "pending"})
-        return _clean_doc(doc)
+        return _norm_post_doc(doc)
     with _lock:
         conn = _get_conn()
         row = conn.execute(
@@ -998,11 +1409,11 @@ def delete_scheduled_post_by_id(post_id: int) -> Optional[dict]:
             return None
         conn.execute("DELETE FROM scheduled_posts WHERE id = ? AND status = 'pending'", (pid,))
         conn.commit()
-        return dict(row)
+        return _norm_post_doc(dict(row))
 
 
 def move_scheduled_post_to_top(post_id: int) -> Optional[dict]:
-    """Bump a pending queued post to the front of its channel's queue."""
+    """Bump a pending queued post to the front of its (channel_id, category) queue."""
     _ensure_ready()
     pid = int(post_id)
     if USING_MONGO:
@@ -1010,15 +1421,16 @@ def move_scheduled_post_to_top(post_id: int) -> Optional[dict]:
         if not doc:
             return None
         cid = doc["channel_id"]
+        cat = _norm_sched_cat(doc.get("category"))
         top_doc = _scheduled_posts_col.find_one(
-            {"channel_id": cid, "status": "pending"},
+            _mongo_post_query(cid, category=cat, status="pending"),
             sort=[("priority", -1), ("id", 1)],
         )
         max_prio = int((top_doc or {}).get("priority") or 0)
         new_prio = max_prio + 1
         _scheduled_posts_col.update_one({"id": pid, "status": "pending"}, {"$set": {"priority": new_prio}})
         doc["priority"] = new_prio
-        return _clean_doc(doc)
+        return _norm_post_doc(doc)
     with _lock:
         conn = _get_conn()
         row = conn.execute(
@@ -1028,9 +1440,13 @@ def move_scheduled_post_to_top(post_id: int) -> Optional[dict]:
         if not row:
             return None
         cid = row["channel_id"]
+        cat = _norm_sched_cat(row["category"])
         max_prio = conn.execute(
-            "SELECT COALESCE(MAX(priority), 0) FROM scheduled_posts WHERE channel_id = ? AND status = 'pending'",
-            (cid,),
+            """
+            SELECT COALESCE(MAX(priority), 0) FROM scheduled_posts
+            WHERE channel_id = ? AND COALESCE(NULLIF(category, ''), ?) = ? AND status = 'pending'
+            """,
+            (cid, DEFAULT_CATEGORY, cat),
         ).fetchone()[0]
         new_prio = int(max_prio or 0) + 1
         conn.execute(
@@ -1040,98 +1456,128 @@ def move_scheduled_post_to_top(post_id: int) -> Optional[dict]:
         conn.commit()
         out = dict(row)
         out["priority"] = new_prio
-        return out
+        return _norm_post_doc(out)
 
 
-def set_all_schedules_active(active: bool) -> int:
-    """Pause or resume all configured channel schedules. Returns number of schedules updated."""
+def set_all_schedules_active(active: bool, channel_id: Optional[str] = None) -> int:
+    """Pause or resume all schedules (globally, or for a single channel). Returns count updated."""
     _ensure_ready()
     now = time.time()
     if USING_MONGO:
-        scheds = list(_channel_schedules_col.find({}))
+        query = {"channel_id": str(channel_id)} if channel_id is not None else {}
+        scheds = list(_channel_schedules_col.find(query))
         changed = 0
         for s in scheds:
-            cid = s.get("channel_id")
-            if not cid:
+            skey = s.get("_id")
+            if not skey:
                 continue
             if active:
                 existing_next = s.get("next_run_at")
                 mins = int(s.get("interval_minutes") or 60)
                 next_run = existing_next if (existing_next and existing_next > now) else (now + mins * 60)
                 _channel_schedules_col.update_one(
-                    {"_id": cid},
+                    {"_id": skey},
                     {"$set": {"is_active": True, "next_run_at": next_run}},
                 )
             else:
                 _channel_schedules_col.update_one(
-                    {"_id": cid},
+                    {"_id": skey},
                     {"$set": {"is_active": False}},
                 )
             changed += 1
         return changed
     with _lock:
         conn = _get_conn()
-        rows = conn.execute("SELECT channel_id, interval_minutes, next_run_at FROM channel_schedules").fetchall()
+        if channel_id is not None:
+            rows = conn.execute(
+                "SELECT schedule_key, interval_minutes, next_run_at FROM channel_category_schedules WHERE channel_id = ?",
+                (str(channel_id),),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT schedule_key, interval_minutes, next_run_at FROM channel_category_schedules"
+            ).fetchall()
         changed = 0
         for r in rows:
-            cid = r["channel_id"]
+            skey = r["schedule_key"]
             if active:
                 existing_next = r["next_run_at"]
                 mins = int(r["interval_minutes"] or 60)
                 next_run = existing_next if (existing_next and existing_next > now) else (now + mins * 60)
                 conn.execute(
-                    "UPDATE channel_schedules SET is_active = 1, next_run_at = ? WHERE channel_id = ?",
-                    (next_run, cid),
+                    "UPDATE channel_category_schedules SET is_active = 1, next_run_at = ? WHERE schedule_key = ?",
+                    (next_run, skey),
                 )
             else:
                 conn.execute(
-                    "UPDATE channel_schedules SET is_active = 0 WHERE channel_id = ?",
-                    (cid,),
+                    "UPDATE channel_category_schedules SET is_active = 0 WHERE schedule_key = ?",
+                    (skey,),
                 )
             changed += 1
         conn.commit()
         return changed
 
 
-def mark_scheduled_post_done(post_id: int, channel_id: str, ok: bool) -> None:
-    """Mark a queued post sent/failed and advance the channel schedule's next_run_at."""
+def mark_scheduled_post_done(
+    post_id: int,
+    channel_id: str,
+    ok: bool,
+    category: Optional[str] = None,
+    is_manual: bool = False,
+) -> None:
+    """Mark a queued post sent/failed and advance that (channel_id, category) schedule's next_run_at."""
     _ensure_ready()
     cid = str(channel_id)
     status = "sent" if ok else "failed"
     now = time.time()
+
+    if category is None:
+        post_doc = get_scheduled_post_by_id(int(post_id))
+        cat = _norm_sched_cat((post_doc or {}).get("category"))
+    else:
+        cat = _norm_sched_cat(category)
+    skey = _schedule_key(cid, cat)
+
+    def _calc_next_run(prev_next, mins: int) -> float:
+        step = int(mins or 60) * 60
+        if not is_manual and prev_next is not None and 0 <= (now - float(prev_next)) < 300:
+            return float(prev_next) + step
+        return now + step
+
     if USING_MONGO:
         _scheduled_posts_col.update_one(
             {"id": int(post_id)},
-            {"$set": {"status": status, "posted_at": now}},
+            {"$set": {"status": status, "posted_at": now, "claimed_at": None}},
         )
-        sched = _channel_schedules_col.find_one({"_id": cid})
+        sched = _channel_schedules_col.find_one({"_id": skey})
         if sched:
             mins = int(sched.get("interval_minutes") or 60)
+            next_run = _calc_next_run(sched.get("next_run_at"), mins)
             _channel_schedules_col.update_one(
-                {"_id": cid},
-                {"$set": {"last_posted_at": now, "next_run_at": now + mins * 60}},
+                {"_id": skey},
+                {"$set": {"last_posted_at": now, "next_run_at": next_run}},
             )
         return
 
     with _lock:
         conn = _get_conn()
         conn.execute(
-            "UPDATE scheduled_posts SET status = ?, posted_at = ? WHERE id = ?",
+            "UPDATE scheduled_posts SET status = ?, posted_at = ?, claimed_at = NULL WHERE id = ?",
             (status, now, int(post_id)),
         )
         row = conn.execute(
-            "SELECT interval_minutes FROM channel_schedules WHERE channel_id = ?",
-            (cid,),
+            "SELECT interval_minutes, next_run_at FROM channel_category_schedules WHERE schedule_key = ?",
+            (skey,),
         ).fetchone()
         if row:
-            next_run = now + row["interval_minutes"] * 60
+            next_run = _calc_next_run(row["next_run_at"], row["interval_minutes"])
             conn.execute(
                 """
-                UPDATE channel_schedules
+                UPDATE channel_category_schedules
                 SET last_posted_at = ?, next_run_at = ?
-                WHERE channel_id = ?
+                WHERE schedule_key = ?
                 """,
-                (now, next_run, cid),
+                (now, next_run, skey),
             )
         conn.commit()
 
