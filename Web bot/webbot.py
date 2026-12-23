@@ -1,13 +1,17 @@
 import os
 import re
+import gzip
+import json
 import html
 import time
 import threading
 import requests
 import telebot
 import logging
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
-from flask import Blueprint
+from flask import Blueprint, Response, request
 
 try:
     from dotenv import load_dotenv
@@ -37,10 +41,371 @@ TELEGRAM_CHANNEL_ID = (os.environ.get("TELEGRAM_CHANNEL_ID", "@yourchannel") or 
 MAIN_ADMIN_ID    = (os.environ.get("MAIN_ADMIN_ID", "5991854507") or "5991854507").strip()
 
 _STARTAPP_RE = re.compile(r"^[A-Za-z0-9_-]{1,256}$")
+_VIDEO_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_USER_ID_RE   = re.compile(r"^\d{1,20}$")
+_SID_RE       = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
+_VISITOR_RE   = re.compile(r"^(?:tg|web)_[A-Za-z0-9_-]{1,48}$")
 _BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 webbot = telebot.TeleBot(WEBBOT_TOKEN or "0:DUMMY_TOKEN", parse_mode="HTML")
 webbot_bp = Blueprint('webbot', __name__)
+
+# ══════════════════════════════════════════════════
+#  ক্যাশড Firebase REST গেটওয়ে ও আনলিমিটেড লাইভ ট্র্যাকিং
+#  (Firebase Spark-এর ১০০ WebSocket লিমিট এড়াতে)
+# ══════════════════════════════════════════════════
+_HTTP_LOCAL = threading.local()
+_BG_POOL = ThreadPoolExecutor(max_workers=6, thread_name_prefix="webbot_fb")
+
+_CACHE_TTL = {
+    "settings": 60.0,
+    "categories": 60.0,
+    "latest": 30.0,
+    "all": 300.0,
+}
+_CACHE_STORE = {}
+_CACHE_LOCKS = {k: threading.Lock() for k in _CACHE_TTL}
+_CACHE_MUT_LOCK = threading.Lock()
+_LAST_INVALIDATE_TS = 0.0
+
+_LIVE_TTL_SEC = 95.0
+_LIVE_LOCK = threading.Lock()
+_LIVE_SESSIONS = {}          # sid -> last_seen_monotonic
+_LIVE_LAST_SYNC_TS = 0.0
+_LIVE_PEAK_BY_DAY = {}       # 'YYYY-MM-DD' -> int
+_SEEN_VISITORS_BY_DAY = {}   # 'YYYY-MM-DD' -> set(visitor_key)
+
+
+def _http_session():
+    sess = getattr(_HTTP_LOCAL, "session", None)
+    if sess is None:
+        sess = requests.Session()
+        _HTTP_LOCAL.session = sess
+    return sess
+
+
+def _fb_base():
+    return (FIREBASE_DB_URL or "").strip().rstrip("/")
+
+
+def _bd_parts():
+    bd_now = datetime.now(timezone(timedelta(hours=6)))
+    return bd_now.strftime("%Y-%m-%d"), bd_now.strftime("%H")
+
+
+def _send_compressed(body_bytes, content_type, status=200, cache_control='no-store'):
+    headers = {
+        'Content-Type': content_type,
+        'Cache-Control': cache_control,
+    }
+    if cache_control.startswith('no-store'):
+        headers['Pragma'] = 'no-cache'
+        headers['Expires'] = '0'
+    ae = request.headers.get('Accept-Encoding', '')
+    if 'gzip' in ae.lower() and len(body_bytes) > 1024:
+        body_bytes = gzip.compress(body_bytes, compresslevel=5)
+        headers['Content-Encoding'] = 'gzip'
+        headers['Vary'] = 'Accept-Encoding'
+    return Response(body_bytes, status=status, headers=headers)
+
+
+def _json_response(payload, status=200, cache_control='no-store'):
+    raw = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    return _send_compressed(raw, 'application/json; charset=utf-8', status=status, cache_control=cache_control)
+
+
+def _compact_video(v):
+    if not isinstance(v, dict):
+        return {}
+    comments = v.get("comments")
+    if isinstance(comments, dict):
+        c_count = sum(1 for item in comments.values() if isinstance(item, dict))
+    elif isinstance(comments, list):
+        c_count = sum(1 for item in comments if isinstance(item, dict))
+    else:
+        c_count = _safe_int(v.get("commentCount", 0))
+
+    out = {
+        "title": v.get("title") or "Untitled",
+        "category": v.get("category") or "Others",
+        "thumb": v.get("thumb") or "",
+        "url": v.get("url") or "",
+        "views": _safe_int(v.get("views", 0)),
+        "likes": _safe_int(v.get("likes", 0)),
+        "dislikes": _safe_int(v.get("dislikes", 0)),
+        "commentCount": c_count,
+    }
+    for opt in ("thumb2", "thumb3", "watchAds", "fullCollectionUrl", "fullCollectionAds", "uploaderName", "timestamp"):
+        val = v.get(opt)
+        if val not in (None, ""):
+            out[opt] = val
+    return out
+
+
+def _normalize_video_pairs(raw):
+    pairs = []
+    if isinstance(raw, dict):
+        for k in sorted(raw.keys()):
+            v = raw[k]
+            if k and isinstance(v, dict):
+                pairs.append((str(k), _compact_video(v)))
+    elif isinstance(raw, list):
+        for idx, v in enumerate(raw):
+            if isinstance(v, dict):
+                pairs.append((str(idx), _compact_video(v)))
+    pairs.reverse()  # newest first
+    return pairs
+
+
+def _fb_get_json(path, params=None, timeout=12):
+    base = _fb_base()
+    if not base:
+        raise RuntimeError("FIREBASE_DB_URL not configured")
+    resp = _http_session().get(f"{base}/{path.lstrip('/')}", params=params, timeout=timeout)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _fb_patch_json(path, payload, timeout=8):
+    base = _fb_base()
+    if not base:
+        return None
+    resp = _http_session().patch(f"{base}/{path.lstrip('/')}", json=payload, timeout=timeout)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _fb_put_json(path, payload, timeout=8):
+    base = _fb_base()
+    if not base:
+        return None
+    resp = _http_session().put(f"{base}/{path.lstrip('/')}", json=payload, timeout=timeout)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _fb_post_json(path, payload, timeout=8):
+    base = _fb_base()
+    if not base:
+        return None
+    resp = _http_session().post(f"{base}/{path.lstrip('/')}", json=payload, timeout=timeout)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _get_cached(key, fetcher):
+    ttl = _CACHE_TTL[key]
+    now = time.monotonic()
+    entry = _CACHE_STORE.get(key)
+    if entry and (now - entry["ts"]) < ttl:
+        return entry["data"]
+
+    lock = _CACHE_LOCKS[key]
+    acquired = lock.acquire(blocking=(entry is None))
+    if not acquired:
+        # আরেক থ্রেড ইতিমধ্যে রিফ্রেশ করছে — অপেক্ষা না করে আগের ক্যাশড ডেটা দিই
+        return entry["data"]
+    try:
+        now2 = time.monotonic()
+        entry2 = _CACHE_STORE.get(key)
+        if entry2 and (now2 - entry2["ts"]) < ttl:
+            return entry2["data"]
+        data = fetcher()
+        with _CACHE_MUT_LOCK:
+            _CACHE_STORE[key] = {"data": data, "ts": time.monotonic()}
+        return data
+    except Exception as e:
+        logger.warning(f"Firebase REST fetch failed for cache '{key}': {e}")
+        if entry is not None:
+            return entry["data"]
+        raise
+    finally:
+        lock.release()
+
+
+def _merge_latest_into_all_cache(latest_pairs):
+    with _CACHE_MUT_LOCK:
+        all_entry = _CACHE_STORE.get("all")
+        if not all_entry or not isinstance(all_entry.get("data"), list):
+            return
+        existing = dict(all_entry["data"])
+        for vid, vdata in latest_pairs:
+            existing[vid] = vdata
+        merged = [(k, existing[k]) for k in sorted(existing.keys(), reverse=True)]
+        all_entry["data"] = merged
+
+
+def _get_settings_cached():
+    def _fetch():
+        raw = _fb_get_json("settings.json", timeout=8)
+        return raw if isinstance(raw, dict) else {}
+    return _get_cached("settings", _fetch)
+
+
+def _get_categories_cached():
+    def _fetch():
+        raw = _fb_get_json("categories.json", timeout=8)
+        return raw if raw is not None else []
+    return _get_cached("categories", _fetch)
+
+
+def _get_latest_videos_cached():
+    def _fetch():
+        raw = _fb_get_json("videos.json", params={"orderBy": '"$key"', "limitToLast": 30}, timeout=12)
+        pairs = _normalize_video_pairs(raw)
+        _merge_latest_into_all_cache(pairs)
+        return pairs
+    return _get_cached("latest", _fetch)
+
+
+def _get_all_videos_cached():
+    def _fetch():
+        raw = _fb_get_json("videos.json", timeout=20)
+        return _normalize_video_pairs(raw)
+    return _get_cached("all", _fetch)
+
+
+def _bump_cached_video_field(video_id, field, delta=1):
+    with _CACHE_MUT_LOCK:
+        for ck in ("latest", "all"):
+            entry = _CACHE_STORE.get(ck)
+            if not entry or not isinstance(entry.get("data"), list):
+                continue
+            for vid, vdata in entry["data"]:
+                if vid == video_id and isinstance(vdata, dict):
+                    vdata[field] = max(0, _safe_int(vdata.get(field, 0)) + delta)
+                    break
+
+
+def _find_cached_video(video_id):
+    with _CACHE_MUT_LOCK:
+        for ck in ("latest", "all"):
+            entry = _CACHE_STORE.get(ck)
+            if not entry or not isinstance(entry.get("data"), list):
+                continue
+            for vid, vdata in entry["data"]:
+                if vid == video_id:
+                    return vdata
+    return None
+
+
+def invalidate_web_cache(force=False):
+    global _LAST_INVALIDATE_TS
+    now = time.monotonic()
+    with _CACHE_MUT_LOCK:
+        if not force and (now - _LAST_INVALIDATE_TS) < 3.0:
+            return False
+        _LAST_INVALIDATE_TS = now
+        _CACHE_STORE.clear()
+        return True
+
+
+def _prune_live_sessions_locked(now):
+    expired = [sid for sid, ts in _LIVE_SESSIONS.items() if (now - ts) > _LIVE_TTL_SEC]
+    for sid in expired:
+        _LIVE_SESSIONS.pop(sid, None)
+    return len(_LIVE_SESSIONS)
+
+
+def _get_live_count():
+    now = time.monotonic()
+    with _LIVE_LOCK:
+        return _prune_live_sessions_locked(now)
+
+
+def _bg_sync_live_status(day_key, live_count, need_peak_update):
+    try:
+        _fb_put_json(
+            "analytics/live_status.json",
+            {"count": int(live_count), "updated_at": int(time.time() * 1000)},
+            timeout=6,
+        )
+        if need_peak_update and live_count > 0:
+            cur = _fb_get_json(f"analytics/summary/{day_key}/peak_live.json", timeout=6)
+            cur_int = _safe_int(cur)
+            if live_count > cur_int:
+                _fb_put_json(f"analytics/summary/{day_key}/peak_live.json", int(live_count), timeout=6)
+    except Exception as e:
+        logger.debug(f"Live status sync skipped: {e}")
+
+
+def _bg_record_session_and_visitor(day_key, visitor_key):
+    try:
+        _fb_patch_json(
+            f"analytics/summary/{day_key}.json",
+            {"sessions": {".sv": {"increment": 1}}},
+            timeout=6,
+        )
+        if visitor_key:
+            seen_remote = _fb_get_json(f"analytics/visitors/{day_key}/{quote(visitor_key, safe='')}.json", timeout=6)
+            if not seen_remote:
+                _fb_put_json(
+                    f"analytics/visitors/{day_key}/{quote(visitor_key, safe='')}.json",
+                    int(time.time() * 1000),
+                    timeout=6,
+                )
+                _fb_patch_json(
+                    f"analytics/summary/{day_key}.json",
+                    {"unique_members": {".sv": {"increment": 1}}},
+                    timeout=6,
+                )
+    except Exception as e:
+        logger.debug(f"Session/visitor analytics skipped: {e}")
+
+
+def _bg_record_view(video_id, tg_user_id, day_key, hour_key):
+    try:
+        _fb_patch_json(
+            f"videos/{quote(video_id, safe='')}.json",
+            {"views": {".sv": {"increment": 1}}},
+            timeout=6,
+        )
+        if tg_user_id:
+            _fb_put_json(
+                f"users/{quote(tg_user_id, safe='')}/viewed/{quote(video_id, safe='')}.json",
+                True,
+                timeout=6,
+            )
+        _fb_patch_json(
+            f"analytics/summary/{day_key}.json",
+            {"views": {".sv": {"increment": 1}}},
+            timeout=6,
+        )
+        _fb_patch_json(
+            f"analytics/summary/{day_key}/hourly_views.json",
+            {hour_key: {".sv": {"increment": 1}}},
+            timeout=6,
+        )
+    except Exception as e:
+        logger.warning(f"View record failed for {video_id}: {e}")
+
+
+def _bg_record_react(video_id, field):
+    try:
+        _fb_patch_json(
+            f"videos/{quote(video_id, safe='')}.json",
+            {field: {".sv": {"increment": 1}}},
+            timeout=6,
+        )
+    except Exception as e:
+        logger.warning(f"React record failed for {video_id}/{field}: {e}")
+
+
+def _bg_record_unlock(video_id, tg_user_id, unlock_ts, day_key):
+    try:
+        if tg_user_id:
+            _fb_put_json(
+                f"users/{quote(tg_user_id, safe='')}/unlocked/{quote(video_id, safe='')}.json",
+                unlock_ts,
+                timeout=6,
+            )
+        _fb_patch_json(
+            f"analytics/summary/{day_key}.json",
+            {"unlocks": {".sv": {"increment": 1}}},
+            timeout=6,
+        )
+    except Exception as e:
+        logger.warning(f"Unlock record failed for {video_id}: {e}")
 
 # ══════════════════════════════════════════════════
 #  Flask Web Routes (HTML Serving)
@@ -59,14 +424,13 @@ def index():
     ]
     for p in candidates:
         if os.path.exists(p):
-            with open(p, encoding='utf-8') as f:
-                headers = {
-                    'Content-Type': 'text/html; charset=utf-8',
-                    'Cache-Control': 'no-store, no-cache, must-revalidate, post-check=0, pre-check=0, max-age=0',
-                    'Pragma': 'no-cache',
-                    'Expires': '0'
-                }
-                return f.read(), 200, headers
+            with open(p, 'rb') as f:
+                return _send_compressed(
+                    f.read(),
+                    'text/html; charset=utf-8',
+                    status=200,
+                    cache_control='no-store, no-cache, must-revalidate, post-check=0, pre-check=0, max-age=0',
+                )
     return '<h2>video.html ফাইলটি পাওয়া যায়নি।</h2>', 404
 
 @webbot_bp.route('/admin')
@@ -82,15 +446,275 @@ def admin():
     ]
     for p in candidates:
         if os.path.exists(p):
-            with open(p, encoding='utf-8') as f:
-                headers = {
-                    'Content-Type': 'text/html; charset=utf-8',
-                    'Cache-Control': 'no-store, no-cache, must-revalidate, post-check=0, pre-check=0, max-age=0',
-                    'Pragma': 'no-cache',
-                    'Expires': '0'
-                }
-                return f.read(), 200, headers
+            with open(p, 'rb') as f:
+                return _send_compressed(
+                    f.read(),
+                    'text/html; charset=utf-8',
+                    status=200,
+                    cache_control='no-store, no-cache, must-revalidate, post-check=0, pre-check=0, max-age=0',
+                )
     return '<h2>video_admin.html ফাইলটি পাওয়া যায়নি।</h2>', 404
+
+
+# ══════════════════════════════════════════════════
+#  Mini App REST API (Zero WebSocket — Unlimited Concurrent Users)
+# ══════════════════════════════════════════════════
+
+@webbot_bp.route('/api/web/feed', methods=['GET'])
+def api_web_feed():
+    mode = (request.args.get('mode') or 'latest').strip().lower()
+    include_meta = (request.args.get('meta') or '1').strip() != '0'
+    pin_id = (request.args.get('v') or '').strip()
+    try:
+        limit = int(request.args.get('limit') or 30)
+    except (ValueError, TypeError):
+        limit = 30
+    limit = max(1, min(limit, 5000))
+
+    try:
+        if mode == 'all' or limit > 30:
+            all_pairs = _get_all_videos_cached()
+            if mode == 'all':
+                items = all_pairs
+                has_more = False
+            else:
+                items = all_pairs[:limit]
+                has_more = len(all_pairs) > limit
+            total = len(all_pairs)
+        else:
+            latest_pairs = _get_latest_videos_cached()
+            items = latest_pairs[:limit]
+            has_more = len(latest_pairs) >= limit
+            total = None
+
+        payload = {
+            "ok": True,
+            "mode": mode,
+            "items": items,
+            "has_more": has_more,
+        }
+        if total is not None:
+            payload["total"] = total
+
+        if include_meta:
+            try:
+                payload["settings"] = _get_settings_cached()
+            except Exception:
+                payload["settings"] = {}
+            try:
+                payload["categories"] = _get_categories_cached()
+            except Exception:
+                payload["categories"] = []
+
+        if pin_id and _VIDEO_KEY_RE.match(pin_id) and not any(p[0] == pin_id for p in items):
+            pinned_vid = _find_cached_video(pin_id)
+            if pinned_vid is None:
+                try:
+                    raw_pin = _fb_get_json(f"videos/{quote(pin_id, safe='')}.json", timeout=8)
+                    if isinstance(raw_pin, dict):
+                        pinned_vid = _compact_video(raw_pin)
+                except Exception:
+                    pinned_vid = None
+            if pinned_vid is not None:
+                payload["pinned"] = [pin_id, pinned_vid]
+
+        return _json_response(payload, status=200)
+    except Exception as e:
+        logger.error(f"/api/web/feed error: {e}")
+        return _json_response({"ok": False, "error": "ডেটা লোড করা যায়নি"}, status=502)
+
+
+@webbot_bp.route('/api/web/video/<video_id>', methods=['GET'])
+def api_web_single_video(video_id):
+    video_id = (video_id or '').strip()
+    if not _VIDEO_KEY_RE.match(video_id):
+        return _json_response({"ok": False, "error": "অবৈধ ভিডিও আইডি"}, status=400)
+    cached = _find_cached_video(video_id)
+    if cached is not None:
+        return _json_response({"ok": True, "id": video_id, "video": cached}, status=200)
+    try:
+        raw = _fb_get_json(f"videos/{quote(video_id, safe='')}.json", timeout=8)
+        if not isinstance(raw, dict):
+            return _json_response({"ok": False, "error": "ভিডিওটি পাওয়া যায়নি"}, status=404)
+        return _json_response({"ok": True, "id": video_id, "video": _compact_video(raw)}, status=200)
+    except Exception as e:
+        logger.error(f"/api/web/video/{video_id} error: {e}")
+        return _json_response({"ok": False, "error": "ভিডিও লোড করা যায়নি"}, status=502)
+
+
+@webbot_bp.route('/api/web/view', methods=['POST'])
+def api_web_view():
+    data = request.get_json(silent=True) or {}
+    video_id = str(data.get("video_id") or "").strip()
+    tg_user_id = str(data.get("tg_user_id") or "").strip()
+    if not _VIDEO_KEY_RE.match(video_id):
+        return _json_response({"ok": False, "error": "invalid video_id"}, status=400)
+    if tg_user_id and not _USER_ID_RE.match(tg_user_id):
+        tg_user_id = ""
+    _bump_cached_video_field(video_id, "views", 1)
+    day_key, hour_key = _bd_parts()
+    _BG_POOL.submit(_bg_record_view, video_id, tg_user_id, day_key, hour_key)
+    return _json_response({"ok": True}, status=200)
+
+
+@webbot_bp.route('/api/web/react', methods=['POST'])
+def api_web_react():
+    data = request.get_json(silent=True) or {}
+    video_id = str(data.get("video_id") or "").strip()
+    rtype = str(data.get("type") or "").strip().lower()
+    if not _VIDEO_KEY_RE.match(video_id) or rtype not in ("like", "dislike"):
+        return _json_response({"ok": False, "error": "invalid params"}, status=400)
+    field = "likes" if rtype == "like" else "dislikes"
+    _bump_cached_video_field(video_id, field, 1)
+    _BG_POOL.submit(_bg_record_react, video_id, field)
+    return _json_response({"ok": True}, status=200)
+
+
+@webbot_bp.route('/api/web/comments/<video_id>', methods=['GET', 'POST'])
+def api_web_comments(video_id):
+    video_id = (video_id or '').strip()
+    if not _VIDEO_KEY_RE.match(video_id):
+        return _json_response({"ok": False, "error": "invalid video_id"}, status=400)
+
+    if request.method == 'GET':
+        try:
+            raw = _fb_get_json(f"videos/{quote(video_id, safe='')}/comments.json", timeout=8)
+            comments = raw if isinstance(raw, dict) else {}
+            return _json_response({"ok": True, "comments": comments}, status=200)
+        except Exception as e:
+            logger.error(f"GET comments error for {video_id}: {e}")
+            return _json_response({"ok": False, "error": "কমেন্ট লোড করা যায়নি"}, status=502)
+
+    data = request.get_json(silent=True) or {}
+    text = str(data.get("text") or "").strip()[:500]
+    user_name = str(data.get("userName") or "Anonymous User").strip()[:80] or "Anonymous User"
+    if not text:
+        return _json_response({"ok": False, "error": "কমেন্ট খালি রাখা যাবে না"}, status=400)
+    comment_obj = {"userName": user_name, "text": text, "timestamp": int(time.time() * 1000)}
+    try:
+        res = _fb_post_json(f"videos/{quote(video_id, safe='')}/comments.json", comment_obj, timeout=8)
+        _bump_cached_video_field(video_id, "commentCount", 1)
+        cid = res.get("name") if isinstance(res, dict) else None
+        return _json_response({"ok": True, "id": cid, "comment": comment_obj}, status=200)
+    except Exception as e:
+        logger.error(f"POST comment error for {video_id}: {e}")
+        return _json_response({"ok": False, "error": "কমেন্ট পোস্ট করা যায়নি"}, status=502)
+
+
+@webbot_bp.route('/api/web/user/<tg_user_id>', methods=['GET'])
+def api_web_user(tg_user_id):
+    tg_user_id = (tg_user_id or '').strip()
+    if not _USER_ID_RE.match(tg_user_id):
+        return _json_response({"ok": False, "error": "invalid user_id"}, status=400)
+    try:
+        raw = _fb_get_json(f"users/{quote(tg_user_id, safe='')}.json", timeout=8)
+        d = raw if isinstance(raw, dict) else {}
+        return _json_response({
+            "ok": True,
+            "unlocked": d.get("unlocked") if isinstance(d.get("unlocked"), dict) else {},
+            "viewed": d.get("viewed") if isinstance(d.get("viewed"), dict) else {},
+        }, status=200)
+    except Exception as e:
+        logger.warning(f"GET user state error for {tg_user_id}: {e}")
+        return _json_response({"ok": False, "error": "ইউজার ডেটা লোড করা যায়নি"}, status=502)
+
+
+@webbot_bp.route('/api/web/unlock', methods=['POST'])
+def api_web_unlock():
+    data = request.get_json(silent=True) or {}
+    video_id = str(data.get("video_id") or "").strip()
+    tg_user_id = str(data.get("tg_user_id") or "").strip()
+    if not _VIDEO_KEY_RE.match(video_id):
+        return _json_response({"ok": False, "error": "invalid video_id"}, status=400)
+    if tg_user_id and not _USER_ID_RE.match(tg_user_id):
+        tg_user_id = ""
+    unlock_ts = int(time.time() * 1000)
+    day_key, _ = _bd_parts()
+    _BG_POOL.submit(_bg_record_unlock, video_id, tg_user_id, unlock_ts, day_key)
+    return _json_response({"ok": True, "ts": unlock_ts}, status=200)
+
+
+@webbot_bp.route('/api/web/ping', methods=['POST'])
+def api_web_ping():
+    global _LIVE_LAST_SYNC_TS
+    data = request.get_json(silent=True) or {}
+    sid = str(data.get("sid") or "").strip()
+    visitor_key = str(data.get("visitor_key") or "").strip()
+    if not _SID_RE.match(sid):
+        return _json_response({"ok": False, "error": "invalid sid"}, status=400)
+    if visitor_key and not _VISITOR_RE.match(visitor_key):
+        visitor_key = ""
+
+    now = time.monotonic()
+    day_key, _ = _bd_parts()
+    is_new_session = False
+    is_new_visitor = False
+    should_sync_live = False
+    need_peak_update = False
+
+    with _LIVE_LOCK:
+        is_new_session = sid not in _LIVE_SESSIONS
+        _LIVE_SESSIONS[sid] = now
+        live_count = _prune_live_sessions_locked(now)
+
+        if len(_SEEN_VISITORS_BY_DAY) > 3:
+            for old_day in list(_SEEN_VISITORS_BY_DAY.keys()):
+                if old_day != day_key:
+                    _SEEN_VISITORS_BY_DAY.pop(old_day, None)
+        if len(_LIVE_PEAK_BY_DAY) > 3:
+            for old_day in list(_LIVE_PEAK_BY_DAY.keys()):
+                if old_day != day_key:
+                    _LIVE_PEAK_BY_DAY.pop(old_day, None)
+
+        if visitor_key:
+            seen_set = _SEEN_VISITORS_BY_DAY.setdefault(day_key, set())
+            if visitor_key not in seen_set:
+                seen_set.add(visitor_key)
+                is_new_visitor = True
+
+        prev_peak = _LIVE_PEAK_BY_DAY.get(day_key, 0)
+        if live_count > prev_peak:
+            _LIVE_PEAK_BY_DAY[day_key] = live_count
+            need_peak_update = True
+            should_sync_live = True
+        elif (now - _LIVE_LAST_SYNC_TS) >= 15.0:
+            should_sync_live = True
+
+        if should_sync_live:
+            _LIVE_LAST_SYNC_TS = now
+
+    if is_new_session:
+        _BG_POOL.submit(_bg_record_session_and_visitor, day_key, visitor_key if is_new_visitor else "")
+    if should_sync_live:
+        _BG_POOL.submit(_bg_sync_live_status, day_key, live_count, need_peak_update)
+
+    return _json_response({"ok": True, "live_count": live_count}, status=200)
+
+
+@webbot_bp.route('/api/web/bye', methods=['POST'])
+def api_web_bye():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        try:
+            data = json.loads(request.get_data(as_text=True) or "{}")
+        except Exception:
+            data = {}
+    sid = str((data or {}).get("sid") or "").strip()
+    if _SID_RE.match(sid):
+        with _LIVE_LOCK:
+            _LIVE_SESSIONS.pop(sid, None)
+    return _json_response({"ok": True}, status=200)
+
+
+@webbot_bp.route('/api/web/live', methods=['GET'])
+def api_web_live():
+    return _json_response({"ok": True, "live_count": _get_live_count()}, status=200)
+
+
+@webbot_bp.route('/api/web/invalidate', methods=['POST'])
+def api_web_invalidate():
+    cleared = invalidate_web_cache(force=False)
+    return _json_response({"ok": True, "cleared": cleared}, status=200)
 
 # ══════════════════════════════════════════════════
 #  টেলিগ্রাম বট কমান্ড হ্যান্ডলার
@@ -178,19 +802,21 @@ def handle_stats(message):
         views_count = sum(_safe_int(v.get('views', 0)) for v in vid_items)
         likes_count = sum(_safe_int(v.get('likes', 0)) for v in vid_items)
         
-        # fetch online users
-        resp_users = requests.get(f"{clean_db_url}/online_users.json", timeout=10)
-        resp_users.raise_for_status()
-        r_users = resp_users.json()
-        if isinstance(r_users, dict):
-            users_count = len(r_users)
-        elif isinstance(r_users, list):
-            users_count = sum(1 for u in r_users if u is not None)
-        else:
-            users_count = 0
+        # fetch online users (legacy Firebase WebSocket + new unlimited REST presence)
+        fb_users_count = 0
+        try:
+            resp_users = requests.get(f"{clean_db_url}/online_users.json?shallow=true", timeout=10)
+            if resp_users.ok:
+                r_users = resp_users.json()
+                if isinstance(r_users, dict):
+                    fb_users_count = len(r_users)
+                elif isinstance(r_users, list):
+                    fb_users_count = sum(1 for u in r_users if u is not None)
+        except Exception:
+            fb_users_count = 0
+        users_count = fb_users_count + _get_live_count()
 
         # fetch daily analytics summary (BD time UTC+6)
-        from datetime import datetime, timedelta, timezone
         bd_now = datetime.now(timezone(timedelta(hours=6)))
         r_sum = {}
         try:

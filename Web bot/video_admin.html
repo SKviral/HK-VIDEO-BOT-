@@ -1688,6 +1688,8 @@
 
     // ── গ্লোবাল অ্যানালিটিক্স ও প্ল্যাটফর্ম স্টেট ──
     let liveNowCount = 0;
+    let fbLegacyLiveCount = 0;
+    let serverLiveCount = 0;
     let dailySummaryMap = {};   // { 'YYYY-MM-DD': { views, unique_members, sessions, peak_live, unlocks, hourly_views } }
     let allVideosSummary = {
         totalVideos: 0,
@@ -1702,9 +1704,12 @@
     let chartRange = 7;
     let configuredTgAppUrl = '';
 
-    // ── লাইভ ইউজার ট্র্যাকিং + পিক লাইভ অটো-রেকর্ড ──
-    db.ref('online_users').on('value', (snapshot) => {
-        liveNowCount = (snapshot && typeof snapshot.numChildren === 'function') ? (snapshot.numChildren() || 0) : 0;
+    function invalidateWebFeedCache() {
+        try { fetch('/api/web/invalidate', { method: 'POST' }).catch(() => {}); } catch (e) {}
+    }
+
+    function updateCombinedLiveNow() {
+        liveNowCount = Math.max(0, (fbLegacyLiveCount || 0) + (serverLiveCount || 0));
         setText('live-count', fmtNum(liveNowCount));
         setText('live-count-pill', fmtNum(liveNowCount));
         setText('ana-live-now', fmtNum(liveNowCount));
@@ -1719,7 +1724,39 @@
             }
         }
         renderAnalyticsViews();
+    }
+
+    function pollServerLiveCount() {
+        fetch('/api/web/live', { cache: 'no-store' })
+            .then(r => r.ok ? r.json() : null)
+            .then(j => {
+                if (j && j.ok && typeof j.live_count === 'number') {
+                    serverLiveCount = Math.max(0, Math.floor(j.live_count));
+                    updateCombinedLiveNow();
+                }
+            })
+            .catch(() => {});
+    }
+
+    // ── লাইভ ইউজার ট্র্যাকিং (পুরানো Firebase + নতুন আনলিমিটেড REST প্রেজেন্স) ──
+    db.ref('online_users').on('value', (snapshot) => {
+        fbLegacyLiveCount = (snapshot && typeof snapshot.numChildren === 'function') ? (snapshot.numChildren() || 0) : 0;
+        updateCombinedLiveNow();
     }, err => console.error('online_users error:', err));
+
+    db.ref('analytics/live_status').on('value', (snap) => {
+        const val = snap && snap.val();
+        if (val && typeof val === 'object') {
+            const age = Date.now() - (Number(val.updated_at) || 0);
+            serverLiveCount = (age < 180000) ? Math.max(0, parseInt(val.count, 10) || 0) : 0;
+        } else {
+            serverLiveCount = 0;
+        }
+        updateCombinedLiveNow();
+    }, err => console.error('live_status error:', err));
+
+    pollServerLiveCount();
+    setInterval(pollServerLiveCount, 15000);
 
     // ── দৈনিক অ্যানালিটিক্স সামারি সাবস্ক্রিপশন (লাস্ট ৬০ দিন — হালকা ও রিয়েলটাইম) ──
     db.ref('analytics/summary').orderByKey().limitToLast(60).on('value', (snap) => {
@@ -2039,7 +2076,7 @@
             repeatAdsgramId: document.getElementById('set-repeat-adsgram-id').value.trim(),
             dlAdsgramId: document.getElementById('set-dl-adsgram-id').value.trim(),
             repeatAdDelay: Math.max(0, parseInt(document.getElementById('set-repeat-ad-delay').value, 10) || 0)
-        }).then(() => showToast("সেটিংস সফলভাবে সেভ হয়েছে!", "success"))
+        }).then(() => { invalidateWebFeedCache(); showToast("সেটিংস সফলভাবে সেভ হয়েছে!", "success"); })
           .catch(err => showToast("সেটিংস সেভ করা যায়নি: " + (err.message || err), "error"));
     }
 
@@ -2127,6 +2164,7 @@
         }
         db.ref('categories').push({ name: name }).then(() => {
             document.getElementById('new-cat-name').value = '';
+            invalidateWebFeedCache();
             showToast("ক্যাটাগরি যুক্ত করা হয়েছে!", "success");
         }).catch(err => showToast("ক্যাটাগরি যুক্ত করা যায়নি: " + (err.message || err), "error"));
     }
@@ -2135,7 +2173,7 @@
         if (!id) return;
         if (confirm("এই ক্যাটাগরি ডিলিট করবেন?")) {
             db.ref('categories/' + id).remove()
-                .then(() => showToast("ক্যাটাগরি মুছে ফেলা হয়েছে!", "success"))
+                .then(() => { invalidateWebFeedCache(); showToast("ক্যাটাগরি মুছে ফেলা হয়েছে!", "success"); })
                 .catch(err => showToast("ক্যাটাগরি ডিলিট করা যায়নি: " + (err.message || err), "error"));
         }
     }
@@ -2178,6 +2216,7 @@
 
         db.ref('videos').push(payload)
         .then(() => {
+            invalidateWebFeedCache();
             showToast("ভিডিও লিঙ্ক সফলভাবে পাবলিশ হয়েছে!", "success");
             document.getElementById('add-title').value = "";
             document.getElementById('add-thumb').value = "";
@@ -2441,6 +2480,8 @@
     }
 
     function manualRefreshAll() {
+        invalidateWebFeedCache();
+        pollServerLiveCount();
         updateStats(true);
         db.ref('analytics/summary').orderByKey().limitToLast(60).once('value').then(snap => {
             dailySummaryMap = (snap && snap.val()) || {};
@@ -2463,7 +2504,7 @@
         if (!id) return;
         if (confirm("⚠️ আপনি কি সত্যিই এই লিঙ্কটি ডিলিট করতে চান?")) {
             db.ref('videos/' + id).remove()
-                .then(() => showToast("লিঙ্কটি ডিলিট করা হয়েছে!", "success"))
+                .then(() => { invalidateWebFeedCache(); showToast("লিঙ্কটি ডিলিট করা হয়েছে!", "success"); })
                 .catch(err => showToast("লিঙ্ক ডিলিট করা যায়নি: " + (err.message || err), "error"));
         }
     }
@@ -2526,6 +2567,7 @@
             fullCollectionUrl: fcUrl,
             fullCollectionAds: fcAds
         }).then(() => {
+            invalidateWebFeedCache();
             showToast("ভিডিও লিঙ্ক সফলভাবে আপডেট হয়েছে!", "success");
             document.getElementById('editModal').style.display = 'none';
         }).catch(err => showToast("আপডেট ব্যর্থ হয়েছে: " + (err.message || err), "error"));

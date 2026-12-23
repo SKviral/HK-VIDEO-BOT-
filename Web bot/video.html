@@ -6,8 +6,6 @@
     <title id="site-title">Video Call Links</title>
     
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-database-compat.js"></script>
     <script id="adsgram-sdk" src="https://sad.adsgram.ai/js/sad.min.js" async></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -165,7 +163,10 @@
             font-weight: 600;
             transition: all 0.2s ease;
             flex-shrink: 0;
-            font-family: 'Inter', sans-serif;
+            font-family: 'Inter', 'Noto Sans Bengali', sans-serif;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
         }
 
         .cat-btn.active {
@@ -173,6 +174,147 @@
             border-color: var(--primary);
             color: #fff;
         }
+
+        .cat-btn.cat-btn-top {
+            color: #fbbf24;
+            border-color: rgba(245, 158, 11, 0.42);
+            background: rgba(245, 158, 11, 0.08);
+        }
+
+        .cat-btn.cat-btn-top i {
+            color: #f97316;
+            font-size: 12px;
+        }
+
+        .cat-btn.cat-btn-top.active {
+            background: linear-gradient(135deg, #f59e0b, #e91e8c);
+            border-color: transparent;
+            color: #fff;
+            box-shadow: 0 3px 12px rgba(233, 30, 140, 0.35);
+        }
+
+        .cat-btn.cat-btn-top.active i {
+            color: #fff;
+        }
+
+        /* ─── TOP VIDEO MODE BANNER & RANK BADGES ─── */
+        .top-feed-banner {
+            display: none;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 10px 14px;
+            background: linear-gradient(90deg, rgba(245, 158, 11, 0.12) 0%, rgba(233, 30, 140, 0.12) 100%);
+            border-bottom: 1px solid rgba(245, 158, 11, 0.22);
+        }
+        .top-feed-banner-left {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            min-width: 0;
+        }
+        .top-banner-icon {
+            width: 32px;
+            height: 32px;
+            border-radius: 10px;
+            background: linear-gradient(135deg, #f59e0b, #e91e8c);
+            color: #fff;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 14px;
+            flex-shrink: 0;
+            box-shadow: 0 3px 10px rgba(233, 30, 140, 0.3);
+        }
+        .top-banner-text {
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+        }
+        .top-banner-text strong {
+            font-size: 13px;
+            font-weight: 700;
+            color: #fff;
+            line-height: 1.25;
+            font-family: 'Noto Sans Bengali', 'Inter', sans-serif;
+        }
+        .top-banner-text span {
+            font-size: 11.5px;
+            color: var(--text-secondary);
+            line-height: 1.3;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            font-family: 'Noto Sans Bengali', 'Inter', sans-serif;
+        }
+        .top-refresh-btn {
+            width: 32px;
+            height: 32px;
+            border-radius: 50%;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            background: rgba(255, 255, 255, 0.06);
+            color: #fff;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 13px;
+            flex-shrink: 0;
+            transition: all 0.2s ease;
+        }
+        .top-refresh-btn:hover, .top-refresh-btn:active {
+            background: rgba(233, 30, 140, 0.25);
+            border-color: rgba(233, 30, 140, 0.5);
+        }
+        .top-refresh-btn.spinning i {
+            animation: sxSpinCW 0.6s linear infinite;
+        }
+
+        .top-rank-badge {
+            display: none;
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            z-index: 5;
+            align-items: center;
+            gap: 5px;
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 11.5px;
+            font-weight: 700;
+            letter-spacing: 0.3px;
+            color: #fff;
+            background: rgba(10, 10, 14, 0.78);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            backdrop-filter: blur(6px);
+            pointer-events: none;
+            font-family: 'Inter', sans-serif;
+        }
+        .top-rank-badge i {
+            font-size: 10.5px;
+            color: #fbbf24;
+        }
+        .feed.top-mode .top-rank-badge {
+            display: inline-flex;
+        }
+        .top-rank-badge.rank-1 {
+            background: linear-gradient(135deg, #f59e0b, #ea580c);
+            border-color: rgba(255, 232, 163, 0.55);
+            box-shadow: 0 4px 14px rgba(245, 158, 11, 0.45);
+        }
+        .top-rank-badge.rank-1 i { color: #fff7d6; }
+        .top-rank-badge.rank-2 {
+            background: linear-gradient(135deg, #e91e8c, #9333ea);
+            border-color: rgba(255, 180, 220, 0.45);
+            box-shadow: 0 4px 12px rgba(233, 30, 140, 0.4);
+        }
+        .top-rank-badge.rank-2 i { color: #fff; }
+        .top-rank-badge.rank-3 {
+            background: linear-gradient(135deg, #ec4899, #f97316);
+            border-color: rgba(255, 200, 170, 0.45);
+            box-shadow: 0 4px 12px rgba(236, 72, 153, 0.35);
+        }
+        .top-rank-badge.rank-3 i { color: #fff; }
 
         /* ─── FEED ─── */
         .feed {
@@ -1538,7 +1680,8 @@
     </div>
 
     <div class="category-bar" id="category-container">
-        <button class="cat-btn active" onclick="filterCategory('All', this)">All</button>
+        <button class="cat-btn active" data-cat="All" onclick="filterCategory('All', this)">All</button>
+        <button class="cat-btn cat-btn-top" data-cat="__TOP_VIDEOS__" onclick="filterCategory('__TOP_VIDEOS__', this)"><i class="fa-solid fa-fire"></i> Top Video</button>
     </div>
 </header>
 
@@ -1551,10 +1694,24 @@
     });
 </script>
 
+<!-- ─── TOP VIDEO BANNER ─── -->
+<div class="top-feed-banner" id="top-feed-banner">
+    <div class="top-feed-banner-left">
+        <span class="top-banner-icon"><i class="fa-solid fa-fire-flame-curved"></i></span>
+        <div class="top-banner-text">
+            <strong>টপ ভিডিও (Top Video)</strong>
+            <span id="top-banner-sub">সবচেয়ে বেশি ভিউ ও লাইক অনুযায়ী সাজানো</span>
+        </div>
+    </div>
+    <button type="button" class="top-refresh-btn" id="top-refresh-btn" onclick="refreshTopVideos()" title="র‍্যাংকিং রিফ্রেশ করুন">
+        <i class="fa-solid fa-arrows-rotate"></i>
+    </button>
+</div>
+
 <!-- ─── FEED ─── -->
 <div class="feed" id="video-list">
     <div class="empty-state">
-        <i class="fa-regular fa-film"></i>
+        <i class="fa-solid fa-film"></i>
         ভিডিও লোড হচ্ছে...
     </div>
 </div>
@@ -1736,34 +1893,120 @@
         try { window.Telegram.WebApp.expand(); } catch (e) {}
     }
 
-    const firebaseConfig = {
-        apiKey: "AIzaSyB_jnlb1nBmE97XXJoM5406mPO-XohEZBE",
-        authDomain: "telegram-bot-ca2a6.firebaseapp.com",
-        projectId: "telegram-bot-ca2a6",
-        storageBucket: "telegram-bot-ca2a6.firebasestorage.app",
-        messagingSenderId: "146679908038",
-        appId: "1:146679908038:web:aff6867b1d7ed806aa79c7",
-        databaseURL: "https://telegram-bot-ca2a6-default-rtdb.firebaseio.com"
-    };
-    let db;
-    if (typeof firebase !== 'undefined') {
-        firebase.initializeApp(firebaseConfig);
-        db = firebase.database();
-    } else {
-        console.error("Firebase SDK failed to load");
-        const _noopRef = {
-            on: () => {}, off: () => {},
-            once: () => Promise.reject(new Error("Firebase unavailable")),
-            set: () => Promise.reject(new Error("Firebase unavailable")),
-            update: () => Promise.reject(new Error("Firebase unavailable")),
-            remove: () => Promise.reject(new Error("Firebase unavailable")),
-            push: () => _noopRef, transaction: () => {},
-            onDisconnect: () => ({ remove: () => Promise.resolve() }),
-            orderByKey: () => _noopRef, limitToLast: () => _noopRef
+    const FIREBASE_REST_URL = "https://telegram-bot-ca2a6-default-rtdb.firebaseio.com";
+    const WEB_API_BASE = "";
+
+    function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
+        const opts = Object.assign({}, options);
+        if (typeof AbortController !== 'undefined') {
+            const ctrl = new AbortController();
+            opts.signal = ctrl.signal;
+            const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+            return fetch(url, opts).finally(() => clearTimeout(timer));
+        }
+        return fetch(url, opts);
+    }
+
+    async function apiGetJson(path, timeoutMs = 12000) {
+        const r = await fetchWithTimeout(WEB_API_BASE + path, { method: 'GET', cache: 'no-store' }, timeoutMs);
+        if (!r.ok) throw new Error('API HTTP ' + r.status);
+        return r.json();
+    }
+
+    async function apiPostJson(path, body, timeoutMs = 10000) {
+        const r = await fetchWithTimeout(WEB_API_BASE + path, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body || {})
+        }, timeoutMs);
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error((j && j.error) || ('API HTTP ' + r.status));
+        return j;
+    }
+
+    async function fbRestJson(path, options = {}, timeoutMs = 12000) {
+        const clean = String(path || '').replace(/^\/+/, '');
+        const r = await fetchWithTimeout(`${FIREBASE_REST_URL}/${clean}`, options, timeoutMs);
+        if (!r.ok) throw new Error('FB HTTP ' + r.status);
+        return r.json();
+    }
+
+    function normalizeVideoPairsFromFb(raw) {
+        const pairs = [];
+        if (raw && typeof raw === 'object') {
+            if (Array.isArray(raw)) {
+                raw.forEach((v, idx) => {
+                    if (v && typeof v === 'object') pairs.push([String(idx), v]);
+                });
+            } else {
+                Object.keys(raw).sort().forEach(k => {
+                    const v = raw[k];
+                    if (k && v && typeof v === 'object') pairs.push([k, v]);
+                });
+            }
+        }
+        pairs.reverse();
+        return pairs;
+    }
+
+    async function fetchFeedData(mode, limit, includeMeta, pinId) {
+        const qs = new URLSearchParams();
+        qs.set('mode', mode || 'latest');
+        qs.set('limit', String(limit || 30));
+        qs.set('meta', includeMeta ? '1' : '0');
+        if (pinId && isValidFirebaseKey(pinId)) qs.set('v', pinId);
+
+        // ১ম ধাপ: সার্ভারের ক্যাশড + gzip API (0 WebSocket, সুপার ফাস্ট)
+        try {
+            const res = await apiGetJson('/api/web/feed?' + qs.toString(), mode === 'all' ? 18000 : 10000);
+            if (res && res.ok && Array.isArray(res.items)) {
+                return res;
+            }
+        } catch (apiErr) {
+            console.warn("Primary /api/web/feed failed, switching to Firebase REST fallback:", apiErr);
+        }
+
+        // ২য় ধাপ (ফলব্যাক): সরাসরি Firebase HTTP REST API (এতেও 0 WebSocket — ১০০ কানেকশন লিমিটে আটকাবে না!)
+        const vidPath = (mode === 'all')
+            ? 'videos.json'
+            : `videos.json?orderBy=%22$key%22&limitToLast=${encodeURIComponent(String(limit || 30))}`;
+        const tasks = [fbRestJson(vidPath, {}, mode === 'all' ? 20000 : 12000)];
+        if (includeMeta) {
+            tasks.push(fbRestJson('settings.json', {}, 8000).catch(() => ({})));
+            tasks.push(fbRestJson('categories.json', {}, 8000).catch(() => ([])));
+        }
+        const results = await Promise.all(tasks);
+        const items = normalizeVideoPairsFromFb(results[0]);
+        const out = {
+            ok: true,
+            mode: mode || 'latest',
+            items: items,
+            has_more: (mode !== 'all') && items.length >= (limit || 30),
         };
-        db = { ref: () => _noopRef };
-        const _vl = document.getElementById('video-list');
-        if (_vl) _vl.innerHTML = '<div class="empty-state"><i class="fa-solid fa-triangle-exclamation"></i> সার্ভার সংযোগ ব্যর্থ হয়েছে। পেজ রিলোড করুন।</div>';
+        if (includeMeta) {
+            out.settings = (results[1] && typeof results[1] === 'object') ? results[1] : {};
+            out.categories = results[2] || [];
+        }
+        if (pinId && isValidFirebaseKey(pinId) && !items.some(p => p[0] === pinId)) {
+            try {
+                const pv = await fbRestJson(`videos/${encodeURIComponent(pinId)}.json`, {}, 8000);
+                if (pv && typeof pv === 'object') out.pinned = [pinId, pv];
+            } catch (e) {}
+        }
+        return out;
+    }
+
+    async function fetchSingleVideoData(id) {
+        if (!isValidFirebaseKey(id)) return null;
+        try {
+            const res = await apiGetJson('/api/web/video/' + encodeURIComponent(id), 8000);
+            if (res && res.ok && res.video && typeof res.video === 'object') return res.video;
+        } catch (e) {}
+        try {
+            const raw = await fbRestJson(`videos/${encodeURIComponent(id)}.json`, {}, 8000);
+            if (raw && typeof raw === 'object') return raw;
+        } catch (e) {}
+        return null;
     }
 
     let monetagZone = "", adsgramId = "", tgAppUrl = "", tutorialUrl = "";
@@ -1932,35 +2175,41 @@
     }
 
     const list = document.getElementById('video-list');
+    const TOP_CATEGORY_KEY = '__TOP_VIDEOS__';
     const videoCategoriesMap = {};
-    const renderedCategories = new Set(['All']);
+    const renderedCategories = new Set(['All', TOP_CATEGORY_KEY]);
 
     function ensureCategoryButton(catName) {
         if (!catName) return;
-        if (renderedCategories.has(catName)) return;
-        renderedCategories.add(catName);
+        const normalized = String(catName).trim();
+        if (!normalized || renderedCategories.has(normalized)) return;
+        renderedCategories.add(normalized);
         
         const cc = document.getElementById('category-container');
         // DOM API দিয়ে — ক্যাটাগরির নামে ' বা HTML থাকলেও ভাঙবে না/ইনজেকশন হবে না
         const catBtn = document.createElement('button');
         catBtn.className = 'cat-btn';
-        catBtn.textContent = catName;
-        catBtn.addEventListener('click', function () { filterCategory(catName, this); });
+        catBtn.setAttribute('data-cat', normalized);
+        catBtn.textContent = normalized;
+        catBtn.addEventListener('click', function () { filterCategory(normalized, this); });
         cc.appendChild(catBtn);
     }
 
-    db.ref('categories').on('value', snap => {
+    function applyCategoriesData(cats) {
         const cc = document.getElementById('category-container');
+        if (!cc) return;
         const activeBtn = cc.querySelector('.cat-btn.active');
-        const activeCat = activeBtn ? activeBtn.textContent : 'All';
+        const activeCat = (activeBtn && activeBtn.getAttribute('data-cat')) || 'All';
         
-        cc.innerHTML = `<button class="cat-btn ${activeCat === 'All' ? 'active' : ''}" onclick="filterCategory('All', this)">All</button>`;
+        cc.innerHTML =
+            `<button class="cat-btn ${activeCat === 'All' ? 'active' : ''}" data-cat="All" onclick="filterCategory('All', this)">All</button>` +
+            `<button class="cat-btn cat-btn-top ${activeCat === TOP_CATEGORY_KEY ? 'active' : ''}" data-cat="${TOP_CATEGORY_KEY}" onclick="filterCategory('${TOP_CATEGORY_KEY}', this)"><i class="fa-solid fa-fire"></i> Top Video</button>`;
         renderedCategories.clear();
         renderedCategories.add('All');
+        renderedCategories.add(TOP_CATEGORY_KEY);
         
-        const cats = snap.val();
-        // categories ["নাম", ...] / {id:"নাম"} / {id:{name}} — সব আকার সাপোর্ট (আগে শুধু {name} ধরা হতো)
-        if(cats && typeof cats === 'object') Object.values(cats).forEach(c => {
+        // categories ["নাম", ...] / {id:"নাম"} / {id:{name}} — সব আকার সাপোর্ট
+        if (cats && typeof cats === 'object') Object.values(cats).forEach(c => {
             const n = typeof c === 'string' ? c : (c && typeof c === 'object' ? c.name : '');
             if (n && String(n).trim()) ensureCategoryButton(String(n).trim());
         });
@@ -1974,15 +2223,24 @@
         const btns = cc.querySelectorAll('.cat-btn');
         let restored = false;
         btns.forEach(btn => {
-            if (btn.textContent === activeCat) {
+            if (btn.getAttribute('data-cat') === activeCat) {
                 btn.classList.add('active');
                 restored = true;
             } else {
                 btn.classList.remove('active');
             }
         });
-        if (!restored && btns.length > 0) btns[0].classList.add('active');
-    });
+        if (!restored && btns.length > 0) {
+            btns[0].classList.add('active');
+            if (activeCat !== 'All') {
+                setTimeout(() => {
+                    if (currentCategory === activeCat) {
+                        filterCategory('All', document.querySelector('.cat-btn[data-cat="All"]') || btns[0]);
+                    }
+                }, 0);
+            }
+        }
+    }
 
     if (window.Telegram?.WebApp?.initDataUnsafe?.user) {
         let u = window.Telegram.WebApp.initDataUnsafe.user;
@@ -1992,9 +2250,9 @@
         document.getElementById('user-avatar').textContent = initials || 'U';
     }
 
-    // ─── Lightweight Daily Analytics Helpers (BD Time UTC+6) ───
-    let _sxSessionTrackedDay = '';
+    // ─── Lightweight Daily Analytics & Unlimited Live Presence (Zero WebSocket) ───
     let _sxMemFallbackId = '';
+    const _sxPresenceSid = 's_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
     function _sxBdParts(ms) {
         const d = new Date((typeof ms === 'number' ? ms : Date.now()) + 6 * 3600000);
         const iso = d.toISOString();
@@ -2014,50 +2272,43 @@
             return _sxMemFallbackId;
         }
     }
-    function _sxTrackDailyView() {
-        try {
-            const p = _sxBdParts();
-            db.ref(`analytics/summary/${p.day}/views`).transaction(n => (Number(n) || 0) + 1).catch(() => {});
-            db.ref(`analytics/summary/${p.day}/hourly_views/${p.hour}`).transaction(n => (Number(n) || 0) + 1).catch(() => {});
-        } catch (e) {}
+    function _fbRestPatch(path, payload) {
+        return fbRestJson(path, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        }, 8000).catch(() => {});
     }
-    function _sxTrackDailyUnlock() {
-        try {
-            const p = _sxBdParts();
-            db.ref(`analytics/summary/${p.day}/unlocks`).transaction(n => (Number(n) || 0) + 1).catch(() => {});
-        } catch (e) {}
+    function _fbRestPut(path, payload) {
+        return fbRestJson(path, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        }, 8000).catch(() => {});
     }
-    function _sxTrackOnlineConnect() {
-        try {
-            const p = _sxBdParts();
-            const vKey = _sxVisitorKey();
-            if (_sxSessionTrackedDay !== p.day) {
-                _sxSessionTrackedDay = p.day;
-                db.ref(`analytics/summary/${p.day}/sessions`).transaction(n => (Number(n) || 0) + 1).catch(() => {});
-            }
-            let seenLocal = false;
-            const lsKey = `sx_uv_${p.day}_${vKey}`;
-            try { seenLocal = localStorage.getItem(lsKey) === '1'; } catch (e) {}
-            if (!seenLocal && typeof db.ref(`analytics/visitors/${p.day}/${vKey}`).transaction === 'function') {
-                db.ref(`analytics/visitors/${p.day}/${vKey}`).transaction(
-                    cur => (cur ? undefined : Date.now()),
-                    (err, committed) => {
-                        if (!err) {
-                            try { localStorage.setItem(lsKey, '1'); } catch (e) {}
-                            if (committed) {
-                                db.ref(`analytics/summary/${p.day}/unique_members`).transaction(n => (Number(n) || 0) + 1).catch(() => {});
-                            }
-                        }
-                    }
-                ).catch(() => {});
-            }
-            db.ref('online_users').once('value').then(snap => {
-                const liveNow = (snap && typeof snap.numChildren === 'function') ? snap.numChildren() : 0;
-                if (liveNow > 0) {
-                    db.ref(`analytics/summary/${p.day}/peak_live`).transaction(cur => Math.max(Number(cur) || 0, liveNow)).catch(() => {});
+    function _sendPresencePing() {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        apiPostJson('/api/web/ping', { sid: _sxPresenceSid, visitor_key: _sxVisitorKey() }, 6000).catch(() => {});
+    }
+    function _startLivePresence() {
+        _sendPresencePing();
+        setInterval(_sendPresencePing, 40000);
+        if (typeof document !== 'undefined' && document.addEventListener) {
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible') _sendPresencePing();
+            });
+        }
+        const sendBye = () => {
+            try {
+                if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+                    navigator.sendBeacon(WEB_API_BASE + '/api/web/bye', JSON.stringify({ sid: _sxPresenceSid }));
                 }
-            }).catch(() => {});
-        } catch (e) {}
+            } catch (e) {}
+        };
+        if (typeof window !== 'undefined' && window.addEventListener) {
+            window.addEventListener('pagehide', sendBye);
+            window.addEventListener('beforeunload', sendBye);
+        }
     }
 
     function hasViewed(id) {
@@ -2065,11 +2316,48 @@
         try { return localStorage.getItem('viewed_' + id) === 'true'; }
         catch (e) { return false; }
     }
-    function markViewed(id) {
+    function _bumpLocalVideoCounter(id, field, delta) {
+        const cached = videoDataCache[id];
+        if (cached && typeof cached === 'object') {
+            cached[field] = Math.max(0, (parseInt(cached[field], 10) || 0) + delta);
+        }
+        if (field === 'views') {
+            const el = document.getElementById('views-' + id);
+            if (el) el.textContent = String(cached ? cached.views : ((parseInt(el.textContent, 10) || 0) + delta));
+        } else if (field === 'likes') {
+            const nextVal = String(cached ? cached.likes : ((parseInt((document.getElementById('likes-' + id) || {}).textContent, 10) || 0) + delta));
+            const el1 = document.getElementById('likes-' + id);
+            if (el1) el1.textContent = nextVal;
+            const el2 = document.getElementById('like-count-' + id);
+            if (el2) el2.textContent = nextVal;
+        } else if (field === 'commentCount') {
+            const el = document.getElementById('comments-count-' + id);
+            if (el) el.textContent = String(cached ? cached.commentCount : ((parseInt(el.textContent, 10) || 0) + delta));
+        }
+    }
+    function trackVideoView(id) {
+        if (hasViewed(id)) return;
         userViewedCache[id] = true;
         try { localStorage.setItem('viewed_' + id, 'true'); } catch (e) {}
-        if (tgUserId) db.ref(`users/${tgUserId}/viewed/${id}`).set(true).catch(() => {});
-        _sxTrackDailyView();
+        _bumpLocalVideoCounter(id, 'views', 1);
+        apiPostJson('/api/web/view', { video_id: String(id), tg_user_id: tgUserId ? String(tgUserId) : '' }, 6000)
+            .catch(() => {
+                const p = _sxBdParts();
+                _fbRestPatch(`videos/${encodeURIComponent(id)}.json`, { views: { '.sv': { increment: 1 } } });
+                if (tgUserId) _fbRestPut(`users/${encodeURIComponent(tgUserId)}/viewed/${encodeURIComponent(id)}.json`, true);
+                _fbRestPatch(`analytics/summary/${p.day}.json`, { views: { '.sv': { increment: 1 } } });
+                _fbRestPatch(`analytics/summary/${p.day}/hourly_views.json`, { [p.hour]: { '.sv': { increment: 1 } } });
+            });
+    }
+    function recordVideoUnlock(id, nowTs) {
+        const ts = nowTs || Date.now();
+        userUnlockCache[id] = ts;
+        apiPostJson('/api/web/unlock', { video_id: String(id), tg_user_id: tgUserId ? String(tgUserId) : '' }, 6000)
+            .catch(() => {
+                const p = _sxBdParts();
+                if (tgUserId) _fbRestPut(`users/${encodeURIComponent(tgUserId)}/unlocked/${encodeURIComponent(id)}.json`, ts);
+                _fbRestPatch(`analytics/summary/${p.day}.json`, { unlocks: { '.sv': { increment: 1 } } });
+            });
     }
 
     function refreshUnlockButton(id) {
@@ -2100,13 +2388,14 @@
 
     function loadUserState() {
         if (!tgUserId) return Promise.resolve();
-        return db.ref(`users/${tgUserId}`).once('value').then(snap => {
-            const raw = snap.val();
-            const d = (raw && typeof raw === 'object') ? raw : {};
-            userUnlockCache = (d.unlocked && typeof d.unlocked === 'object') ? d.unlocked : {};
-            userViewedCache = (d.viewed && typeof d.viewed === 'object') ? d.viewed : {};
-            Object.keys(userUnlockCache).forEach(refreshUnlockButton);
-        });
+        return apiGetJson('/api/web/user/' + encodeURIComponent(tgUserId), 8000)
+            .catch(() => fbRestJson(`users/${encodeURIComponent(tgUserId)}.json`, {}, 8000))
+            .then(raw => {
+                const d = (raw && typeof raw === 'object') ? raw : {};
+                userUnlockCache = (d.unlocked && typeof d.unlocked === 'object') ? d.unlocked : {};
+                userViewedCache = (d.viewed && typeof d.viewed === 'object') ? d.viewed : {};
+                Object.keys(userUnlockCache).forEach(refreshUnlockButton);
+            });
     }
 
     function showToast(message, type = 'success') {
@@ -2129,12 +2418,12 @@
     }
 
     let _sxSettingsReady = false;
-    db.ref('settings').on('value', (snap) => {
+    function applySettingsData(raw) {
         _sxSettingsReady = true;
-        const raw = snap.val();
         const data = (raw && typeof raw === 'object') ? raw : {};
         const sName = data.siteName || "VIDEO CALL LINKS";
-        document.getElementById('site-name').innerText = sName;
+        const siteNameEl = document.getElementById('site-name');
+        if (siteNameEl) siteNameEl.innerText = sName;
         const splashBrandEl = document.getElementById('sx-splash-brand');
         if (splashBrandEl && data.siteName) splashBrandEl.textContent = String(data.siteName);
         tgAppUrl = data.tgAppUrl || "";
@@ -2183,15 +2472,9 @@
         }
         ensureAdsgramControllers();
         resetIdleTimer();
-    }, err => console.error("Settings load error:", err));
+    }
 
-    const userRef = db.ref('online_users').push();
-    db.ref('.info/connected').on('value', s => {
-        if(s.val()){
-            userRef.onDisconnect().remove().catch(() => {});
-            userRef.set(true).then(() => _sxTrackOnlineConnect()).catch(() => { _sxTrackOnlineConnect(); });
-        }
-    });
+    _startLivePresence();
 
     // ─── Thumbnail CDN Rescue (wsrv.nl WebP Proxy) & Viewport Stall Protection ───
     const FALLBACK_THUMB_MAIN = 'https://images.unsplash.com/photo-1611162617213-7d7a39e9b1d7?w=400';
@@ -2350,21 +2633,24 @@
     // ─── Newest-First Paginated Feed State ───
     const FEED_PAGE = 30;
     let feedLimit = FEED_PAGE;
+    let renderLimit = FEED_PAGE;
     let initialFeedLoaded = false;
     let allVideosLoaded = false;
     let hasMoreVideos = false;
+    let hasMoreToRender = false;
     let loadingMoreFeed = false;
-    let feedQuery = null;
+    let feedRequestSeq = 0;
     let lastFeedItems = [];
     let currentCategory = 'All';
     let currentSearchQuery = '';
     let activeTab = 'home';
     let pendingFavoritesEmptyToast = false;
+    let topOrderSnapshot = null;
+    let topSortPending = false;
+    let currentCommentsMap = {};
     const videoDataCache = {};
-    const commentSigMap = {};
-    let pinnedTargetRef = null;
     let pinnedTargetData = null;
-    let pinnedTargetSubscribed = false;
+    let pinnedTargetFetched = false;
 
     loadUserState().catch(e => {
         console.error("Failed to load user state:", e);
@@ -2402,10 +2688,16 @@
                 </div>` : ''}`;
     }
 
+    function getCommentCount(v) {
+        if (!v || typeof v !== 'object') return 0;
+        if (typeof v.commentCount === 'number' && !isNaN(v.commentCount)) return Math.max(0, v.commentCount);
+        if (v.comments && typeof v.comments === 'object') return Object.keys(v.comments).length;
+        return 0;
+    }
+
     function createVideoCardElement(id, v, isEager) {
         const cat = String(v.category || 'Others');
-        const commentCount = (v.comments && typeof v.comments === 'object') ? Object.keys(v.comments).length : 0;
-        commentSigMap[id] = JSON.stringify(v.comments || null);
+        const commentCount = getCommentCount(v);
 
         const fcHtml = buildFcButtonHtml(id, v);
         const thumbMain = safeUrl(v.thumb, FALLBACK_THUMB_MAIN);
@@ -2459,6 +2751,7 @@
                         <img class="side-img" src="${esc(thumbSide1)}" data-raw-src="${esc(thumbSide1)}" data-fallback-url="${esc(FALLBACK_THUMB_SIDE1)}" data-thumb-w="320" data-fallback-step="0" ${imgLoadAttrs} id="img-s1-${esc(id)}" draggable="false" alt="">
                         <img class="side-img" src="${esc(thumbSide2)}" data-raw-src="${esc(thumbSide2)}" data-fallback-url="${esc(FALLBACK_THUMB_SIDE2)}" data-thumb-w="320" data-fallback-step="0" ${imgLoadAttrs} id="img-s2-${esc(id)}" draggable="false" alt="">
                     </div>
+                    <span class="top-rank-badge" id="rank-${esc(id)}"></span>
                     <button class="heart-btn ${getReact(id)==='like' ? 'liked' : ''}" id="heart-btn-${esc(id)}" onclick="event.stopPropagation(); handleReact(${escJsAttr(id)},'like')">
                         <i class="fa-${getReact(id)==='like' ? 'solid' : 'regular'} fa-heart"></i>
                     </button>
@@ -2527,7 +2820,7 @@
 
         const viewCount = String(parseInt(v.views, 10) || 0);
         const likeCount = String(parseInt(v.likes, 10) || 0);
-        const cCount = String((v.comments && typeof v.comments === 'object') ? Object.keys(v.comments).length : 0);
+        const cCount = String(getCommentCount(v));
 
         const viewsEl = document.getElementById('views-' + id);
         if (viewsEl && viewsEl.textContent !== viewCount) viewsEl.textContent = viewCount;
@@ -2537,12 +2830,6 @@
         if (likeCountEl && likeCountEl.textContent !== likeCount) likeCountEl.textContent = likeCount;
         const commentsCountEl = document.getElementById('comments-count-' + id);
         if (commentsCountEl && commentsCountEl.textContent !== cCount) commentsCountEl.textContent = cCount;
-
-        const nextCommentsSig = JSON.stringify(v.comments || null);
-        if (commentSigMap[id] !== nextCommentsSig) {
-            commentSigMap[id] = nextCommentsSig;
-            if (currentVideoForComment === id) renderComments(v.comments);
-        }
 
         const hasFcNow = Boolean(v.fullCollectionUrl && String(v.fullCollectionUrl).trim() !== "");
         let fcBtn = document.getElementById('fc-btn-' + id);
@@ -2575,11 +2862,6 @@
             clearInterval(adCooldowns[id]);
             delete adCooldowns[id];
         }
-        delete videoUrls[id];
-        delete fcUrls[id];
-        delete videoCategoriesMap[id];
-        delete videoDataCache[id];
-        delete commentSigMap[id];
         if (cardEl) {
             cardEl.querySelectorAll('img').forEach(img => {
                 clearThumbTimer(img);
@@ -2595,7 +2877,7 @@
     const loadMoreObserver = (typeof IntersectionObserver !== 'undefined' && loadMoreWrap)
         ? new IntersectionObserver((entries) => {
             entries.forEach(entry => {
-                if (entry.isIntersecting && hasMoreVideos && !loadingMoreFeed && activeTab === 'home') {
+                if (entry.isIntersecting && hasMoreToRender && !loadingMoreFeed) {
                     loadMoreFeed();
                 }
             });
@@ -2603,49 +2885,174 @@
         : null;
     if (loadMoreObserver && loadMoreWrap) loadMoreObserver.observe(loadMoreWrap);
 
+    function isTopVideoMode() {
+        return activeTab === 'home' && currentCategory === TOP_CATEGORY_KEY;
+    }
+
+    function compareTopVideoPairs(a, b) {
+        const va = (a && a[1]) || {};
+        const vb = (b && b[1]) || {};
+        const viewsA = Math.max(0, parseInt(va.views, 10) || 0);
+        const viewsB = Math.max(0, parseInt(vb.views, 10) || 0);
+        const likesA = Math.max(0, parseInt(va.likes, 10) || 0);
+        const likesB = Math.max(0, parseInt(vb.likes, 10) || 0);
+        // ভিউ ও লাইক দুটো মিলিয়ে এনগেজমেন্ট স্কোর (প্রতিটি লাইকের আলাদা গুরুত্ব সহ)
+        const scoreA = viewsA + (likesA * 3);
+        const scoreB = viewsB + (likesB * 3);
+        if (scoreB !== scoreA) return scoreB - scoreA;
+        if (viewsB !== viewsA) return viewsB - viewsA;
+        if (likesB !== likesA) return likesB - likesA;
+        const tsA = parseInt(va.timestamp, 10) || 0;
+        const tsB = parseInt(vb.timestamp, 10) || 0;
+        if (tsB !== tsA) return tsB - tsA;
+        return 0;
+    }
+
+    function orderItemsForTopMode(renderItems) {
+        if (!topOrderSnapshot || topSortPending) {
+            const sorted = renderItems.slice().sort(compareTopVideoPairs);
+            topOrderSnapshot = sorted.map(pair => pair[0]);
+            if (!loadingMoreFeed) {
+                topSortPending = false;
+            }
+            return sorted;
+        }
+        const itemMap = new Map(renderItems);
+        const ordered = [];
+        const seen = new Set();
+        topOrderSnapshot.forEach(id => {
+            if (itemMap.has(id)) {
+                ordered.push([id, itemMap.get(id)]);
+                seen.add(id);
+            }
+        });
+        const extras = renderItems.filter(([id]) => !seen.has(id)).sort(compareTopVideoPairs);
+        if (extras.length > 0) {
+            extras.forEach(pair => {
+                ordered.push(pair);
+                topOrderSnapshot.push(pair[0]);
+            });
+        }
+        return ordered;
+    }
+
+    function updateCardRankBadge(cardEl, id, rank) {
+        const badge = document.getElementById('rank-' + id) || (cardEl && cardEl.querySelector('.top-rank-badge'));
+        if (!badge) return;
+        const rankStr = String(rank);
+        if (badge.getAttribute('data-rank') === rankStr) return;
+        badge.setAttribute('data-rank', rankStr);
+        badge.className = 'top-rank-badge' + (rank <= 3 ? (' rank-' + rank) : '');
+        if (rank === 1) {
+            badge.innerHTML = '<i class="fa-solid fa-crown"></i> #1 TOP';
+        } else if (rank === 2) {
+            badge.innerHTML = '<i class="fa-solid fa-fire"></i> #2 TOP';
+        } else if (rank === 3) {
+            badge.innerHTML = '<i class="fa-solid fa-fire"></i> #3 TOP';
+        } else {
+            badge.innerHTML = `<i class="fa-solid fa-fire"></i> #${rank}`;
+        }
+    }
+
+    function updateTopBanner() {
+        const banner = document.getElementById('top-feed-banner');
+        const sub = document.getElementById('top-banner-sub');
+        const topMode = isTopVideoMode();
+        if (list) list.classList.toggle('top-mode', topMode);
+        if (!banner) return;
+        banner.style.display = topMode ? 'flex' : 'none';
+        if (topMode && sub) {
+            sub.textContent = (loadingMoreFeed && !allVideosLoaded) || (loadingMoreFeed && topSortPending)
+                ? 'সব ভিডিও যাচাই করে টপ তালিকা সাজানো হচ্ছে...'
+                : 'সবচেয়ে বেশি ভিউ ও লাইক অনুযায়ী সাজানো';
+        }
+    }
+
+    function refreshTopVideos() {
+        if (!isTopVideoMode()) return;
+        const btn = document.getElementById('top-refresh-btn');
+        if (btn) {
+            btn.classList.add('spinning');
+            setTimeout(() => btn.classList.remove('spinning'), 600);
+        }
+        topOrderSnapshot = null;
+        topSortPending = true;
+        renderLimit = FEED_PAGE;
+        loadFeed('all', false).then(() => {
+            showToast("🔥 টপ ভিডিও তালিকা আপডেট হয়েছে!", "success");
+        });
+        try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, 0); }
+    }
+
     function updateLoadMoreVisibility() {
         if (!loadMoreWrap) return;
-        const shouldShow = hasMoreVideos && activeTab === 'home' && currentCategory === 'All' && currentSearchQuery === '' && loadedCount > 0;
-        loadMoreWrap.style.display = shouldShow ? 'block' : 'none';
+        loadMoreWrap.style.display = (hasMoreToRender && loadedCount > 0) ? 'block' : 'none';
     }
 
     function applyFeedVisibility() {
-        const cards = list.querySelectorAll('.card');
-        let favCount = 0;
-        cards.forEach(card => {
-            const id = card.getAttribute('data-id') || card.id.replace('card-', '');
-            if (activeTab === 'favorites') {
-                const liked = getReact(id) === 'like';
-                card.style.display = liked ? '' : 'none';
-                if (liked) favCount++;
-            } else {
-                const matchCat = (currentCategory === 'All' || card.getAttribute('data-category') === currentCategory);
-                const matchSearch = (!currentSearchQuery || (card.getAttribute('data-title') || '').includes(currentSearchQuery));
-                card.style.display = (matchCat && matchSearch) ? '' : 'none';
-            }
-        });
+        updateTopBanner();
         updateLoadMoreVisibility();
-        if (pendingFavoritesEmptyToast && initialFeedLoaded && !loadingMoreFeed && (!hasMoreVideos || allVideosLoaded)) {
-            pendingFavoritesEmptyToast = false;
-            if (activeTab === 'favorites' && favCount === 0) {
-                showToast("আপনার পছন্দের তালিকায় কোনো ভিডিও নেই!", "info");
-            }
-        }
     }
 
     function reconcileFeed(items) {
-        const renderItems = items.slice();
-        if (isDeepLinkVideo && targetVideoId && pinnedTargetData && !renderItems.some(pair => pair[0] === targetVideoId)) {
-            renderItems.unshift([targetVideoId, pinnedTargetData]);
+        let baseItems = items.slice();
+        if (isDeepLinkVideo && targetVideoId && pinnedTargetData && !baseItems.some(pair => pair[0] === targetVideoId)) {
+            baseItems.unshift([targetVideoId, pinnedTargetData]);
         }
 
-        if (renderItems.length === 0) {
+        // সব লোডেড ভিডিওর মেটাডেটা ও ক্যাটাগরি বাটন আপডেট রাখি
+        baseItems.forEach(([id, v]) => {
+            videoDataCache[id] = v;
+            videoUrls[id] = v.url || '';
+            const cat = String(v.category || 'Others');
+            videoCategoriesMap[id] = cat;
+            ensureCategoryButton(cat);
+        });
+
+        const topMode = isTopVideoMode();
+        let orderedPairs = baseItems;
+        if (topMode && baseItems.length > 0) {
+            orderedPairs = orderItemsForTopMode(baseItems);
+        }
+
+        // ফিল্টার + র‍্যাংক সংরক্ষণ (সার্চ করলেও টপ র‍্যাংক ঠিক থাকবে)
+        const matchedEntries = [];
+        orderedPairs.forEach(([id, v], idx) => {
+            if (activeTab === 'favorites') {
+                if (getReact(id) !== 'like') return;
+            } else {
+                const cat = String(v.category || 'Others');
+                const matchCat = (currentCategory === 'All' || currentCategory === TOP_CATEGORY_KEY || cat === currentCategory);
+                if (!matchCat) return;
+                if (currentSearchQuery && !String(v.title || '').toLowerCase().includes(currentSearchQuery)) return;
+            }
+            matchedEntries.push({ id, v, rank: idx + 1 });
+        });
+
+        if (pendingFavoritesEmptyToast && initialFeedLoaded && !loadingMoreFeed && (!hasMoreVideos || allVideosLoaded)) {
+            pendingFavoritesEmptyToast = false;
+            if (activeTab === 'favorites' && matchedEntries.length === 0) {
+                showToast("আপনার পছন্দের তালিকায় কোনো ভিডিও নেই!", "info");
+            }
+        }
+
+        const visibleEntries = matchedEntries.slice(0, renderLimit);
+        hasMoreToRender = (matchedEntries.length > visibleEntries.length) || (!allVideosLoaded && hasMoreVideos);
+
+        if (visibleEntries.length === 0) {
             Array.from(list.querySelectorAll('.card')).forEach(el => {
                 const oldId = el.getAttribute('data-id') || el.id.replace('card-', '');
                 cleanupCardElement(oldId, el);
             });
             loadedCount = 0;
-            list.innerHTML = '<div class="empty-state"><i class="fa-regular fa-film"></i> কোনো ভিডিও পাওয়া যায়নি</div>';
+            if (loadingMoreFeed) {
+                list.innerHTML = '<div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i> ভিডিও লোড হচ্ছে...</div>';
+            } else {
+                const emptyMsg = activeTab === 'favorites'
+                    ? 'আপনার পছন্দের তালিকায় কোনো ভিডিও নেই'
+                    : 'কোনো ভিডিও পাওয়া যায়নি';
+                list.innerHTML = `<div class="empty-state"><i class="fa-solid fa-film"></i> ${emptyMsg}</div>`;
+            }
             applyFeedVisibility();
             return;
         }
@@ -2653,7 +3060,7 @@
         const emp = list.querySelector('.empty-state');
         if (emp) emp.remove();
 
-        const activeIds = new Set(renderItems.map(pair => pair[0]));
+        const activeIds = new Set(visibleEntries.map(e => e.id));
         Array.from(list.querySelectorAll('.card')).forEach(el => {
             const oldId = el.getAttribute('data-id') || el.id.replace('card-', '');
             if (!activeIds.has(oldId)) {
@@ -2661,12 +3068,9 @@
             }
         });
 
-        renderItems.forEach(([id, v], idx) => {
+        visibleEntries.forEach(({ id, v, rank }, idx) => {
             videoDataCache[id] = v;
             videoUrls[id] = v.url || '';
-            const cat = String(v.category || 'Others');
-            videoCategoriesMap[id] = cat;
-            ensureCategoryButton(cat);
 
             let cardEl = document.getElementById('card-' + id);
             let isNewCard = false;
@@ -2676,6 +3080,16 @@
                 isNewCard = true;
             } else {
                 updateVideoCardInPlace(id, v, cardEl);
+                if (shouldEagerLoad) {
+                    cardEl.querySelectorAll('img[loading="lazy"]').forEach(img => {
+                        img.loading = 'eager';
+                    });
+                }
+            }
+            cardEl.style.display = '';
+
+            if (topMode) {
+                updateCardRankBadge(cardEl, id, rank);
             }
 
             const currentAtIdx = list.children[idx];
@@ -2687,8 +3101,13 @@
             }
         });
 
-        loadedCount = renderItems.length;
+        loadedCount = visibleEntries.length;
         applyFeedVisibility();
+
+        if (loadMoreObserver && loadMoreWrap && hasMoreToRender) {
+            loadMoreObserver.unobserve(loadMoreWrap);
+            loadMoreObserver.observe(loadMoreWrap);
+        }
 
         if (isDeepLinkVideo && targetVideoId && !scrolledToTarget && _sxSplashDone) {
             const targetEl = document.getElementById('card-' + targetVideoId);
@@ -2703,22 +3122,17 @@
     }
 
     let _sxPinnedSettled = false;
-    function ensurePinnedTargetSubscription() {
-        if (!isDeepLinkVideo || !targetVideoId || pinnedTargetSubscribed) return;
-        pinnedTargetSubscribed = true;
-        pinnedTargetRef = db.ref('videos/' + targetVideoId);
-        pinnedTargetRef.on('value', (snap) => {
+    function ensurePinnedTargetFetch() {
+        if (!isDeepLinkVideo || !targetVideoId || pinnedTargetFetched) return;
+        pinnedTargetFetched = true;
+        fetchSingleVideoData(targetVideoId).then(v => {
             _sxPinnedSettled = true;
-            const val = snap.val();
-            if (snap.exists() && val && typeof val === 'object') {
-                pinnedTargetData = val;
-            } else {
-                pinnedTargetData = null;
+            if (v && typeof v === 'object') {
+                pinnedTargetData = v;
+                if (initialFeedLoaded) reconcileFeed(lastFeedItems);
             }
-            reconcileFeed(lastFeedItems);
-        }, err => {
+        }).catch(() => {
             _sxPinnedSettled = true;
-            console.error("Deep-link video fetch error:", err);
         });
     }
 
@@ -2727,69 +3141,105 @@
         if (b) b.innerHTML = '<i class="fa-solid fa-angles-down"></i> আরও ভিডিও দেখুন';
     }
 
-    function subscribeFeed() {
-        if (feedQuery) feedQuery.off();
-        feedQuery = allVideosLoaded
-            ? db.ref('videos').orderByKey()
-            : db.ref('videos').orderByKey().limitToLast(feedLimit);
+    let _initialRetryCount = 0;
+    function loadFeed(mode, includeMeta) {
+        const reqMode = (mode === 'all' || allVideosLoaded) ? 'all' : 'latest';
+        const reqSeq = ++feedRequestSeq;
+        loadingMoreFeed = true;
+        updateTopBanner();
 
-        feedQuery.on('value', (snapshot) => {
-            initialFeedLoaded = true;
-            loadingMoreFeed = false;
-            resetLoadMoreButton();
-            const items = [];
-            snapshot.forEach(ch => {
-                const id = ch.key;
-                const v = ch.val();
-                if (id && v && typeof v === 'object') {
-                    items.push([id, v]);
+        return fetchFeedData(reqMode, feedLimit, Boolean(includeMeta), isDeepLinkVideo ? targetVideoId : '')
+            .then(res => {
+                if (reqSeq !== feedRequestSeq) return;
+                initialFeedLoaded = true;
+                loadingMoreFeed = false;
+                _initialRetryCount = 0;
+                resetLoadMoreButton();
+
+                if (includeMeta) {
+                    if (res.settings) applySettingsData(res.settings);
+                    if (res.categories !== undefined) applyCategoriesData(res.categories);
+                }
+                if (Array.isArray(res.pinned) && res.pinned[0] && res.pinned[1]) {
+                    pinnedTargetData = res.pinned[1];
+                    pinnedTargetFetched = true;
+                    _sxPinnedSettled = true;
+                }
+
+                const items = Array.isArray(res.items) ? res.items : [];
+                if (reqMode === 'all') {
+                    allVideosLoaded = true;
+                    hasMoreVideos = false;
+                } else {
+                    hasMoreVideos = Boolean(res.has_more);
+                }
+                lastFeedItems = items;
+
+                if (hasMoreVideos && (currentCategory !== 'All' || currentSearchQuery !== '' || activeTab === 'favorites')) {
+                    expandToFullFeed();
+                    return;
+                }
+
+                if (isDeepLinkVideo && targetVideoId && !pinnedTargetData && !items.some(pair => pair[0] === targetVideoId)) {
+                    ensurePinnedTargetFetch();
+                } else {
+                    _sxPinnedSettled = true;
+                }
+
+                reconcileFeed(items);
+            })
+            .catch(err => {
+                if (reqSeq !== feedRequestSeq) return;
+                loadingMoreFeed = false;
+                resetLoadMoreButton();
+                updateTopBanner();
+                console.error("Videos load error:", err);
+                if (!initialFeedLoaded && _initialRetryCount < 1) {
+                    _initialRetryCount++;
+                    setTimeout(() => loadFeed(reqMode, includeMeta), 2000);
+                    return;
+                }
+                initialFeedLoaded = true;
+                _sxPinnedSettled = true;
+                if (loadedCount === 0) {
+                    list.innerHTML =
+                        '<div class="empty-state">' +
+                        '<i class="fa-solid fa-triangle-exclamation"></i>' +
+                        'ভিডিও লোড করা যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করুন।<br><br>' +
+                        '<button type="button" class="btn-load-more" onclick="retryLoadFeed()"><i class="fa-solid fa-rotate-right"></i> আবার চেষ্টা করুন</button>' +
+                        '</div>';
                 }
             });
-            items.reverse(); // Newest first so visible top cards load first!
-            lastFeedItems = items;
-            hasMoreVideos = !allVideosLoaded && items.length >= feedLimit;
+    }
 
-            if (hasMoreVideos && (currentCategory !== 'All' || currentSearchQuery !== '' || activeTab === 'favorites')) {
-                expandToFullFeed();
-                return;
-            }
-
-            if (isDeepLinkVideo && targetVideoId && !items.some(pair => pair[0] === targetVideoId)) {
-                ensurePinnedTargetSubscription();
-            }
-
-            reconcileFeed(items);
-
-            if (loadMoreObserver && loadMoreWrap && hasMoreVideos) {
-                loadMoreObserver.unobserve(loadMoreWrap);
-                loadMoreObserver.observe(loadMoreWrap);
-            }
-        }, err => {
-            loadingMoreFeed = false;
-            resetLoadMoreButton();
-            console.error("Videos load error:", err);
-            initialFeedLoaded = true;
-            if (loadedCount === 0) {
-                list.innerHTML = '<div class="empty-state"><i class="fa-solid fa-triangle-exclamation"></i> ভিডিও লোড করা যায়নি। পুনরায় চেষ্টা করুন।</div>';
-            }
-        });
+    function retryLoadFeed() {
+        _initialRetryCount = 0;
+        initialFeedLoaded = false;
+        list.innerHTML = '<div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i> ভিডিও লোড হচ্ছে...</div>';
+        loadFeed(allVideosLoaded ? 'all' : 'latest', true);
     }
 
     function loadMoreFeed() {
-        if (loadingMoreFeed || allVideosLoaded || !hasMoreVideos) return;
-        loadingMoreFeed = true;
+        if (loadingMoreFeed) return;
+        renderLimit += FEED_PAGE;
+        if (allVideosLoaded) {
+            reconcileFeed(lastFeedItems);
+            return;
+        }
+        if (!hasMoreVideos) return;
         const btn = document.getElementById('feed-load-more-btn');
         if (btn) btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> লোড হচ্ছে...';
         feedLimit += FEED_PAGE;
-        subscribeFeed();
+        loadFeed('all', false);
     }
 
+    let fullFeedInFlight = false;
     function expandToFullFeed() {
-        if (allVideosLoaded) return;
-        allVideosLoaded = true;
-        hasMoreVideos = false;
-        loadingMoreFeed = true;
-        subscribeFeed();
+        if (allVideosLoaded || fullFeedInFlight) return;
+        fullFeedInFlight = true;
+        loadFeed('all', false).finally(() => {
+            fullFeedInFlight = false;
+        });
     }
 
     // ─── Full-Screen Launch Splash & Pre-Decode Readiness Controller ───
@@ -2946,11 +3396,8 @@
         requestAnimationFrame(tick);
     })();
 
-    // প্যারালালে ডিপ-লিংক ভিডিও ও ফিড একসাথে লোড শুরু (যাতে অ্যানিমেশন চলাকালীনই দুটো রেডি হয়ে যায়)
-    if (isDeepLinkVideo && targetVideoId) {
-        ensurePinnedTargetSubscription();
-    }
-    subscribeFeed();
+    // প্রথম লোডে এক রিকোয়েস্টেই সেটিংস, ক্যাটাগরি, লেটেস্ট ভিডিও ও ডিপ-লিংক ভিডিও লোড
+    loadFeed('latest', true);
 
     // Idle Timer
     function resetIdleTimer() {
@@ -2975,10 +3422,8 @@
     function handleReact(id, type) {
         if(getReact(id)) return;
         if (type !== 'like' && type !== 'dislike') return;
-        db.ref('videos/'+id+'/'+type+'s').transaction(v => (v||0)+1, err => {
-            if (err) console.error("Reaction update failed:", err);
-        });
         setReact(id, type);
+        _bumpLocalVideoCounter(id, type + 's', 1);
         ['like-btn-'+id, 'dislike-btn-'+id].forEach(bid => {
             const b = document.getElementById(bid);
             if(b) b.disabled = true;
@@ -2992,6 +3437,8 @@
             const hi = hb.querySelector('i');
             if (hi) hi.className = 'fa-solid fa-heart';
         }
+        apiPostJson('/api/web/react', { video_id: String(id), type }, 6000)
+            .catch(() => _fbRestPatch(`videos/${encodeURIComponent(id)}.json`, { [type + 's']: { '.sv': { increment: 1 } } }));
         showToast("আপনার প্রতিক্রিয়া সংরক্ষিত হয়েছে!", "success");
     }
 
@@ -3036,8 +3483,7 @@
         if (!url) url = videoUrls[id] || (card ? card.getAttribute('data-url') : '') || (cachedVid ? (cachedVid.url || '') : '');
 
         if (!url && !card && !cachedVid && isValidFirebaseKey(id)) {
-            db.ref('videos/' + id).once('value').then(snap => {
-                const v = snap.val();
+            fetchSingleVideoData(id).then(v => {
                 if (!v || typeof v !== 'object') {
                     showToast("⚠️ ভিডিওটি খুঁজে পাওয়া যায়নি!", "error");
                     return;
@@ -3051,26 +3497,18 @@
 
         if (isUnlocked(id, unlockAds)) {
             if (isWithinCooldown(id)) {
-                if (!hasViewed(id)) {
-                    db.ref('videos/'+id+'/views').transaction(v => (v||0)+1);
-                    markViewed(id);
-                }
+                trackVideoView(id);
                 // Play directly
                 openTargetLink(url);
             } else {
                 // Cooldown expired → Repeat Ad (1 ad), or spend 1 Life if available
                 const runRepeatAdFlow = () => {
-                    if (!hasViewed(id)) {
-                        db.ref('videos/'+id+'/views').transaction(v => (v||0)+1);
-                        markViewed(id);
-                    }
+                    trackVideoView(id);
                     ensureAdsgramControllers();
                     showToast("অ্যাক্সেস রিনিউ করতে ১টি অ্যাড দেখুন", "success");
                     showAdNetwork(() => {
                         const now = Date.now();
-                        userUnlockCache[id] = now;
-                        if (tgUserId) db.ref(`users/${tgUserId}/unlocked/${id}`).set(now).catch(() => {});
-                        _sxTrackDailyUnlock();
+                        recordVideoUnlock(id, now);
                         
                         if (unlockBtn) {
                             unlockBtn.innerHTML = `<i class="fa-solid fa-play"></i> সরাসরি দেখুন (Direct Play)`;
@@ -3091,10 +3529,7 @@
 
         const runLockedAdFlow = () => {
             // v.views increment (only first time)
-            if(!hasViewed(id)) {
-                db.ref('videos/'+id+'/views').transaction(v => (v||0)+1);
-                markViewed(id);
-            }
+            trackVideoView(id);
 
             let prog = getProgress(id);
             showToast(`অ্যাড দেখুন (${prog+1}/${unlockAds}) — তারপর ভিডিও ওপেন হবে`, "success");
@@ -3105,9 +3540,7 @@
 
                 if(prog >= unlockAds) {
                     const now = Date.now();
-                    userUnlockCache[id] = now;
-                    if (tgUserId) db.ref(`users/${tgUserId}/unlocked/${id}`).set(now).catch(() => {});
-                    _sxTrackDailyUnlock();
+                    recordVideoUnlock(id, now);
                     
                     if(unlockBtn) {
                         unlockBtn.innerHTML = `<i class="fa-solid fa-play"></i> সরাসরি দেখুন (Direct Play)`;
@@ -3259,14 +3692,24 @@
 
     // ─── Bottom Navigation and Profile Modal Actions ───
     function showFavorites(el) {
+        const wasTopMode = isTopVideoMode();
         activeTab = 'favorites';
+        renderLimit = FEED_PAGE;
+        if (wasTopMode) {
+            topOrderSnapshot = null;
+            topSortPending = false;
+        }
         document.querySelectorAll('.bottom-nav .nav-item').forEach(item => item.classList.remove('active'));
         if (el) el.classList.add('active');
         pendingFavoritesEmptyToast = true;
         if ((hasMoreVideos || !initialFeedLoaded) && !allVideosLoaded) {
             expandToFullFeed();
         }
-        applyFeedVisibility();
+        if (initialFeedLoaded) {
+            reconcileFeed(lastFeedItems);
+        } else {
+            applyFeedVisibility();
+        }
     }
 
     function showHome(el) {
@@ -3274,7 +3717,7 @@
         pendingFavoritesEmptyToast = false;
         document.querySelectorAll('.bottom-nav .nav-item').forEach(item => item.classList.remove('active'));
         if (el) el.classList.add('active');
-        filterCategory('All', document.querySelector('.cat-btn'));
+        filterCategory('All', document.querySelector('.cat-btn[data-cat="All"]') || document.querySelector('.cat-btn'));
     }
 
     function openTutorial() {
@@ -3370,8 +3813,7 @@
             bindSmartThumb(thumbImg);
 
             if (!cached && !cardTitleEl && isValidFirebaseKey(vidId)) {
-                db.ref('videos/' + vidId).once('value').then(snap => {
-                    const v = snap.val();
+                fetchSingleVideoData(vidId).then(v => {
                     if (!v || typeof v !== 'object') return;
                     videoDataCache[vidId] = v;
                     videoUrls[vidId] = v.url || '';
@@ -3426,11 +3868,22 @@
 
     function openComments(id) {
         currentVideoForComment = id;
+        currentCommentsMap = {};
         document.getElementById('commentModal').style.display = 'flex';
-        db.ref('videos/'+id+'/comments').once('value',
-            snap => renderComments(snap.val()),
-            err => { console.error("Comments load failed:", err); showToast("কমেন্ট লোড করা যায়নি!", "error"); }
-        );
+        const c = document.getElementById('comment-list-container');
+        if (c) c.innerHTML = '<p style="text-align:center;color:#777;margin-top:24px;font-size:13px;"><i class="fa-solid fa-spinner fa-spin"></i> কমেন্ট লোড হচ্ছে...</p>';
+        apiGetJson('/api/web/comments/' + encodeURIComponent(id), 8000)
+            .then(res => (res && res.ok) ? res.comments : Promise.reject(new Error('comments api failed')))
+            .catch(() => fbRestJson(`videos/${encodeURIComponent(id)}/comments.json`, {}, 8000))
+            .then(commentsObj => {
+                if (currentVideoForComment !== id) return;
+                currentCommentsMap = (commentsObj && typeof commentsObj === 'object') ? commentsObj : {};
+                renderComments(currentCommentsMap);
+            })
+            .catch(err => {
+                console.error("Comments load failed:", err);
+                showToast("কমেন্ট লোড করা যায়নি!", "error");
+            });
     }
 
     function closeComments() {
@@ -3471,38 +3924,71 @@
 
     function postComment() {
         if(!currentVideoForComment) return;
+        const vidId = currentVideoForComment;
         const inp = document.getElementById('new-comment-text');
         const text = inp.value.trim();
         if(!text) return;
-        db.ref('videos/'+currentVideoForComment+'/comments').push({
-            userName: tgUserName, text, timestamp: Date.now()
-        }).then(() => {
-            inp.value='';
-            showToast("কমেন্ট পোস্ট হয়েছে!", "success");
-        }).catch(err => {
-            console.error("Comment post error:", err);
-            showToast("কমেন্ট পোস্ট করা যায়নি!", "error");
-        });
+        const commentObj = { userName: tgUserName, text, timestamp: Date.now() };
+        apiPostJson('/api/web/comments/' + encodeURIComponent(vidId), { userName: tgUserName, text }, 8000)
+            .catch(() => fbRestJson(`videos/${encodeURIComponent(vidId)}/comments.json`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(commentObj)
+            }, 8000))
+            .then(res => {
+                inp.value = '';
+                const newKey = (res && (res.id || res.name)) || ('local_' + Date.now());
+                currentCommentsMap[newKey] = (res && res.comment) || commentObj;
+                if (currentVideoForComment === vidId) renderComments(currentCommentsMap);
+                _bumpLocalVideoCounter(vidId, 'commentCount', 1);
+                showToast("কমেন্ট পোস্ট হয়েছে!", "success");
+            }).catch(err => {
+                console.error("Comment post error:", err);
+                showToast("কমেন্ট পোস্ট করা যায়নি!", "error");
+            });
     }
 
     function searchVideo() {
         currentSearchQuery = document.getElementById('searchInput').value.toLowerCase().trim();
+        renderLimit = FEED_PAGE;
         if (currentSearchQuery && (hasMoreVideos || !initialFeedLoaded) && !allVideosLoaded) {
             expandToFullFeed();
         }
-        applyFeedVisibility();
+        if (initialFeedLoaded) reconcileFeed(lastFeedItems);
+        else applyFeedVisibility();
     }
 
     function filterCategory(cat, btnEl) {
         activeTab = 'home';
         pendingFavoritesEmptyToast = false;
         currentCategory = cat || 'All';
+        renderLimit = FEED_PAGE;
+        const nowTopMode = isTopVideoMode();
+        if (nowTopMode) {
+            topOrderSnapshot = null;
+            topSortPending = true;
+        } else {
+            topOrderSnapshot = null;
+            topSortPending = false;
+        }
         document.querySelectorAll('.cat-btn').forEach(b => b.classList.remove('active'));
-        if (btnEl) btnEl.classList.add('active');
+        if (btnEl) {
+            btnEl.classList.add('active');
+        } else {
+            const matchBtn = Array.from(document.querySelectorAll('.cat-btn')).find(b => b.getAttribute('data-cat') === currentCategory);
+            if (matchBtn) matchBtn.classList.add('active');
+        }
         if (currentCategory !== 'All' && (hasMoreVideos || !initialFeedLoaded) && !allVideosLoaded) {
             expandToFullFeed();
         }
-        applyFeedVisibility();
+        if (initialFeedLoaded) {
+            reconcileFeed(lastFeedItems);
+        } else {
+            applyFeedVisibility();
+        }
+        if (nowTopMode) {
+            try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, 0); }
+        }
         // also update nav active state
         document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
         const firstNav = document.querySelector('.nav-item');
@@ -3784,10 +4270,7 @@
             const modal = document.getElementById('lifeChoiceModal');
             if (modal) modal.style.display = 'none';
 
-            if (!hasViewed(choice.id)) {
-                db.ref('videos/' + choice.id + '/views').transaction(v => (v || 0) + 1);
-                markViewed(choice.id);
-            }
+            trackVideoView(choice.id);
             showToast("❤️ ১টি লাইফ ব্যবহৃত হয়েছে! অ্যাড ছাড়াই ভিডিও ওপেন হচ্ছে...", "success");
             openTargetLink(choice.url);
         } catch (err) {
