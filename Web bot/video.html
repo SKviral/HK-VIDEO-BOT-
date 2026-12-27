@@ -1222,6 +1222,132 @@
         .ref-rules-box li {
             margin-bottom: 4px;
         }
+        .timed-packs-box {
+            display: none;
+            width: 100%;
+            background: rgba(245, 158, 11, 0.09);
+            border: 1px solid rgba(245, 158, 11, 0.32);
+            border-radius: 12px;
+            padding: 10px 12px;
+            margin-bottom: 14px;
+            text-align: left;
+            font-size: 12px;
+            color: #fde68a;
+        }
+        .timed-packs-head {
+            font-weight: 700;
+            color: #fbbf24;
+            margin-bottom: 6px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+        }
+        .timed-pack-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 5px 8px;
+            border-radius: 8px;
+            background: rgba(0, 0, 0, 0.28);
+            margin-top: 5px;
+            font-size: 11.5px;
+            color: #f3f4f6;
+        }
+        .timed-pack-row strong {
+            color: #fbbf24;
+        }
+        .redeem-box {
+            width: 100%;
+            background: linear-gradient(135deg, rgba(139, 92, 246, 0.12), rgba(233, 30, 140, 0.1));
+            border: 1px solid rgba(233, 30, 140, 0.3);
+            border-radius: 12px;
+            padding: 12px;
+            margin-bottom: 14px;
+            text-align: left;
+        }
+        .redeem-box-title {
+            font-size: 12.5px;
+            font-weight: 700;
+            color: #fff;
+            margin-bottom: 8px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-family: 'Noto Sans Bengali', 'Inter', sans-serif;
+        }
+        .redeem-row {
+            display: flex;
+            gap: 7px;
+            width: 100%;
+        }
+        .redeem-input {
+            flex: 1;
+            min-width: 0;
+            background: rgba(0, 0, 0, 0.42);
+            border: 1px solid var(--border2);
+            border-radius: 9px;
+            padding: 9px 11px;
+            color: #fff;
+            font-size: 13px;
+            font-weight: 700;
+            letter-spacing: 0.8px;
+            text-transform: uppercase;
+            outline: none;
+            font-family: 'Inter', monospace;
+        }
+        .redeem-input:focus {
+            border-color: var(--primary);
+        }
+        .redeem-input::placeholder {
+            text-transform: none;
+            letter-spacing: 0;
+            font-weight: 400;
+            color: var(--text-muted);
+            font-family: 'Noto Sans Bengali', 'Inter', sans-serif;
+        }
+        .redeem-btn {
+            background: linear-gradient(135deg, #f59e0b, var(--primary));
+            color: #fff;
+            border: none;
+            border-radius: 9px;
+            padding: 0 15px;
+            font-size: 12.5px;
+            font-weight: 700;
+            cursor: pointer;
+            white-space: nowrap;
+            flex-shrink: 0;
+            transition: opacity 0.2s ease;
+            font-family: 'Noto Sans Bengali', 'Inter', sans-serif;
+        }
+        .redeem-btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+        .redeem-msg {
+            display: none;
+            margin-top: 8px;
+            font-size: 12px;
+            font-weight: 600;
+            line-height: 1.45;
+            font-family: 'Noto Sans Bengali', 'Inter', sans-serif;
+        }
+        .redeem-msg.ok { color: var(--success); display: block; }
+        .redeem-msg.err { color: #ff7a99; display: block; }
+        .life-choice-pack-note {
+            display: none;
+            width: 100%;
+            font-size: 11.5px;
+            color: #fbbf24;
+            background: rgba(245, 158, 11, 0.1);
+            border: 1px solid rgba(245, 158, 11, 0.28);
+            border-radius: 9px;
+            padding: 7px 10px;
+            margin-bottom: 12px;
+            line-height: 1.45;
+            font-family: 'Noto Sans Bengali', 'Inter', sans-serif;
+        }
         .ref-link-box {
             width: 100%;
             background: rgba(255, 255, 255, 0.04);
@@ -1814,7 +1940,7 @@
             <span>🎁 রেফার ও ফ্রি লাইফ</span>
             <div class="close-profile" onclick="closeReferralModal()">&times;</div>
         </div>
-        <div class="profile-body" style="padding:18px 16px;">
+        <div class="profile-body" style="padding:16px 16px;max-height:82vh;overflow-y:auto;">
             <div class="ref-stats-grid">
                 <div class="stat-box" style="padding:10px 6px;">
                     <span class="stat-num" id="ref-modal-lives">0</span>
@@ -1828,6 +1954,22 @@
                     <span class="stat-num" id="ref-modal-pending">0</span>
                     <span class="stat-lbl">⏳ পেন্ডিং</span>
                 </div>
+            </div>
+
+            <!-- Active Data-Pack (Timed) Giveaway Lives -->
+            <div class="timed-packs-box" id="ref-timed-packs-box"></div>
+
+            <!-- Giveaway Redeem Code Box -->
+            <div class="redeem-box">
+                <div class="redeem-box-title">
+                    <i class="fa-solid fa-ticket" style="color:#fbbf24;"></i>
+                    <span>গিভওয়ে রিডিম কোড আছে? ফ্রি লাইফ নিন!</span>
+                </div>
+                <div class="redeem-row">
+                    <input type="text" class="redeem-input" id="redeem-code-input" maxlength="32" placeholder="কোড লিখুন (যেমন: HK...)" onkeydown="if(event.key==='Enter')redeemGiveawayCode()">
+                    <button type="button" class="redeem-btn" id="redeem-submit-btn" onclick="redeemGiveawayCode()">🎁 রিডিম</button>
+                </div>
+                <div class="redeem-msg" id="redeem-status-msg"></div>
             </div>
 
             <div class="ref-rules-box">
@@ -1861,9 +2003,10 @@
             <div class="close-profile" id="close-life-choice" onclick="closeLifeChoiceModal()">&times;</div>
         </div>
         <div class="profile-body" style="padding:20px 16px;">
-            <p style="font-size:13.5px;color:#ddd;line-height:1.55;margin-bottom:14px;">
+            <p style="font-size:13.5px;color:#ddd;line-height:1.55;margin-bottom:12px;">
                 আপনার কাছে ফ্রি লাইফ আছে! ১টি লাইফ ব্যবহার করে কোনো অ্যাড ছাড়াই এখনই ভিডিওটি দেখতে পারেন।
             </p>
+            <div class="life-choice-pack-note" id="life-choice-pack-note"></div>
             <div class="life-choice-actions">
                 <button type="button" class="btn-choice-life" id="btn-use-life" onclick="chooseUseLife()">❤️ লাইফ ব্যবহার করুন (বাকি 0)</button>
                 <button type="button" class="btn-choice-ad" id="btn-watch-ad-choice" onclick="chooseWatchAdInstead()">📺 অ্যাড দেখুন</button>
@@ -2089,11 +2232,15 @@
         loading: false,
         userId: '',
         lives: 0,
+        permanentLives: 0,
+        timedLives: 0,
+        timedPacks: [],
         referralLink: '',
         referredActive: 0,
         referredPending: 0,
         livesPerReferral: 3
     };
+    let redeemInFlight = false;
     let adsgramBoundId = "", repeatAdsgramBoundId = "", idleAdsgramBoundId = "", dlAdsgramBoundId = "";
 
     function safeInitAdsgram(blockId) {
@@ -4115,8 +4262,49 @@
         return Boolean(isTgMiniApp() && getTgInitData());
     }
 
+    function formatPackRemainingBn(msLeft) {
+        const sec = Math.max(0, Math.floor(msLeft / 1000));
+        if (sec < 60) return '১ মিনিটের কম';
+        const mins = Math.floor(sec / 60);
+        if (mins < 60) return `${mins} মিনিট`;
+        const hrs = Math.floor(mins / 60);
+        const remMins = mins % 60;
+        if (hrs < 24) return remMins > 0 ? `${hrs} ঘণ্টা ${remMins} মি.` : `${hrs} ঘণ্টা`;
+        const days = Math.floor(hrs / 24);
+        const remHrs = hrs % 24;
+        return remHrs > 0 ? `${days} দিন ${remHrs} ঘণ্টা` : `${days} দিন`;
+    }
+
+    function getLiveRefBalances() {
+        const now = Date.now();
+        const activePacks = Array.isArray(refState.timedPacks)
+            ? refState.timedPacks.filter(p => p && (parseInt(p.remaining, 10) || 0) > 0 && Number(p.expires_at_ms) > now)
+            : [];
+        const timedLives = activePacks.reduce((acc, p) => acc + (parseInt(p.remaining, 10) || 0), 0);
+        const permanentLives = Math.max(0, parseInt(refState.permanentLives, 10) || 0);
+        // ব্যাকওয়ার্ড-কম্প্যাটিবিলিটি: সার্ভার থেকে যদি permanent_lives না আসে তবে refState.lives ব্যবহার
+        const totalLives = (refState._hasPackFields) ? (permanentLives + timedLives) : Math.max(0, parseInt(refState.lives, 10) || 0);
+        refState.timedPacks = activePacks;
+        refState.timedLives = timedLives;
+        refState.lives = totalLives;
+        return { totalLives, permanentLives, timedLives, activePacks };
+    }
+
+    function applyRefLivesPayload(res) {
+        if (!res || typeof res !== 'object') return;
+        if (typeof res.permanent_lives === 'number' || Array.isArray(res.timed_packs)) {
+            refState._hasPackFields = true;
+            refState.permanentLives = Math.max(0, parseInt(res.permanent_lives, 10) || 0);
+            refState.timedPacks = Array.isArray(res.timed_packs) ? res.timed_packs : [];
+            getLiveRefBalances();
+        } else if (typeof res.lives === 'number') {
+            refState.lives = Math.max(0, Math.floor(res.lives));
+        }
+    }
+
     function canOfferLifeForVideo(id, url) {
-        if (!isRefEligible() || refState.lives <= 0) return false;
+        const bal = getLiveRefBalances();
+        if (!isRefEligible() || bal.totalLives <= 0) return false;
         if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(id || ''))) return false;
         if (!url || typeof url !== 'string' || !/^(https?:\/\/|tg:\/\/)/i.test(url.trim())) return false;
         return true;
@@ -4128,11 +4316,12 @@
             if (headerBtn) headerBtn.style.display = 'none';
             return;
         }
+        const bal = getLiveRefBalances();
         if (headerBtn) headerBtn.style.display = 'inline-flex';
         const headerLives = document.getElementById('header-lives-count');
-        if (headerLives) headerLives.textContent = String(refState.lives);
+        if (headerLives) headerLives.textContent = String(bal.totalLives);
         const modalLives = document.getElementById('ref-modal-lives');
-        if (modalLives) modalLives.textContent = String(refState.lives);
+        if (modalLives) modalLives.textContent = String(bal.totalLives);
         const modalActive = document.getElementById('ref-modal-active');
         if (modalActive) modalActive.textContent = String(refState.referredActive);
         const modalPending = document.getElementById('ref-modal-pending');
@@ -4143,6 +4332,22 @@
         if (linkEl) {
             // XSS নিয়ম: রেফারেল লিংক অবশ্যই textContent দিয়ে বসানো হবে, কখনোই innerHTML নয়
             linkEl.textContent = refState.referralLink || (refState.loading ? 'লোড হচ্ছে...' : 'লিংক লোড করা যায়নি');
+        }
+        const packsBox = document.getElementById('ref-timed-packs-box');
+        if (packsBox) {
+            if (bal.activePacks.length > 0) {
+                const now = Date.now();
+                const rows = bal.activePacks.map(p => {
+                    const leftText = formatPackRemainingBn(Number(p.expires_at_ms) - now);
+                    return `<div class="timed-pack-row"><span>🎟️ ${esc(p.code || 'GIFT')} — <strong>${parseInt(p.remaining, 10) || 0}টি লাইফ</strong></span><span>⏳ ${esc(leftText)}</span></div>`;
+                }).join('');
+                const permLabel = bal.permanentLives > 0 ? `<span>♾️ স্থায়ী: ${bal.permanentLives}টি</span>` : '';
+                packsBox.innerHTML = `<div class="timed-packs-head"><span>⚡ মেয়াদযুক্ত গিভওয়ে প্যাক (${bal.timedLives}টি)</span>${permLabel}</div>${rows}`;
+                packsBox.style.display = 'block';
+            } else {
+                packsBox.style.display = 'none';
+                packsBox.innerHTML = '';
+            }
         }
     }
 
@@ -4159,7 +4364,7 @@
                 refState.loaded = true;
                 refState.userId = String(res.user_id || '');
                 if (refMutationSeq === seqAtStart) {
-                    refState.lives = Math.max(0, parseInt(res.lives, 10) || 0);
+                    applyRefLivesPayload(res);
                 }
                 refState.referralLink = safeUrl(res.referral_link);
                 refState.referredActive = Math.max(0, parseInt(res.referred_active, 10) || 0);
@@ -4177,6 +4382,52 @@
         }
     }
 
+    async function redeemGiveawayCode() {
+        if (redeemInFlight) return;
+        const initData = getTgInitData();
+        const inp = document.getElementById('redeem-code-input');
+        const btn = document.getElementById('redeem-submit-btn');
+        const msgEl = document.getElementById('redeem-status-msg');
+        const setMsg = (txt, kind) => {
+            if (!msgEl) return;
+            msgEl.textContent = txt || '';
+            msgEl.className = 'redeem-msg' + (kind ? (' ' + kind) : '');
+        };
+        if (!initData) {
+            setMsg('টেলিগ্রাম মিনি অ্যাপের ভেতর থেকে ওপেন করুন।', 'err');
+            return;
+        }
+        const code = (inp ? inp.value : '').trim().toUpperCase();
+        if (!/^[A-Z0-9_-]{3,32}$/.test(code)) {
+            setMsg('সঠিক রিডিম কোড লিখুন (কমপক্ষে ৩ অক্ষর)।', 'err');
+            return;
+        }
+        redeemInFlight = true;
+        setMsg('', '');
+        if (btn) { btn.disabled = true; btn.textContent = '⏳...'; }
+        try {
+            const res = await unlockApi('/api/ref/redeem', { init_data: initData, code });
+            refMutationSeq++;
+            applyRefLivesPayload(res);
+            updateRefUi();
+            if (inp) inp.value = '';
+            const added = parseInt(res.added_lives, 10) || 0;
+            const expNote = res.life_expires_at_ms
+                ? ` (মেয়াদ: ${formatPackRemainingBn(Number(res.life_expires_at_ms) - Date.now())})`
+                : ' (স্থায়ী লাইফ)';
+            const okTxt = `🎉 সফল! আপনি ${added}টি ফ্রি লাইফ পেয়েছেন!${expNote}`;
+            setMsg(okTxt, 'ok');
+            showToast(okTxt, 'success');
+        } catch (err) {
+            const errTxt = (err && err.message) ? err.message : 'কোডটি রিডিম করা যায়নি!';
+            setMsg(errTxt, 'err');
+            showToast(errTxt, 'error');
+        } finally {
+            redeemInFlight = false;
+            if (btn) { btn.disabled = false; btn.textContent = '🎁 রিডিম'; }
+        }
+    }
+
     function triggerRefActivate() {
         if (!isRefEligible() || refActivatedOnce) return;
         const initData = getTgInitData();
@@ -4185,7 +4436,7 @@
             .then(res => {
                 if (res && typeof res.lives === 'number') {
                     refMutationSeq++;
-                    refState.lives = Math.max(0, Math.floor(res.lives));
+                    applyRefLivesPayload(res);
                     updateRefUi();
                 }
                 if (res && res.activated) {
@@ -4198,6 +4449,7 @@
             });
     }
 
+    let _refModalTickTimer = null;
     function openReferralModal() {
         if (!isRefEligible()) return;
         const modal = document.getElementById('referralModal');
@@ -4206,11 +4458,17 @@
         if (!refState.loaded && !refState.loading) {
             fetchRefMe();
         }
+        if (_refModalTickTimer) clearInterval(_refModalTickTimer);
+        _refModalTickTimer = setInterval(updateRefUi, 30000);
     }
 
     function closeReferralModal() {
         const modal = document.getElementById('referralModal');
         if (modal) modal.style.display = 'none';
+        if (_refModalTickTimer) {
+            clearInterval(_refModalTickTimer);
+            _refModalTickTimer = null;
+        }
     }
 
     function copyReferralLink() {
@@ -4269,13 +4527,25 @@
 
     function openLifeChoiceModal(id, url, normalAdFlowFn) {
         if (lifeUseInFlight || adInProgress) return;
+        const bal = getLiveRefBalances();
         pendingLifeChoice = { id, url, normalAdFlowFn };
         const modal = document.getElementById('lifeChoiceModal');
         const useBtn = document.getElementById('btn-use-life');
         const adBtn = document.getElementById('btn-watch-ad-choice');
+        const packNote = document.getElementById('life-choice-pack-note');
         if (useBtn) {
             useBtn.disabled = false;
-            useBtn.textContent = `❤️ লাইফ ব্যবহার করুন (বাকি ${refState.lives})`;
+            useBtn.textContent = `❤️ লাইফ ব্যবহার করুন (বাকি ${bal.totalLives})`;
+        }
+        if (packNote) {
+            if (bal.activePacks.length > 0) {
+                const soonest = bal.activePacks[0];
+                const leftText = formatPackRemainingBn(Number(soonest.expires_at_ms) - Date.now());
+                packNote.textContent = `⚡ আপনার মেয়াদযুক্ত গিভওয়ে লাইফ (${bal.timedLives}টি, মেয়াদ বাকি: ${leftText}) সবার আগে ব্যবহার হবে।`;
+                packNote.style.display = 'block';
+            } else {
+                packNote.style.display = 'none';
+            }
         }
         if (adBtn) {
             adBtn.disabled = false;
@@ -4330,8 +4600,8 @@
                 video_id: String(choice.id)
             });
             refMutationSeq++;
-            if (res && typeof res.lives === 'number') {
-                refState.lives = Math.max(0, Math.floor(res.lives));
+            if (res && (typeof res.permanent_lives === 'number' || Array.isArray(res.timed_packs) || typeof res.lives === 'number')) {
+                applyRefLivesPayload(res);
             } else {
                 refState.lives = Math.max(0, refState.lives - 1);
             }
@@ -4348,6 +4618,9 @@
             if (err && err.status === 403) {
                 refMutationSeq++;
                 refState.lives = 0;
+                refState.permanentLives = 0;
+                refState.timedLives = 0;
+                refState.timedPacks = [];
                 updateRefUi();
             } else {
                 fetchRefMe();

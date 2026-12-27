@@ -81,8 +81,10 @@ try:
 except ValueError:
     REF_MIN_ACTIVATE_SECONDS = 15
 REF_ME_RATE_LIMIT = 30         # প্রতি ইউজার প্রতি মিনিটে সর্বোচ্চ /api/ref/me কল
+REDEEM_RATE_LIMIT = 15         # প্রতি ইউজার প্রতি মিনিটে সর্বোচ্চ রিডিম কোড চেষ্টা
 _REF_PARAM_RE = re.compile(r"^ref_(\d{1,20})$")
 _REF_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_REDEEM_CODE_RE = re.compile(r"^[A-Z0-9_-]{3,32}$")
 
 bot = telebot.TeleBot(BOT_TOKEN or "DUMMY_TOKEN", parse_mode="HTML", threaded=True, num_threads=8)
 
@@ -128,6 +130,8 @@ detected_ch_col   = db['detected_channels']   # বট অ্যাডমিন 
 post_archive_col  = db['post_archive']        # কোন পোস্ট কোন চ্যানেলে গেছে (অটো-ডিলিটের জন্য)
 ref_users_col     = db['ref_users']           # Mini App রেফারেল ও লাইফ ব্যালেন্স
 ref_life_log_col  = db['ref_life_log']        # লাইফ খরচের অডিট লগ
+redeem_codes_col  = db['redeem_codes']        # গিভওয়ে রিডিম কোডসমূহ
+redeem_claims_col = db['redeem_claims']       # কোন ইউজার কোন কোড রিডিম করেছে
 polls_col         = db['polls']               # অ্যাডভান্সড ক্রস-চ্যানেল সিঙ্কড পোল
 poll_votes_col    = db['poll_votes']          # সব চ্যানেলের একত্রিত পোল ভোট ডাটা
 
@@ -151,6 +155,11 @@ def _init_db_indexes():
         ref_users_col.create_index("referred_by", background=True)
         ref_life_log_col.create_index("user_id", background=True)
         ref_life_log_col.create_index("at", background=True)
+        redeem_codes_col.create_index("code", unique=True, background=True)
+        redeem_codes_col.create_index("created_at", background=True)
+        redeem_claims_col.create_index([("code", 1), ("user_id", 1)], unique=True, background=True)
+        redeem_claims_col.create_index("user_id", background=True)
+        redeem_claims_col.create_index("claimed_at", background=True)
         polls_col.create_index("poll_id", unique=True, background=True)
         polls_col.create_index("status", background=True)
         polls_col.create_index("created_at", background=True)
@@ -6714,11 +6723,13 @@ def gen_unlock_token():
 
 
 # ══════════════════════════════════════════════════
-#  Mini App রেফারেল ও লাইফ API (/api/ref/*)
+#  Mini App রেফারেল, লাইফ ও গিভওয়ে রিডিম কোড API (/api/ref/*, /api/redeem/*)
 # ══════════════════════════════════════════════════
 _ref_rate_lock = threading.Lock()
 _ref_me_hits = {}
 _ref_rate_last_sweep = 0.0
+_redeem_hits = {}
+_redeem_rate_last_sweep = 0.0
 
 
 def _allow_ref_me_rate(uid):
@@ -6740,6 +6751,121 @@ def _allow_ref_me_rate(uid):
         return True
 
 
+def _allow_redeem_rate(uid):
+    global _redeem_rate_last_sweep
+    now_mono = time.monotonic()
+    cutoff = now_mono - 60.0
+    with _ref_rate_lock:
+        if now_mono - _redeem_rate_last_sweep > 60.0 or len(_redeem_hits) > 2048:
+            stale = [k for k, ts_list in _redeem_hits.items() if not ts_list or ts_list[-1] <= cutoff]
+            for k in stale:
+                _redeem_hits.pop(k, None)
+            _redeem_rate_last_sweep = now_mono
+        hits = [t for t in _redeem_hits.get(uid, ()) if t > cutoff]
+        if len(hits) >= REDEEM_RATE_LIMIT:
+            _redeem_hits[uid] = hits
+            return False
+        hits.append(now_mono)
+        _redeem_hits[uid] = hits
+        return True
+
+
+def _as_utc_naive(dt):
+    if not isinstance(dt, datetime):
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def _dt_to_ms(dt):
+    nd = _as_utc_naive(dt)
+    if not nd:
+        return None
+    return int(nd.replace(tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def _compute_lives_summary(doc, now=None, prune_uid=None):
+    """স্থায়ী লাইফ + মেয়াদযুক্ত গিভওয়ে প্যাক লাইফ (ডাটা প্যাকের মতো) হিসাব করে।"""
+    now = now or datetime.utcnow()
+    perm = max(0, int((doc or {}).get("lives", 0) or 0))
+    raw_packs = (doc or {}).get("timed_packs")
+    if not isinstance(raw_packs, list):
+        raw_packs = []
+    active_packs = []
+    has_stale = False
+    for p in raw_packs:
+        if not isinstance(p, dict):
+            has_stale = True
+            continue
+        rem = int(p.get("remaining", 0) or 0)
+        exp = _as_utc_naive(p.get("expires_at"))
+        if rem <= 0 or exp is None or exp <= now:
+            has_stale = True
+            continue
+        active_packs.append({
+            "id": str(p.get("id") or ""),
+            "code": str(p.get("code") or ""),
+            "remaining": rem,
+            "expires_at": exp,
+        })
+    active_packs.sort(key=lambda x: x["expires_at"])
+
+    if has_stale and prune_uid and _MONGO_VALID:
+        try:
+            ref_users_col.update_one(
+                {"user_id": prune_uid},
+                {"$pull": {"timed_packs": {"$or": [{"remaining": {"$lte": 0}}, {"expires_at": {"$lte": now}}]}}},
+            )
+        except Exception:
+            pass
+
+    timed_total = sum(p["remaining"] for p in active_packs)
+    packs_out = [
+        {
+            "code": p["code"],
+            "remaining": p["remaining"],
+            "expires_at_ms": _dt_to_ms(p["expires_at"]),
+            "remaining_seconds": max(0, int((p["expires_at"] - now).total_seconds())),
+        }
+        for p in active_packs
+    ]
+    return {
+        "lives": perm + timed_total,
+        "permanent_lives": perm,
+        "timed_lives": timed_total,
+        "timed_packs": packs_out,
+        "_raw_active": active_packs,
+    }
+
+
+def _ensure_ref_user_doc(uid, referred_by=None):
+    doc = ref_users_col.find_one({"user_id": uid})
+    if doc is not None:
+        return doc
+    now = datetime.utcnow()
+    insert_doc = {
+        "user_id": uid,
+        "lives": 0,
+        "timed_packs": [],
+        "referred_by": referred_by,
+        "activated": False,
+        "activated_at": None,
+        "referred_active": 0,
+        "lives_used": 0,
+        "created_at": now,
+    }
+    try:
+        ref_users_col.update_one(
+            {"user_id": uid},
+            {"$setOnInsert": insert_doc},
+            upsert=True,
+        )
+    except DuplicateKeyError:
+        pass
+    return ref_users_col.find_one({"user_id": uid}) or insert_doc
+
+
 def _ref_auth(data):
     if not _MONGO_VALID:
         return None, (jsonify({"error": "ডাটাবেস সংযোগ সক্রিয় নয়"}), 503)
@@ -6748,7 +6874,7 @@ def _ref_auth(data):
 
 @shortener_bp.route('/api/ref/me', methods=['POST', 'OPTIONS'])
 def api_ref_me():
-    """ইউজারের রেফারেল লিংক, লাইফ ব্যালেন্স ও রেফারেল স্ট্যাটাস দেয় (প্রথমবার এলে রেফারার সেট করে)।"""
+    """ইউজারের রেফারেল লিংক, লাইফ ব্যালেন্স (স্থায়ী + মেয়াদযুক্ত প্যাক) ও রেফারেল স্ট্যাটাস দেয়।"""
     if request.method == 'OPTIONS':
         return jsonify({"ok": True}), 200
     try:
@@ -6782,34 +6908,18 @@ def api_ref_me():
                     and not is_banned(cand_ref)
                 ):
                     referred_by = cand_ref
+            doc = _ensure_ref_user_doc(uid, referred_by=referred_by)
 
-            now = datetime.utcnow()
-            insert_doc = {
-                "user_id": uid,
-                "lives": 0,
-                "referred_by": referred_by,
-                "activated": False,
-                "activated_at": None,
-                "referred_active": 0,
-                "lives_used": 0,
-                "created_at": now,
-            }
-            try:
-                ref_users_col.update_one(
-                    {"user_id": uid},
-                    {"$setOnInsert": insert_doc},
-                    upsert=True,
-                )
-            except DuplicateKeyError:
-                pass
-            doc = ref_users_col.find_one({"user_id": uid}) or insert_doc
-
+        summary = _compute_lives_summary(doc, prune_uid=uid)
         referred_pending = int(ref_users_col.count_documents({"referred_by": uid, "activated": False}))
         referral_link = f"https://t.me/{webbot_user}/app?startapp=ref_{uid}"
         return jsonify({
             "ok": True,
             "user_id": uid,
-            "lives": int(doc.get("lives", 0) or 0),
+            "lives": summary["lives"],
+            "permanent_lives": summary["permanent_lives"],
+            "timed_lives": summary["timed_lives"],
+            "timed_packs": summary["timed_packs"],
             "referral_link": referral_link,
             "referred_active": int(doc.get("referred_active", 0) or 0),
             "referred_pending": referred_pending,
@@ -6838,14 +6948,14 @@ def api_ref_activate():
 
         ref_by = str(cur.get("referred_by") or "").strip()
         if not ref_by or cur.get("activated") is True:
-            return jsonify({"ok": True, "activated": False, "lives": int(cur.get("lives", 0) or 0)}), 200
+            s = _compute_lives_summary(cur)
+            return jsonify({"ok": True, "activated": False, "lives": s["lives"]}), 200
 
         now = datetime.utcnow()
-        created_at = cur.get("created_at")
-        if isinstance(created_at, datetime) and created_at.tzinfo is not None:
-            created_at = created_at.astimezone(timezone.utc).replace(tzinfo=None)
+        created_at = _as_utc_naive(cur.get("created_at"))
         if not isinstance(created_at, datetime) or (now - created_at).total_seconds() < REF_MIN_ACTIVATE_SECONDS:
-            return jsonify({"ok": True, "activated": False, "lives": int(cur.get("lives", 0) or 0)}), 200
+            s = _compute_lives_summary(cur, now=now)
+            return jsonify({"ok": True, "activated": False, "lives": s["lives"]}), 200
 
         cutoff = now - timedelta(seconds=REF_MIN_ACTIVATE_SECONDS)
         claimed = ref_users_col.find_one_and_update(
@@ -6860,17 +6970,22 @@ def api_ref_activate():
         )
         if not claimed:
             latest = ref_users_col.find_one({"user_id": uid}) or cur
-            return jsonify({"ok": True, "activated": False, "lives": int(latest.get("lives", 0) or 0)}), 200
+            s = _compute_lives_summary(latest, now=now)
+            return jsonify({"ok": True, "activated": False, "lives": s["lives"]}), 200
 
         ref_users_col.update_one(
             {"user_id": ref_by},
             {"$inc": {"lives": int(REF_LIVES_PER_REFERRAL), "referred_active": 1}},
         )
         latest = ref_users_col.find_one({"user_id": uid}) or claimed
+        s = _compute_lives_summary(latest, now=now)
         return jsonify({
             "ok": True,
             "activated": True,
-            "lives": int(latest.get("lives", 0) or 0),
+            "lives": s["lives"],
+            "permanent_lives": s["permanent_lives"],
+            "timed_lives": s["timed_lives"],
+            "timed_packs": s["timed_packs"],
         }), 200
     except Exception as e:
         logger.error(f"api_ref_activate error: {type(e).__name__}")
@@ -6879,7 +6994,7 @@ def api_ref_activate():
 
 @shortener_bp.route('/api/ref/use_life', methods=['POST', 'OPTIONS'])
 def api_ref_use_life():
-    """অ্যাড ছাড়া ১টি ভিডিও দেখার জন্য অ্যাটমিকভাবে ১টি লাইফ খরচ করে।"""
+    """অ্যাড ছাড়া ১টি ভিডিও দেখার জন্য অ্যাটমিকভাবে ১টি লাইফ খরচ করে (আগে মেয়াদযুক্ত প্যাক লাইফ, তারপর স্থায়ী লাইফ)।"""
     if request.method == 'OPTIONS':
         return jsonify({"ok": True}), 200
     try:
@@ -6893,30 +7008,356 @@ def api_ref_use_life():
         if not isinstance(raw_vid, str) or not _REF_VIDEO_ID_RE.match(raw_vid):
             return jsonify({"error": "অবৈধ ভিডিও আইডি"}), 400
 
-        updated = ref_users_col.find_one_and_update(
-            {"user_id": uid, "lives": {"$gt": 0}},
-            {"$inc": {"lives": -1, "lives_used": 1}},
-            return_document=ReturnDocument.AFTER,
-        )
+        now = datetime.utcnow()
+        updated = None
+        used_source = None
+
+        # ১ম অগ্রাধিকার: যে গিভওয়ে প্যাকের মেয়াদ সবার আগে শেষ হবে (FIFO — ডাটা প্যাকের মতো)
+        for _ in range(5):
+            cur = ref_users_col.find_one({"user_id": uid})
+            if not cur:
+                break
+            pre = _compute_lives_summary(cur, now=now)
+            if not pre["_raw_active"]:
+                break
+            target_pack = pre["_raw_active"][0]
+            if not target_pack["id"]:
+                break
+            res = ref_users_col.find_one_and_update(
+                {
+                    "user_id": uid,
+                    "timed_packs": {
+                        "$elemMatch": {
+                            "id": target_pack["id"],
+                            "remaining": {"$gt": 0},
+                            "expires_at": {"$gt": now},
+                        }
+                    },
+                },
+                {"$inc": {"timed_packs.$.remaining": -1, "lives_used": 1}},
+                return_document=ReturnDocument.AFTER,
+            )
+            if res is not None:
+                updated = res
+                used_source = f"pack:{target_pack['code']}"
+                break
+
+        # ২য় অগ্রাধিকার: স্থায়ী রেফারেল/গিভওয়ে লাইফ
+        if updated is None:
+            updated = ref_users_col.find_one_and_update(
+                {"user_id": uid, "lives": {"$gt": 0}},
+                {"$inc": {"lives": -1, "lives_used": 1}},
+                return_document=ReturnDocument.AFTER,
+            )
+            if updated is not None:
+                used_source = "permanent"
+
         if not updated:
-            return jsonify({"error": "কোনো লাইফ নেই"}), 403
+            return jsonify({
+                "error": "কোনো লাইফ নেই",
+                "lives": 0,
+                "permanent_lives": 0,
+                "timed_lives": 0,
+                "timed_packs": [],
+            }), 403
 
         try:
             ref_life_log_col.insert_one({
                 "user_id": uid,
                 "video_id": raw_vid,
-                "at": datetime.utcnow(),
+                "source": used_source or "permanent",
+                "at": now,
             })
         except Exception as log_err:
             logger.warning(f"ref_life_log error: {type(log_err).__name__}")
 
+        summary = _compute_lives_summary(updated, now=now, prune_uid=uid)
         return jsonify({
             "ok": True,
-            "lives": int(updated.get("lives", 0) or 0),
+            "lives": summary["lives"],
+            "permanent_lives": summary["permanent_lives"],
+            "timed_lives": summary["timed_lives"],
+            "timed_packs": summary["timed_packs"],
+            "source": used_source,
         }), 200
     except Exception as e:
         logger.error(f"api_ref_use_life error: {type(e).__name__}")
         return jsonify({"error": "সার্ভার ত্রুটি"}), 500
+
+
+@shortener_bp.route('/api/ref/redeem', methods=['POST', 'OPTIONS'])
+def api_ref_redeem():
+    """গিভওয়ে রিডিম কোড যাচাই করে ইউজারকে ফ্রি লাইফ (স্থায়ী বা ডাটা-প্যাকের মতো মেয়াদযুক্ত) দেয়।"""
+    if request.method == 'OPTIONS':
+        return jsonify({"ok": True}), 200
+    try:
+        raw_data = request.get_json(force=True, silent=True)
+        data = raw_data if isinstance(raw_data, dict) else {}
+        uid, err = _ref_auth(data)
+        if err:
+            return err
+
+        if not _allow_redeem_rate(uid):
+            return jsonify({"error": "অনেক বেশি চেষ্টা করা হয়েছে! ১ মিনিট পর আবার চেষ্টা করুন।"}), 429
+
+        code = str(data.get("code") or "").strip().upper()
+        if not _REDEEM_CODE_RE.match(code):
+            return jsonify({"error": "❌ সঠিক রিডিম কোড লিখুন (অক্ষর/সংখ্যা, ৩-৩২ ক্যারেক্টার)"}), 400
+
+        now = datetime.utcnow()
+        code_doc = redeem_codes_col.find_one({"code": code})
+        if not code_doc:
+            return jsonify({"error": "❌ ভুল রিডিম কোড! কোডটি আবার চেক করুন।"}), 404
+        if not code_doc.get("active", True):
+            return jsonify({"error": "⛔ এই রিডিম কোডটি বর্তমানে বন্ধ রাখা হয়েছে।"}), 400
+        code_exp = _as_utc_naive(code_doc.get("code_expires_at"))
+        if code_exp is not None and code_exp <= now:
+            return jsonify({"error": "⌛ দুঃখিত! এই রিডিম কোডটির মেয়াদ শেষ হয়ে গেছে।"}), 400
+        if int(code_doc.get("used_count", 0) or 0) >= int(code_doc.get("max_uses", 0) or 0):
+            return jsonify({"error": "😔 দুঃখিত! এই কোডটির সর্বোচ্চ রিডিম লিমিট শেষ হয়ে গেছে।"}), 400
+
+        # ইউজার রেকর্ড নিশ্চিত করি
+        _ensure_ref_user_doc(uid)
+
+        lives_amount = max(1, int(code_doc.get("lives", 1) or 1))
+        life_ttl_sec = int(code_doc.get("life_ttl_seconds") or 0)
+        pack_exp = (now + timedelta(seconds=life_ttl_sec)) if life_ttl_sec > 0 else None
+
+        # ধাপ ১: অ্যাটমিক ডুপ্লিকেট গার্ড (একই ইউজার কখনোই ২ বার রিডিম করতে পারবে না)
+        try:
+            redeem_claims_col.insert_one({
+                "code": code,
+                "user_id": uid,
+                "lives": lives_amount,
+                "expires_at": pack_exp,
+                "claimed_at": now,
+            })
+        except DuplicateKeyError:
+            return jsonify({"error": "⚠️ আপনি এই কোডটি আগেই রিডিম করেছেন!"}), 409
+
+        # ধাপ ২: অ্যাটমিক কোটা ও মেয়াদ গার্ড
+        claimed_code = redeem_codes_col.find_one_and_update(
+            {
+                "code": code,
+                "active": True,
+                "$expr": {"$lt": ["$used_count", "$max_uses"]},
+                "$or": [
+                    {"code_expires_at": None},
+                    {"code_expires_at": {"$exists": False}},
+                    {"code_expires_at": {"$gt": now}},
+                ],
+            },
+            {"$inc": {"used_count": 1}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if not claimed_code:
+            # রোলব্যাক: অন্য কেউ শেষ স্লট নিয়ে নিলে বা কোড এই মুহূর্তে এক্সপায়ার হলে
+            try:
+                redeem_claims_col.delete_one({"code": code, "user_id": uid})
+            except Exception:
+                pass
+            latest_code = redeem_codes_col.find_one({"code": code}) or {}
+            latest_exp = _as_utc_naive(latest_code.get("code_expires_at"))
+            if not latest_code.get("active", True):
+                return jsonify({"error": "⛔ এই রিডিম কোডটি বর্তমানে বন্ধ রাখা হয়েছে।"}), 400
+            if latest_exp is not None and latest_exp <= now:
+                return jsonify({"error": "⌛ দুঃখিত! এই রিডিম কোডটির মেয়াদ শেষ হয়ে গেছে।"}), 400
+            return jsonify({"error": "😔 দুঃখিত! এই কোডটির সর্বোচ্চ রিডিম লিমিট শেষ হয়ে গেছে।"}), 400
+
+        # ধাপ ৩: ইউজারকে লাইফ ক্রেডিট (ডাটা-প্যাক মোডে মেয়াদযুক্ত প্যাক, নাহলে স্থায়ী লাইফ)
+        if pack_exp is not None:
+            pack_doc = {
+                "id": secrets.token_hex(5),
+                "code": code,
+                "remaining": lives_amount,
+                "expires_at": pack_exp,
+                "claimed_at": now,
+            }
+            updated_user = ref_users_col.find_one_and_update(
+                {"user_id": uid},
+                {"$push": {"timed_packs": pack_doc}},
+                return_document=ReturnDocument.AFTER,
+            )
+        else:
+            updated_user = ref_users_col.find_one_and_update(
+                {"user_id": uid},
+                {"$inc": {"lives": lives_amount}},
+                return_document=ReturnDocument.AFTER,
+            )
+
+        summary = _compute_lives_summary(updated_user, now=now, prune_uid=uid)
+        return jsonify({
+            "ok": True,
+            "code": code,
+            "added_lives": lives_amount,
+            "life_ttl_seconds": life_ttl_sec,
+            "life_expires_at_ms": _dt_to_ms(pack_exp),
+            "lives": summary["lives"],
+            "permanent_lives": summary["permanent_lives"],
+            "timed_lives": summary["timed_lives"],
+            "timed_packs": summary["timed_packs"],
+        }), 200
+    except Exception as e:
+        logger.error(f"api_ref_redeem error: {type(e).__name__}: {e}")
+        return jsonify({"error": "সার্ভার ত্রুটি"}), 500
+
+
+def _serialize_redeem_code(doc, now=None):
+    now = now or datetime.utcnow()
+    code_exp = _as_utc_naive(doc.get("code_expires_at"))
+    used = int(doc.get("used_count", 0) or 0)
+    max_uses = int(doc.get("max_uses", 1) or 1)
+    active = bool(doc.get("active", True))
+
+    if not active:
+        status = "paused"
+    elif code_exp is not None and code_exp <= now:
+        status = "expired"
+    elif used >= max_uses:
+        status = "exhausted"
+    else:
+        status = "active"
+
+    return {
+        "code": str(doc.get("code") or ""),
+        "lives": int(doc.get("lives", 1) or 1),
+        "max_uses": max_uses,
+        "used_count": used,
+        "active": active,
+        "status": status,
+        "note": str(doc.get("note") or ""),
+        "code_expires_at_ms": _dt_to_ms(code_exp),
+        "life_ttl_seconds": int(doc.get("life_ttl_seconds") or 0),
+        "created_at_ms": _dt_to_ms(doc.get("created_at")),
+    }
+
+
+def _generate_unique_redeem_code():
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    for _ in range(20):
+        cand = "HK" + "".join(secrets.choice(alphabet) for _ in range(6))
+        if not redeem_codes_col.find_one({"code": cand}):
+            return cand
+    return "HK" + secrets.token_hex(4).upper()
+
+
+@shortener_bp.route('/api/redeem/list', methods=['GET', 'OPTIONS'])
+@require_auth
+def api_redeem_list():
+    if not _MONGO_VALID:
+        return jsonify({"error": "ডাটাবেস সংযোগ সক্রিয় নয়"}), 503
+    try:
+        now = datetime.utcnow()
+        docs = list(redeem_codes_col.find({}).sort("created_at", -1).limit(200))
+        items = [_serialize_redeem_code(d, now=now) for d in docs]
+        stats = {
+            "total_codes": len(items),
+            "active_codes": sum(1 for x in items if x["status"] == "active"),
+            "total_claims": sum(x["used_count"] for x in items),
+            "total_lives_given": sum(x["used_count"] * x["lives"] for x in items),
+        }
+        return jsonify({"ok": True, "items": items, "stats": stats}), 200
+    except Exception as e:
+        logger.error(f"api_redeem_list error: {e}")
+        return jsonify({"error": "রিডিম কোড লোড করা যায়নি"}), 500
+
+
+@shortener_bp.route('/api/redeem/create', methods=['POST', 'OPTIONS'])
+@require_auth
+def api_redeem_create():
+    if not _MONGO_VALID:
+        return jsonify({"error": "ডাটাবেস সংযোগ সক্রিয় নয়"}), 503
+    try:
+        data = request.get_json(force=True, silent=True) or {}
+        raw_code = str(data.get("code") or "").strip().upper()
+        code = raw_code if raw_code else _generate_unique_redeem_code()
+        if not _REDEEM_CODE_RE.match(code):
+            return jsonify({"error": "কোড ৩ থেকে ৩২ অক্ষরের মধ্যে হতে হবে (শুধু ইংরেজি অক্ষর, সংখ্যা, - বা _)"}), 400
+
+        try:
+            lives = int(data.get("lives") or 0)
+            max_uses = int(data.get("max_uses") or 0)
+        except (ValueError, TypeError):
+            return jsonify({"error": "লাইফ ও সর্বোচ্চ ইউজার সংখ্যা সঠিকভাবে দিন"}), 400
+
+        if lives < 1 or lives > 1000:
+            return jsonify({"error": "প্রতি ইউজার লাইফ ১ থেকে ১০০০-এর মধ্যে হতে হবে"}), 400
+        if max_uses < 1 or max_uses > 100000:
+            return jsonify({"error": "সর্বোচ্চ ইউজার সংখ্যা ১ থেকে ১০০,০০০-এর মধ্যে হতে হবে"}), 400
+
+        try:
+            code_ttl_min = int(float(data.get("code_ttl_minutes") or 0))
+        except (ValueError, TypeError):
+            code_ttl_min = 0
+        try:
+            life_ttl_min = int(float(data.get("life_ttl_minutes") or 0))
+        except (ValueError, TypeError):
+            life_ttl_min = 0
+
+        if code_ttl_min < 0 or code_ttl_min > 525600:
+            return jsonify({"error": "কোডের মেয়াদ সঠিক নয়"}), 400
+        if life_ttl_min < 0 or life_ttl_min > 525600:
+            return jsonify({"error": "লাইফের মেয়াদ সঠিক নয়"}), 400
+
+        note = str(data.get("note") or "").strip()[:80]
+        now = datetime.utcnow()
+        code_expires_at = (now + timedelta(minutes=code_ttl_min)) if code_ttl_min > 0 else None
+        life_ttl_seconds = (life_ttl_min * 60) if life_ttl_min > 0 else 0
+
+        doc = {
+            "code": code,
+            "lives": lives,
+            "max_uses": max_uses,
+            "used_count": 0,
+            "code_expires_at": code_expires_at,
+            "life_ttl_seconds": life_ttl_seconds,
+            "active": True,
+            "note": note,
+            "created_at": now,
+        }
+        try:
+            redeem_codes_col.insert_one(doc)
+        except DuplicateKeyError:
+            return jsonify({"error": f"'{code}' কোডটি আগেই তৈরি করা আছে! অন্য নাম দিন।"}), 409
+
+        return jsonify({"ok": True, "item": _serialize_redeem_code(doc, now=now)}), 200
+    except Exception as e:
+        logger.error(f"api_redeem_create error: {e}")
+        return jsonify({"error": "রিডিম কোড তৈরি করা যায়নি"}), 500
+
+
+@shortener_bp.route('/api/redeem/toggle/<code>', methods=['POST', 'OPTIONS'])
+@require_auth
+def api_redeem_toggle(code):
+    if not _MONGO_VALID:
+        return jsonify({"error": "ডাটাবেস সংযোগ সক্রিয় নয়"}), 503
+    norm = str(code or "").strip().upper()
+    if not _REDEEM_CODE_RE.match(norm):
+        return jsonify({"error": "অবৈধ কোড"}), 400
+    doc = redeem_codes_col.find_one({"code": norm})
+    if not doc:
+        return jsonify({"error": "কোডটি পাওয়া যায়নি"}), 404
+    new_active = not bool(doc.get("active", True))
+    updated = redeem_codes_col.find_one_and_update(
+        {"code": norm},
+        {"$set": {"active": new_active}},
+        return_document=ReturnDocument.AFTER,
+    )
+    return jsonify({"ok": True, "item": _serialize_redeem_code(updated)}), 200
+
+
+@shortener_bp.route('/api/redeem/delete/<code>', methods=['DELETE', 'OPTIONS'])
+@require_auth
+def api_redeem_delete(code):
+    if not _MONGO_VALID:
+        return jsonify({"error": "ডাটাবেস সংযোগ সক্রিয় নয়"}), 503
+    norm = str(code or "").strip().upper()
+    if not _REDEEM_CODE_RE.match(norm):
+        return jsonify({"error": "অবৈধ কোড"}), 400
+    res = redeem_codes_col.delete_one({"code": norm})
+    if res.deleted_count == 0:
+        return jsonify({"error": "কোডটি পাওয়া যায়নি"}), 404
+    return jsonify({"ok": True, "code": norm}), 200
 
 _PANEL_HTML_LOCK = threading.Lock()
 _PANEL_HTML_CACHE = {}

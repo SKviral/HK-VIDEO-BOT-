@@ -675,6 +675,58 @@
             background: rgba(255, 182, 72, 0.08); border: 1px solid rgba(255, 182, 72, 0.3);
             border-radius: 12px; padding: 12px; margin-bottom: 15px;
         }
+
+        /* ===== Giveaway / Redeem Codes ===== */
+        .gw-code-row { display: flex; gap: 8px; align-items: stretch; }
+        .gw-code-row .input-wrapper { flex: 1; }
+        .gw-quick-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+        .gw-chip {
+            background: rgba(255, 255, 255, 0.04); border: 1px solid var(--border);
+            color: var(--text-muted); border-radius: 8px; padding: 4px 10px;
+            font-size: 11px; font-weight: 700; cursor: pointer; transition: all 0.18s;
+            font-family: var(--font-mono);
+        }
+        .gw-chip:hover { color: #fff; border-color: var(--primary); background: var(--primary-dim); }
+        .gw-item {
+            background: rgba(255, 255, 255, 0.025); border: 1px solid var(--border);
+            border-radius: 16px; padding: 15px; margin-bottom: 12px;
+            transition: border-color 0.2s;
+        }
+        .gw-item:hover { border-color: var(--border-strong); }
+        .gw-item-top {
+            display: flex; align-items: center; justify-content: space-between;
+            gap: 10px; flex-wrap: wrap; margin-bottom: 10px;
+        }
+        .gw-code-pill {
+            font-family: var(--font-mono); font-size: 15px; font-weight: 800;
+            letter-spacing: 1px; color: #fff;
+            background: linear-gradient(135deg, rgba(251,58,104,0.22), rgba(139,92,246,0.22));
+            border: 1px solid rgba(251, 58, 104, 0.45);
+            padding: 6px 13px; border-radius: 10px; display: inline-flex; align-items: center; gap: 7px;
+        }
+        .gw-status {
+            font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 999px;
+            display: inline-flex; align-items: center; gap: 5px;
+        }
+        .gw-status.active { background: var(--success-dim); color: var(--success); border: 1px solid rgba(31,217,168,0.3); }
+        .gw-status.paused { background: var(--warning-dim); color: var(--warning); border: 1px solid rgba(255,182,72,0.3); }
+        .gw-status.expired { background: var(--danger-dim); color: var(--danger); border: 1px solid rgba(255,90,122,0.3); }
+        .gw-status.exhausted { background: var(--info-dim); color: var(--info); border: 1px solid rgba(78,161,255,0.3); }
+        .gw-meta {
+            display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 11px;
+            font-size: 12px; color: var(--text-muted);
+        }
+        .gw-tag {
+            background: rgba(255, 255, 255, 0.04); border: 1px solid var(--border);
+            padding: 4px 9px; border-radius: 8px; display: inline-flex; align-items: center; gap: 5px;
+        }
+        .gw-tag.pack { color: #fbbf24; border-color: rgba(251,191,36,0.3); background: rgba(251,191,36,0.08); }
+        .gw-prog-wrap { margin-bottom: 12px; }
+        .gw-prog-head { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--text-muted); margin-bottom: 5px; font-weight: 600; }
+        .gw-prog-bar { height: 7px; background: rgba(255,255,255,0.07); border-radius: 99px; overflow: hidden; }
+        .gw-prog-fill { height: 100%; background: linear-gradient(90deg, var(--primary), var(--violet)); border-radius: 99px; transition: width 0.3s ease; }
+        .gw-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+        .gw-actions .btn { flex: none; padding: 7px 12px; font-size: 12px; }
     </style>
 </head>
 <body>
@@ -717,6 +769,7 @@
     <button class="tab-btn" data-tab="analytics" onclick="switchTab('analytics', this)"><i class="fa-solid fa-chart-column"></i><span>অ্যানালিটিক্স</span></button>
     <button class="tab-btn" data-tab="videos" onclick="switchTab('videos', this)"><i class="fa-solid fa-clapperboard"></i><span>ভিডিও</span></button>
     <button class="tab-btn" data-tab="categories" onclick="switchTab('categories', this)"><i class="fa-solid fa-folder-tree"></i><span>ক্যাটাগরি</span></button>
+    <button class="tab-btn" data-tab="giveaway" onclick="switchTab('giveaway', this)"><i class="fa-solid fa-gift"></i><span>গিভওয়ে</span></button>
     <button class="tab-btn" data-tab="settings" onclick="switchTab('settings', this)"><i class="fa-solid fa-sliders"></i><span>সেটিংস</span></button>
 
     <div class="sidebar-footer">
@@ -857,6 +910,7 @@
             <!-- Quick Actions -->
             <div class="quick-actions">
                 <button class="quick-action" onclick="switchTab('videos', document.querySelector('[data-tab=videos]'))"><i class="fa-solid fa-cloud-arrow-up"></i> নতুন ভিডিও আপলোড</button>
+                <button class="quick-action" onclick="switchTab('giveaway', document.querySelector('[data-tab=giveaway]'))"><i class="fa-solid fa-gift"></i> লাইফ গিভওয়ে কোড</button>
                 <button class="quick-action" onclick="switchTab('analytics', document.querySelector('[data-tab=analytics]'))"><i class="fa-solid fa-chart-line"></i> সম্পূর্ণ অ্যানালিটিক্স</button>
                 <button class="quick-action" onclick="switchTab('categories', document.querySelector('[data-tab=categories]'))"><i class="fa-solid fa-folder-plus"></i> ক্যাটাগরি ম্যানেজ</button>
                 <button class="quick-action" onclick="switchTab('settings', document.querySelector('[data-tab=settings]'))"><i class="fa-solid fa-sliders"></i> অ্যাড ও সাইট সেটিংস</button>
@@ -1368,6 +1422,182 @@
         </div>
     </div>
 
+    <!-- ==================== TAB 6: GIVEAWAY / REDEEM CODES ==================== -->
+    <div id="tab-giveaway" class="tab-content">
+        <div class="container">
+            <div class="page-head">
+                <div>
+                    <span class="eyebrow"><i class="fa-solid fa-gift"></i> Life Giveaway System</span>
+                    <h1>ফ্রি লাইফ গিভওয়ে ও রিডিম কোড</h1>
+                    <p>রিডিম কোড তৈরি করুন — ইউজাররা কোড রিডিম করে ফ্রি লাইফ পাবে (স্থায়ী বা ডাটা প্যাকের মতো নির্দিষ্ট সময় পর অটো এক্সপায়ার হবে)।</p>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button class="btn btn-ghost btn-sm" onclick="toggleGiveawayAuthBox()"><i class="fa-solid fa-key"></i> API Key</button>
+                    <button class="btn btn-primary btn-sm" onclick="loadGiveawayCodes()"><i class="fa-solid fa-arrows-rotate"></i> রিফ্রেশ</button>
+                </div>
+            </div>
+
+            <!-- One-time Admin Key Box -->
+            <div class="rp-key-box" id="gw-auth-box" style="display:none;">
+                <p style="font-size:12px;color:#ffdca0;margin-bottom:8px;font-weight:700;"><i class="fa-solid fa-key"></i> অ্যাডমিন API Key (PANEL_SECRET) — একবার সেভ করলে আর দিতে হবে না</p>
+                <div class="grid-2" style="gap:10px;">
+                    <div class="input-group" style="margin-bottom:0;">
+                        <label>সার্ভার URL</label>
+                        <div class="input-wrapper"><i class="fa-solid fa-globe"></i><input type="text" id="gw-api-url" placeholder="https://your-app.onrender.com"></div>
+                    </div>
+                    <div class="input-group" style="margin-bottom:0;">
+                        <label>PANEL_SECRET Key</label>
+                        <div class="input-wrapper"><i class="fa-solid fa-lock"></i><input type="password" id="gw-api-key" placeholder="আপনার PANEL_SECRET দিন"></div>
+                    </div>
+                </div>
+                <button type="button" class="btn btn-primary btn-sm" style="margin-top:10px;" onclick="saveGiveawayApiCfg()"><i class="fa-solid fa-check"></i> সেভ করে কানেক্ট করুন</button>
+            </div>
+
+            <!-- Stats Row -->
+            <div class="stats-grid">
+                <div class="stat-card">
+                    <div class="stat-icon icon-violet"><i class="fa-solid fa-ticket"></i></div>
+                    <p class="stat-label">মোট কোড</p>
+                    <div class="stat-value" id="gw-stat-total">0</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon icon-green"><i class="fa-solid fa-circle-check"></i></div>
+                    <p class="stat-label">সক্রিয় কোড</p>
+                    <div class="stat-value" id="gw-stat-active">0</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon icon-blue"><i class="fa-solid fa-users"></i></div>
+                    <p class="stat-label">মোট রিডিম</p>
+                    <div class="stat-value" id="gw-stat-claims">0</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon icon-pink"><i class="fa-solid fa-heart"></i></div>
+                    <p class="stat-label">মোট গিভওয়ে লাইফ</p>
+                    <div class="stat-value" id="gw-stat-lives">0</div>
+                </div>
+            </div>
+
+            <!-- Create Redeem Code Card -->
+            <div class="card">
+                <div class="card-header">
+                    <div class="title-group">
+                        <i class="fa-solid fa-wand-magic-sparkles"></i>
+                        <div>
+                            <h3>নতুন রিডিম কোড তৈরি করুন</h3>
+                            <p>প্রতি ইউজার লাইফ, সর্বোচ্চ ইউজার লিমিট, কোডের মেয়াদ এবং ডাটা প্যাকের মতো লাইফের মেয়াদ সেট করুন</p>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="grid-2">
+                    <div class="input-group">
+                        <label>রিডিম কোড (খালি রাখলে অটো তৈরি হবে)</label>
+                        <div class="gw-code-row">
+                            <div class="input-wrapper"><i class="fa-solid fa-ticket"></i><input type="text" id="gw-code" placeholder="যেমন: FREE2026 বা EIDGIFT" style="text-transform:uppercase;font-family:var(--font-mono);font-weight:700;"></div>
+                            <button type="button" class="btn btn-ghost btn-sm" style="flex:none;white-space:nowrap;" onclick="autoFillGiveawayCode()"><i class="fa-solid fa-shuffle"></i> অটো</button>
+                        </div>
+                        <p class="field-hint">ইংরেজি অক্ষর, সংখ্যা, - বা _ (৩-৩২ অক্ষর)।</p>
+                    </div>
+                    <div class="input-group">
+                        <label>নোট / ইভেন্ট নাম (ঐচ্ছিক)</label>
+                        <div class="input-wrapper"><i class="fa-solid fa-tag"></i><input type="text" id="gw-note" placeholder="যেমন: শুক্রবারের গিভওয়ে"></div>
+                    </div>
+                </div>
+
+                <div class="grid-2">
+                    <div class="input-group">
+                        <label>প্রতি ইউজার কয়টি লাইফ পাবে? (❤️)</label>
+                        <div class="input-wrapper"><i class="fa-solid fa-heart"></i><input type="number" id="gw-lives" value="3" min="1" max="1000"></div>
+                        <div class="gw-quick-chips">
+                            <button type="button" class="gw-chip" onclick="document.getElementById('gw-lives').value=1">1</button>
+                            <button type="button" class="gw-chip" onclick="document.getElementById('gw-lives').value=3">3</button>
+                            <button type="button" class="gw-chip" onclick="document.getElementById('gw-lives').value=5">5</button>
+                            <button type="button" class="gw-chip" onclick="document.getElementById('gw-lives').value=10">10</button>
+                            <button type="button" class="gw-chip" onclick="document.getElementById('gw-lives').value=20">20</button>
+                        </div>
+                    </div>
+                    <div class="input-group">
+                        <label>সর্বোচ্চ কতজন ইউজার রিডিম করতে পারবে? (👥)</label>
+                        <div class="input-wrapper"><i class="fa-solid fa-users"></i><input type="number" id="gw-max-uses" value="50" min="1" max="100000"></div>
+                        <div class="gw-quick-chips">
+                            <button type="button" class="gw-chip" onclick="document.getElementById('gw-max-uses').value=10">10 জন</button>
+                            <button type="button" class="gw-chip" onclick="document.getElementById('gw-max-uses').value=25">25 জন</button>
+                            <button type="button" class="gw-chip" onclick="document.getElementById('gw-max-uses').value=50">50 জন</button>
+                            <button type="button" class="gw-chip" onclick="document.getElementById('gw-max-uses').value=100">100 জন</button>
+                            <button type="button" class="gw-chip" onclick="document.getElementById('gw-max-uses').value=500">500 জন</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="grid-2">
+                    <div class="input-group">
+                        <label>কোডের মেয়াদ (কত সময় পর্যন্ত রিডিম করা যাবে)</label>
+                        <div class="input-wrapper">
+                            <i class="fa-regular fa-clock"></i>
+                            <select id="gw-code-ttl-preset" onchange="toggleCustomTtlInput('gw-code-ttl-preset','gw-code-ttl-custom-wrap')">
+                                <option value="0">♾️ মেয়াদহীন (লিমিট শেষ না হওয়া পর্যন্ত)</option>
+                                <option value="30">⏱️ ৩০ মিনিট</option>
+                                <option value="60">⏱️ ১ ঘণ্টা</option>
+                                <option value="360">⏱️ ৬ ঘণ্টা</option>
+                                <option value="720">⏱️ ১২ ঘণ্টা</option>
+                                <option value="1440" selected>📅 ২৪ ঘণ্টা (১ দিন)</option>
+                                <option value="4320">📅 ৩ দিন</option>
+                                <option value="10080">📅 ৭ দিন</option>
+                                <option value="custom">✏️ কাস্টম (ঘণ্টা লিখুন)</option>
+                            </select>
+                        </div>
+                        <div id="gw-code-ttl-custom-wrap" style="display:none;margin-top:8px;">
+                            <div class="input-wrapper"><i class="fa-solid fa-hourglass-half"></i><input type="number" id="gw-code-ttl-custom" placeholder="কত ঘণ্টা? (যেমন: 48)" min="1" max="8760"></div>
+                        </div>
+                        <p class="field-hint">এই সময় পার হলে নতুন কেউ আর এই কোড রিডিম করতে পারবে না।</p>
+                    </div>
+
+                    <div class="input-group">
+                        <label>⚡ লাইফের মেয়াদ — ডাটা প্যাক মোড (রিডিমের পর কত সময় থাকবে)</label>
+                        <div class="input-wrapper">
+                            <i class="fa-solid fa-bolt"></i>
+                            <select id="gw-life-ttl-preset" onchange="toggleCustomTtlInput('gw-life-ttl-preset','gw-life-ttl-custom-wrap')">
+                                <option value="0">♾️ স্থায়ী লাইফ (কখনো এক্সপায়ার হবে না)</option>
+                                <option value="60">⚡ ১ ঘণ্টা</option>
+                                <option value="180">⚡ ৩ ঘণ্টা</option>
+                                <option value="360">⚡ ৬ ঘণ্টা</option>
+                                <option value="720">⚡ ১২ ঘণ্টা</option>
+                                <option value="1440" selected>⚡ ২৪ ঘণ্টা (১ দিন — ডাটা প্যাক)</option>
+                                <option value="4320">⚡ ৩ দিন</option>
+                                <option value="10080">⚡ ৭ দিন</option>
+                                <option value="custom">✏️ কাস্টম (ঘণ্টা লিখুন)</option>
+                            </select>
+                        </div>
+                        <div id="gw-life-ttl-custom-wrap" style="display:none;margin-top:8px;">
+                            <div class="input-wrapper"><i class="fa-solid fa-hourglass-end"></i><input type="number" id="gw-life-ttl-custom" placeholder="কত ঘণ্টা? (যেমন: 2)" min="1" max="8760"></div>
+                        </div>
+                        <p class="field-hint">বাংলাদেশের ডাটা প্যাকের মতো — রিডিম করার পর এই সময়ের মধ্যে ব্যবহার না করলে লাইফগুলো অটো এক্সপায়ার হয়ে যাবে!</p>
+                    </div>
+                </div>
+
+                <button type="button" class="btn btn-primary" id="gw-create-btn" onclick="createGiveawayCode()" style="margin-top:6px;">
+                    <i class="fa-solid fa-gift"></i> রিডিম কোড তৈরি করুন
+                </button>
+            </div>
+
+            <!-- Existing Redeem Codes List -->
+            <div class="card">
+                <div class="card-header">
+                    <div class="title-group">
+                        <i class="fa-solid fa-list-check"></i>
+                        <div>
+                            <h3>তৈরিকৃত রিডিম কোডসমূহ</h3>
+                            <p>কপি করুন, টেলিগ্রাম গিভওয়ে পোস্ট তৈরি করুন, বন্ধ/চালু বা ডিলিট করুন</p>
+                        </div>
+                    </div>
+                </div>
+                <div id="gw-codes-list">
+                    <div class="empty-state"><i class="fa-solid fa-gift"></i><p>গিভওয়ে কোড লোড হচ্ছে...</p></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
 </main>
 
 <!-- Edit Video Modal -->
@@ -1683,6 +1913,7 @@
         if (btnElement) btnElement.classList.add('active');
         const tabEl = document.getElementById('tab-' + tabName);
         if (tabEl) tabEl.classList.add('active');
+        if (tabName === 'giveaway') loadGiveawayCodes();
         window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
@@ -2878,6 +3109,298 @@
         } finally {
             if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; }
         }
+    }
+
+    // ── ফ্রি লাইফ গিভওয়ে ও রিডিম কোড ম্যানেজার ──
+    let giveawayCodesCache = [];
+
+    function toggleGiveawayAuthBox(forceShow) {
+        const box = document.getElementById('gw-auth-box');
+        if (!box) return;
+        const show = (forceShow !== undefined) ? forceShow : (box.style.display === 'none');
+        box.style.display = show ? 'block' : 'none';
+        if (show) {
+            const cfg = getRepostApiCfg();
+            const uEl = document.getElementById('gw-api-url');
+            const kEl = document.getElementById('gw-api-key');
+            if (uEl) uEl.value = cfg.url;
+            if (kEl) kEl.value = cfg.key;
+        }
+    }
+
+    function saveGiveawayApiCfg() {
+        const u = (document.getElementById('gw-api-url')?.value || '').trim().replace(/\/+$/, '') || window.location.origin;
+        const k = (document.getElementById('gw-api-key')?.value || '').trim();
+        if (!k) return showToast("PANEL_SECRET Key দিন!", "error");
+        try {
+            localStorage.setItem('sx_repost_api_url', u);
+            localStorage.setItem('sx_repost_api_key', k);
+        } catch (e) {}
+        toggleGiveawayAuthBox(false);
+        loadGiveawayCodes();
+    }
+
+    function toggleCustomTtlInput(selId, wrapId) {
+        const sel = document.getElementById(selId);
+        const wrap = document.getElementById(wrapId);
+        if (sel && wrap) wrap.style.display = (sel.value === 'custom') ? 'block' : 'none';
+    }
+
+    function autoFillGiveawayCode() {
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let out = 'HK';
+        for (let i = 0; i < 6; i++) out += chars[Math.floor(Math.random() * chars.length)];
+        const inp = document.getElementById('gw-code');
+        if (inp) inp.value = out;
+    }
+
+    function formatDurationBn(seconds) {
+        const s = Math.max(0, parseInt(seconds, 10) || 0);
+        if (!s) return 'স্থায়ী (মেয়াদহীন)';
+        const mins = Math.round(s / 60);
+        if (mins < 60) return `${mins} মিনিট`;
+        const hrs = mins / 60;
+        if (hrs < 24) return Number.isInteger(hrs) ? `${hrs} ঘণ্টা` : `${hrs.toFixed(1)} ঘণ্টা`;
+        const days = hrs / 24;
+        return Number.isInteger(days) ? `${days} দিন` : `${Math.round(hrs)} ঘণ্টা`;
+    }
+
+    function formatBdDateTime(ms) {
+        if (!ms) return 'মেয়াদহীন';
+        const d = new Date(Number(ms) + 6 * 3600000);
+        const iso = d.toISOString();
+        const hh = parseInt(iso.slice(11, 13), 10);
+        const mm = iso.slice(14, 16);
+        const ampm = hh >= 12 ? 'PM' : 'AM';
+        const h12 = (hh % 12) || 12;
+        return `${iso.slice(0, 10)} ${h12}:${mm} ${ampm}`;
+    }
+
+    function _readTtlMinutes(presetId, customId) {
+        const sel = document.getElementById(presetId);
+        if (!sel) return 0;
+        if (sel.value === 'custom') {
+            const hrs = parseFloat((document.getElementById(customId)?.value || '').trim());
+            if (!hrs || isNaN(hrs) || hrs <= 0) return -1;
+            return Math.round(hrs * 60);
+        }
+        return parseInt(sel.value, 10) || 0;
+    }
+
+    async function loadGiveawayCodes() {
+        const listEl = document.getElementById('gw-codes-list');
+        const cfg = getRepostApiCfg();
+        if (!cfg.key) {
+            toggleGiveawayAuthBox(true);
+            if (listEl) listEl.innerHTML = '<div class="empty-state"><i class="fa-solid fa-key"></i><p>রিডিম কোড ম্যানেজ করতে উপরে আপনার PANEL_SECRET Key দিন।</p></div>';
+            return;
+        }
+        if (listEl && !giveawayCodesCache.length) {
+            listEl.innerHTML = '<div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i><p>লোড হচ্ছে...</p></div>';
+        }
+        try {
+            const r = await fetch(cfg.url + '/api/redeem/list', { headers: { 'X-Admin-Key': cfg.key } });
+            if (r.status === 401 || r.status === 503) {
+                toggleGiveawayAuthBox(true);
+                showToast("অ্যাডমিন API Key সঠিক নয় — সঠিক PANEL_SECRET দিন।", "error");
+                return;
+            }
+            const res = await r.json().catch(() => ({}));
+            if (!r.ok || !res.ok) throw new Error(res.error || 'ডেটা লোড ব্যর্থ');
+            toggleGiveawayAuthBox(false);
+            giveawayCodesCache = Array.isArray(res.items) ? res.items : [];
+            const st = res.stats || {};
+            setText('gw-stat-total', fmtNum(st.total_codes || 0));
+            setText('gw-stat-active', fmtNum(st.active_codes || 0));
+            setText('gw-stat-claims', fmtNum(st.total_claims || 0));
+            setText('gw-stat-lives', fmtNum(st.total_lives_given || 0));
+            renderGiveawayList();
+        } catch (e) {
+            console.error('loadGiveawayCodes error:', e);
+            if (listEl) listEl.innerHTML = `<div class="empty-state"><i class="fa-solid fa-triangle-exclamation"></i><p>লোড করা যায়নি: ${esc(e.message || e)}</p></div>`;
+        }
+    }
+
+    function renderGiveawayList() {
+        const listEl = document.getElementById('gw-codes-list');
+        if (!listEl) return;
+        if (!giveawayCodesCache.length) {
+            listEl.innerHTML = '<div class="empty-state"><i class="fa-solid fa-gift"></i><p>এখনো কোনো রিডিম কোড তৈরি করা হয়নি। উপরে ফর্ম পূরণ করে প্রথম গিভওয়ে কোড তৈরি করুন!</p></div>';
+            return;
+        }
+        const statusMeta = {
+            active: { label: '🟢 সক্রিয়', cls: 'active' },
+            paused: { label: '⏸️ বন্ধ', cls: 'paused' },
+            expired: { label: '⌛ মেয়াদ শেষ', cls: 'expired' },
+            exhausted: { label: '✅ লিমিট পূর্ণ', cls: 'exhausted' },
+        };
+        listEl.innerHTML = giveawayCodesCache.map(item => {
+            const sm = statusMeta[item.status] || statusMeta.active;
+            const pct = item.max_uses > 0 ? Math.min(100, Math.round((item.used_count / item.max_uses) * 100)) : 0;
+            const lifeTag = item.life_ttl_seconds > 0
+                ? `<span class="gw-tag pack"><i class="fa-solid fa-bolt"></i> লাইফ প্যাক: ${esc(formatDurationBn(item.life_ttl_seconds))}</span>`
+                : `<span class="gw-tag"><i class="fa-solid fa-infinity"></i> স্থায়ী লাইফ</span>`;
+            const codeExpTag = item.code_expires_at_ms
+                ? `<span class="gw-tag"><i class="fa-regular fa-clock"></i> কোডের মেয়াদ: ${esc(formatBdDateTime(item.code_expires_at_ms))}</span>`
+                : `<span class="gw-tag"><i class="fa-regular fa-clock"></i> কোড: মেয়াদহীন</span>`;
+            const noteTag = item.note ? `<span class="gw-tag"><i class="fa-solid fa-tag"></i> ${esc(item.note)}</span>` : '';
+            return `
+                <div class="gw-item">
+                    <div class="gw-item-top">
+                        <span class="gw-code-pill"><i class="fa-solid fa-ticket"></i> ${esc(item.code)}</span>
+                        <span class="gw-status ${sm.cls}">${sm.label}</span>
+                    </div>
+                    <div class="gw-meta">
+                        <span class="gw-tag" style="color:#ff6b93;"><i class="fa-solid fa-heart"></i> ${fmtNum(item.lives)} লাইফ / ইউজার</span>
+                        ${lifeTag}
+                        ${codeExpTag}
+                        ${noteTag}
+                    </div>
+                    <div class="gw-prog-wrap">
+                        <div class="gw-prog-head">
+                            <span>রিডিম অগ্রগতি</span>
+                            <span>${fmtNum(item.used_count)} / ${fmtNum(item.max_uses)} জন (${pct}%)</span>
+                        </div>
+                        <div class="gw-prog-bar"><div class="gw-prog-fill" style="width:${pct}%"></div></div>
+                    </div>
+                    <div class="gw-actions">
+                        <button type="button" class="btn btn-ghost btn-sm" onclick="copyGiveawayCode(${escJsAttr(item.code)})"><i class="fa-regular fa-copy"></i> কোড কপি</button>
+                        <button type="button" class="btn btn-primary btn-sm" onclick="copyGiveawayPost(${escJsAttr(item.code)})"><i class="fa-solid fa-bullhorn"></i> গিভওয়ে পোস্ট কপি</button>
+                        <button type="button" class="btn btn-ghost btn-sm" onclick="toggleGiveawayCode(${escJsAttr(item.code)})"><i class="fa-solid fa-${item.active ? 'pause' : 'play'}"></i> ${item.active ? 'বন্ধ করুন' : 'চালু করুন'}</button>
+                        <button type="button" class="btn btn-danger btn-sm" onclick="deleteGiveawayCode(${escJsAttr(item.code)})"><i class="fa-solid fa-trash"></i> ডিলিট</button>
+                    </div>
+                </div>`;
+        }).join('');
+    }
+
+    async function createGiveawayCode() {
+        const cfg = getRepostApiCfg();
+        if (!cfg.key) {
+            toggleGiveawayAuthBox(true);
+            return showToast("প্রথমে PANEL_SECRET Key সেভ করুন!", "error");
+        }
+        const code = (document.getElementById('gw-code')?.value || '').trim().toUpperCase();
+        const lives = parseInt(document.getElementById('gw-lives')?.value, 10) || 0;
+        const maxUses = parseInt(document.getElementById('gw-max-uses')?.value, 10) || 0;
+        const note = (document.getElementById('gw-note')?.value || '').trim();
+        const codeTtlMin = _readTtlMinutes('gw-code-ttl-preset', 'gw-code-ttl-custom');
+        const lifeTtlMin = _readTtlMinutes('gw-life-ttl-preset', 'gw-life-ttl-custom');
+
+        if (lives < 1) return showToast("প্রতি ইউজার কমপক্ষে ১টি লাইফ দিন!", "error");
+        if (maxUses < 1) return showToast("সর্বোচ্চ ইউজার সংখ্যা কমপক্ষে ১ জন দিন!", "error");
+        if (codeTtlMin < 0) return showToast("কাস্টম কোড মেয়াদ (ঘণ্টা) সঠিকভাবে লিখুন!", "error");
+        if (lifeTtlMin < 0) return showToast("কাস্টম লাইফ মেয়াদ (ঘণ্টা) সঠিকভাবে লিখুন!", "error");
+
+        const btn = document.getElementById('gw-create-btn');
+        const oldHtml = btn ? btn.innerHTML : '';
+        if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> তৈরি হচ্ছে...'; }
+        try {
+            const r = await fetch(cfg.url + '/api/redeem/create', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Admin-Key': cfg.key },
+                body: JSON.stringify({
+                    code,
+                    lives,
+                    max_uses: maxUses,
+                    code_ttl_minutes: codeTtlMin,
+                    life_ttl_minutes: lifeTtlMin,
+                    note
+                })
+            });
+            const res = await r.json().catch(() => ({}));
+            if (r.status === 401) { toggleGiveawayAuthBox(true); return showToast("API Key সঠিক নয়!", "error"); }
+            if (!r.ok || !res.ok) return showToast(res.error || "কোড তৈরি করা যায়নি!", "error");
+
+            if (document.getElementById('gw-code')) document.getElementById('gw-code').value = '';
+            if (document.getElementById('gw-note')) document.getElementById('gw-note').value = '';
+            showToast(`🎉 রিডিম কোড "${res.item.code}" তৈরি হয়েছে!`, "success");
+            loadGiveawayCodes();
+        } catch (e) {
+            showToast("সার্ভার সংযোগ ব্যর্থ: " + (e.message || e), "error");
+        } finally {
+            if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; }
+        }
+    }
+
+    async function toggleGiveawayCode(code) {
+        const cfg = getRepostApiCfg();
+        if (!cfg.key) return toggleGiveawayAuthBox(true);
+        try {
+            const r = await fetch(cfg.url + '/api/redeem/toggle/' + encodeURIComponent(code), {
+                method: 'POST',
+                headers: { 'X-Admin-Key': cfg.key }
+            });
+            const res = await r.json().catch(() => ({}));
+            if (!r.ok || !res.ok) return showToast(res.error || "আপডেট ব্যর্থ!", "error");
+            showToast(res.item.active ? `▶️ ${code} চালু করা হয়েছে!` : `⏸️ ${code} বন্ধ করা হয়েছে!`, "success");
+            loadGiveawayCodes();
+        } catch (e) {
+            showToast("সার্ভার ত্রুটি!", "error");
+        }
+    }
+
+    async function deleteGiveawayCode(code) {
+        if (!confirm(`⚠️ আপনি কি নিশ্চিতভাবে "${code}" রিডিম কোডটি ডিলিট করতে চান?`)) return;
+        const cfg = getRepostApiCfg();
+        if (!cfg.key) return toggleGiveawayAuthBox(true);
+        try {
+            const r = await fetch(cfg.url + '/api/redeem/delete/' + encodeURIComponent(code), {
+                method: 'DELETE',
+                headers: { 'X-Admin-Key': cfg.key }
+            });
+            const res = await r.json().catch(() => ({}));
+            if (!r.ok || !res.ok) return showToast(res.error || "ডিলিট ব্যর্থ!", "error");
+            showToast(`🗑️ "${code}" ডিলিট হয়েছে!`, "success");
+            loadGiveawayCodes();
+        } catch (e) {
+            showToast("সার্ভার ত্রুটি!", "error");
+        }
+    }
+
+    function _copyTextSafe(txt, okMsg) {
+        const fb = () => {
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = txt;
+                ta.style.cssText = 'position:fixed;opacity:0;';
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                ta.remove();
+                showToast(okMsg, "success");
+            } catch (e) { prompt("কপি করুন:", txt); }
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(txt).then(() => showToast(okMsg, "success")).catch(fb);
+        } else fb();
+    }
+
+    function copyGiveawayCode(code) {
+        _copyTextSafe(code, `📋 কোড "${code}" কপি হয়েছে!`);
+    }
+
+    function copyGiveawayPost(code) {
+        const item = giveawayCodesCache.find(x => x.code === code);
+        if (!item) return copyGiveawayCode(code);
+        const lines = [
+            `🎁 ফ্রি লাইফ গিভওয়ে! ❤️`,
+            ``,
+            `🎟️ রিডিম কোড: ${item.code}`,
+            `❤️ ফ্রি লাইফ: ${item.lives}টি (প্রতি ইউজার)`,
+            `👥 সর্বোচ্চ লিমিট: প্রথম ${item.max_uses} জন`,
+        ];
+        if (item.life_ttl_seconds > 0) {
+            lines.push(`⚡ লাইফের মেয়াদ: ${formatDurationBn(item.life_ttl_seconds)} (রিডিম করার পর থেকে)`);
+        } else {
+            lines.push(`♾️ লাইফের মেয়াদ: স্থায়ী (কোনো মেয়াদ নেই)`);
+        }
+        if (item.code_expires_at_ms) {
+            lines.push(`⏳ কোড রিডিমের শেষ সময়: ${formatBdDateTime(item.code_expires_at_ms)} (BDT)`);
+        }
+        lines.push(``);
+        lines.push(`👉 মিনি অ্যাপে ঢুকে উপরে 🎁 ❤️ বাটনে ক্লিক করে কোডটি রিডিম করুন এবং অ্যাড ছাড়াই সরাসরি ভিডিও দেখুন!`);
+        if (configuredTgAppUrl) lines.push(`🔗 ${configuredTgAppUrl}`);
+        _copyTextSafe(lines.join('\n'), "📢 গিভওয়ে পোস্ট কপি হয়েছে — এখন চ্যানেলে পেস্ট করুন!");
     }
 
     // মোডালের বাইরে ক্লিক বা ESC চাপলে বন্ধ হওয়া
