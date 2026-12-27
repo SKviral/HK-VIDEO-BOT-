@@ -297,6 +297,9 @@
         .feed.top-mode .top-rank-badge {
             display: inline-flex;
         }
+        .top-rank-badge:empty {
+            display: none !important;
+        }
         .top-rank-badge.rank-1 {
             background: linear-gradient(135deg, #f59e0b, #ea580c);
             border-color: rgba(255, 232, 163, 0.55);
@@ -1676,7 +1679,7 @@
     </div>
 
     <div class="search-wrap" id="search-area" style="display:none;">
-        <input type="text" id="searchInput" placeholder="ভিডিও খুঁজুন..." oninput="searchVideo()" onkeyup="searchVideo()">
+        <input type="text" id="searchInput" placeholder="ভিডিও খুঁজুন..." oninput="searchVideo()">
     </div>
 
     <div class="category-bar" id="category-container">
@@ -1907,8 +1910,8 @@
         return fetch(url, opts);
     }
 
-    async function apiGetJson(path, timeoutMs = 12000) {
-        const r = await fetchWithTimeout(WEB_API_BASE + path, { method: 'GET', cache: 'no-store' }, timeoutMs);
+    async function apiGetJson(path, timeoutMs = 12000, cacheMode = 'default') {
+        const r = await fetchWithTimeout(WEB_API_BASE + path, { method: 'GET', cache: cacheMode }, timeoutMs);
         if (!r.ok) throw new Error('API HTTP ' + r.status);
         return r.json();
     }
@@ -1949,16 +1952,29 @@
         return pairs;
     }
 
-    async function fetchFeedData(mode, limit, includeMeta, pinId) {
+    let fbFallbackAllPairs = null;
+    async function fetchFeedPage(viewSpec, offset, limit, includeMeta, pinId, forceFresh) {
+        const mode = (viewSpec && viewSpec.mode) || 'latest';
+        if (mode === 'ids' && (!viewSpec.ids || viewSpec.ids.length === 0)) {
+            return { ok: true, mode: 'ids', offset: 0, items: [], has_more: false };
+        }
+
         const qs = new URLSearchParams();
-        qs.set('mode', mode || 'latest');
+        qs.set('mode', mode);
+        qs.set('offset', String(offset || 0));
         qs.set('limit', String(limit || 30));
         qs.set('meta', includeMeta ? '1' : '0');
-        if (pinId && isValidFirebaseKey(pinId)) qs.set('v', pinId);
+        if (viewSpec && viewSpec.cat) qs.set('cat', viewSpec.cat);
+        if (viewSpec && viewSpec.q) qs.set('q', viewSpec.q);
+        if (mode === 'ids' && viewSpec.ids && viewSpec.ids.length) {
+            qs.set('ids', viewSpec.ids.slice(0, 100).join(','));
+        }
+        if ((offset || 0) === 0 && pinId && isValidFirebaseKey(pinId)) qs.set('v', pinId);
 
-        // ১ম ধাপ: সার্ভারের ক্যাশড + gzip API (0 WebSocket, সুপার ফাস্ট)
+        // ১ম ধাপ: সার্ভারের পেজিনেটেড + ETag + gzip API (প্রতি পেজ মাত্র ~২.৮ KB, 0 WebSocket)
         try {
-            const res = await apiGetJson('/api/web/feed?' + qs.toString(), mode === 'all' ? 18000 : 10000);
+            const cacheMode = forceFresh ? 'no-cache' : 'default';
+            const res = await apiGetJson('/api/web/feed?' + qs.toString(), 12000, cacheMode);
             if (res && res.ok && Array.isArray(res.items)) {
                 return res;
             }
@@ -1966,28 +1982,75 @@
             console.warn("Primary /api/web/feed failed, switching to Firebase REST fallback:", apiErr);
         }
 
-        // ২য় ধাপ (ফলব্যাক): সরাসরি Firebase HTTP REST API (এতেও 0 WebSocket — ১০০ কানেকশন লিমিটে আটকাবে না!)
-        const vidPath = (mode === 'all')
-            ? 'videos.json'
-            : `videos.json?orderBy=%22$key%22&limitToLast=${encodeURIComponent(String(limit || 30))}`;
-        const tasks = [fbRestJson(vidPath, {}, mode === 'all' ? 20000 : 12000)];
+        // ২য় ধাপ (ফলব্যাক): সরাসরি Firebase HTTP REST API (0 WebSocket — ১০০ কানেকশন লিমিটে আটকাবে না!)
+        const needFull = (mode !== 'latest') || (offset > 0) || (limit > 30);
+        const tasks = [];
+        if (needFull) {
+            if (fbFallbackAllPairs && !forceFresh) {
+                tasks.push(Promise.resolve(fbFallbackAllPairs));
+            } else {
+                tasks.push(fbRestJson('videos.json', {}, 20000).then(raw => {
+                    fbFallbackAllPairs = normalizeVideoPairsFromFb(raw);
+                    return fbFallbackAllPairs;
+                }));
+            }
+        } else {
+            tasks.push(
+                fbRestJson(`videos.json?orderBy=%22$key%22&limitToLast=${encodeURIComponent(String(limit || 30))}`, {}, 12000)
+                    .then(normalizeVideoPairsFromFb)
+            );
+        }
         if (includeMeta) {
             tasks.push(fbRestJson('settings.json', {}, 8000).catch(() => ({})));
             tasks.push(fbRestJson('categories.json', {}, 8000).catch(() => ([])));
         }
         const results = await Promise.all(tasks);
-        const items = normalizeVideoPairsFromFb(results[0]);
-        const out = {
-            ok: true,
-            mode: mode || 'latest',
-            items: items,
-            has_more: (mode !== 'all') && items.length >= (limit || 30),
-        };
+        const sourcePairs = results[0] || [];
+
+        let items = [];
+        let ranks = null;
+        let hasMore = false;
+        const q = String((viewSpec && viewSpec.q) || '').toLowerCase();
+        const cat = String((viewSpec && viewSpec.cat) || '');
+
+        if (mode === 'top') {
+            const ranked = sourcePairs.slice().sort(compareTopVideoPairs);
+            const matched = [];
+            ranked.forEach((pair, idx) => {
+                if (!q || String((pair[1] && pair[1].title) || '').toLowerCase().includes(q)) {
+                    matched.push({ pair, rank: idx + 1 });
+                }
+            });
+            const slice = matched.slice(offset, offset + limit);
+            items = slice.map(x => x.pair);
+            ranks = slice.map(x => x.rank);
+            hasMore = (offset + slice.length) < matched.length;
+        } else if (mode === 'cat' || mode === 'search') {
+            const matched = sourcePairs.filter(([, v]) => {
+                const vCat = String((v && v.category) || 'Others');
+                const okCat = (!cat || cat === 'All' || vCat === cat);
+                const okQ = (!q || String((v && v.title) || '').toLowerCase().includes(q));
+                return okCat && okQ;
+            });
+            items = matched.slice(offset, offset + limit);
+            hasMore = (offset + items.length) < matched.length;
+        } else if (mode === 'ids') {
+            const want = new Set(viewSpec.ids || []);
+            const matched = sourcePairs.filter(([id]) => want.has(id));
+            items = matched.slice(offset, offset + limit);
+            hasMore = (offset + items.length) < matched.length;
+        } else {
+            items = needFull ? sourcePairs.slice(offset, offset + limit) : sourcePairs.slice(0, limit);
+            hasMore = needFull ? ((offset + items.length) < sourcePairs.length) : (sourcePairs.length >= limit);
+        }
+
+        const out = { ok: true, mode, offset: offset || 0, items, has_more: hasMore };
+        if (ranks) out.ranks = ranks;
         if (includeMeta) {
             out.settings = (results[1] && typeof results[1] === 'object') ? results[1] : {};
             out.categories = results[2] || [];
         }
-        if (pinId && isValidFirebaseKey(pinId) && !items.some(p => p[0] === pinId)) {
+        if ((offset || 0) === 0 && pinId && isValidFirebaseKey(pinId) && !items.some(p => p[0] === pinId)) {
             try {
                 const pv = await fbRestJson(`videos/${encodeURIComponent(pinId)}.json`, {}, 8000);
                 if (pv && typeof pv === 'object') out.pinned = [pinId, pv];
@@ -2292,7 +2355,7 @@
     }
     function _startLivePresence() {
         _sendPresencePing();
-        setInterval(_sendPresencePing, 40000);
+        setInterval(_sendPresencePing, 75000);
         if (typeof document !== 'undefined' && document.addEventListener) {
             document.addEventListener('visibilitychange', () => {
                 if (document.visibilityState === 'visible') _sendPresencePing();
@@ -2320,6 +2383,17 @@
         const cached = videoDataCache[id];
         if (cached && typeof cached === 'object') {
             cached[field] = Math.max(0, (parseInt(cached[field], 10) || 0) + delta);
+        }
+        // অন্যান্য ক্যাশড ট্যাব ভিউতেও (viewCache) মান আপডেট রাখি
+        if (typeof viewCache !== 'undefined' && viewCache && typeof viewCache.forEach === 'function') {
+            viewCache.forEach(entry => {
+                if (!entry || !Array.isArray(entry.items)) return;
+                entry.items.forEach(([vid, vobj]) => {
+                    if (vid === id && vobj && vobj !== cached && typeof vobj === 'object') {
+                        vobj[field] = Math.max(0, (parseInt(vobj[field], 10) || 0) + delta);
+                    }
+                });
+            });
         }
         if (field === 'views') {
             const el = document.getElementById('views-' + id);
@@ -2630,23 +2704,22 @@
     let scrolledToTarget = false;
     let loadedCount = 0;
 
-    // ─── Newest-First Paginated Feed State ───
+    // ─── Bandwidth-Efficient Server-Paginated Feed State ───
     const FEED_PAGE = 30;
-    let feedLimit = FEED_PAGE;
-    let renderLimit = FEED_PAGE;
+    const VIEW_CACHE_TTL_MS = 60000;
+    const viewCache = new Map();       // viewKey -> { items, ranks, has_more, ts }
     let initialFeedLoaded = false;
-    let allVideosLoaded = false;
-    let hasMoreVideos = false;
     let hasMoreToRender = false;
     let loadingMoreFeed = false;
     let feedRequestSeq = 0;
-    let lastFeedItems = [];
+    let lastFeedItems = [];            // current view's loaded [id, v] pairs
+    let lastFeedRanks = null;          // parallel top ranks when in Top Video mode
+    let currentViewKey = 'latest';
     let currentCategory = 'All';
     let currentSearchQuery = '';
     let activeTab = 'home';
     let pendingFavoritesEmptyToast = false;
-    let topOrderSnapshot = null;
-    let topSortPending = false;
+    let searchDebounceTimer = null;
     let currentCommentsMap = {};
     const videoDataCache = {};
     let pinnedTargetData = null;
@@ -2908,32 +2981,38 @@
         return 0;
     }
 
-    function orderItemsForTopMode(renderItems) {
-        if (!topOrderSnapshot || topSortPending) {
-            const sorted = renderItems.slice().sort(compareTopVideoPairs);
-            topOrderSnapshot = sorted.map(pair => pair[0]);
-            if (!loadingMoreFeed) {
-                topSortPending = false;
-            }
-            return sorted;
-        }
-        const itemMap = new Map(renderItems);
-        const ordered = [];
-        const seen = new Set();
-        topOrderSnapshot.forEach(id => {
-            if (itemMap.has(id)) {
-                ordered.push([id, itemMap.get(id)]);
-                seen.add(id);
-            }
+    function getLikedVideoIds() {
+        const ids = new Set();
+        Object.keys(reactCache).forEach(id => {
+            if (reactCache[id] === 'like' && isValidFirebaseKey(id)) ids.add(id);
         });
-        const extras = renderItems.filter(([id]) => !seen.has(id)).sort(compareTopVideoPairs);
-        if (extras.length > 0) {
-            extras.forEach(pair => {
-                ordered.push(pair);
-                topOrderSnapshot.push(pair[0]);
-            });
+        try {
+            for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (k && k.startsWith('react_') && localStorage.getItem(k) === 'like') {
+                    const id = k.slice(6);
+                    if (isValidFirebaseKey(id)) ids.add(id);
+                }
+            }
+        } catch (e) {}
+        return Array.from(ids);
+    }
+
+    function buildCurrentViewSpec() {
+        if (activeTab === 'favorites') {
+            const ids = getLikedVideoIds();
+            return { mode: 'ids', ids, key: 'ids:' + ids.slice().sort().join(',') };
         }
-        return ordered;
+        if (currentCategory === TOP_CATEGORY_KEY) {
+            return { mode: 'top', q: currentSearchQuery, key: 'top:' + currentSearchQuery };
+        }
+        if (currentCategory !== 'All') {
+            return { mode: 'cat', cat: currentCategory, q: currentSearchQuery, key: 'cat:' + currentCategory + ':' + currentSearchQuery };
+        }
+        if (currentSearchQuery) {
+            return { mode: 'search', q: currentSearchQuery, key: 'search:' + currentSearchQuery };
+        }
+        return { mode: 'latest', key: 'latest' };
     }
 
     function updateCardRankBadge(cardEl, id, rank) {
@@ -2962,8 +3041,8 @@
         if (!banner) return;
         banner.style.display = topMode ? 'flex' : 'none';
         if (topMode && sub) {
-            sub.textContent = (loadingMoreFeed && !allVideosLoaded) || (loadingMoreFeed && topSortPending)
-                ? 'সব ভিডিও যাচাই করে টপ তালিকা সাজানো হচ্ছে...'
+            sub.textContent = (loadingMoreFeed && loadedCount === 0)
+                ? 'টপ ভিডিও তালিকা লোড হচ্ছে...'
                 : 'সবচেয়ে বেশি ভিউ ও লাইক অনুযায়ী সাজানো';
         }
     }
@@ -2975,10 +3054,10 @@
             btn.classList.add('spinning');
             setTimeout(() => btn.classList.remove('spinning'), 600);
         }
-        topOrderSnapshot = null;
-        topSortPending = true;
-        renderLimit = FEED_PAGE;
-        loadFeed('all', false).then(() => {
+        const spec = buildCurrentViewSpec();
+        viewCache.delete(spec.key);
+        fbFallbackAllPairs = null;
+        loadCurrentView({ reset: true, forceFresh: true }).then(() => {
             showToast("🔥 টপ ভিডিও তালিকা আপডেট হয়েছে!", "success");
         });
         try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, 0); }
@@ -2994,14 +3073,17 @@
         updateLoadMoreVisibility();
     }
 
-    function reconcileFeed(items) {
-        let baseItems = items.slice();
-        if (isDeepLinkVideo && targetVideoId && pinnedTargetData && !baseItems.some(pair => pair[0] === targetVideoId)) {
-            baseItems.unshift([targetVideoId, pinnedTargetData]);
+    function reconcileFeed(items, ranks) {
+        let renderItems = items.slice();
+        let renderRanks = Array.isArray(ranks) ? ranks.slice() : null;
+
+        if (activeTab === 'home' && currentCategory === 'All' && !currentSearchQuery &&
+            isDeepLinkVideo && targetVideoId && pinnedTargetData &&
+            !renderItems.some(pair => pair[0] === targetVideoId)) {
+            renderItems.unshift([targetVideoId, pinnedTargetData]);
         }
 
-        // সব লোডেড ভিডিওর মেটাডেটা ও ক্যাটাগরি বাটন আপডেট রাখি
-        baseItems.forEach(([id, v]) => {
+        renderItems.forEach(([id, v]) => {
             videoDataCache[id] = v;
             videoUrls[id] = v.url || '';
             const cat = String(v.category || 'Others');
@@ -3010,36 +3092,15 @@
         });
 
         const topMode = isTopVideoMode();
-        let orderedPairs = baseItems;
-        if (topMode && baseItems.length > 0) {
-            orderedPairs = orderItemsForTopMode(baseItems);
-        }
 
-        // ফিল্টার + র‍্যাংক সংরক্ষণ (সার্চ করলেও টপ র‍্যাংক ঠিক থাকবে)
-        const matchedEntries = [];
-        orderedPairs.forEach(([id, v], idx) => {
-            if (activeTab === 'favorites') {
-                if (getReact(id) !== 'like') return;
-            } else {
-                const cat = String(v.category || 'Others');
-                const matchCat = (currentCategory === 'All' || currentCategory === TOP_CATEGORY_KEY || cat === currentCategory);
-                if (!matchCat) return;
-                if (currentSearchQuery && !String(v.title || '').toLowerCase().includes(currentSearchQuery)) return;
-            }
-            matchedEntries.push({ id, v, rank: idx + 1 });
-        });
-
-        if (pendingFavoritesEmptyToast && initialFeedLoaded && !loadingMoreFeed && (!hasMoreVideos || allVideosLoaded)) {
+        if (pendingFavoritesEmptyToast && initialFeedLoaded && !loadingMoreFeed) {
             pendingFavoritesEmptyToast = false;
-            if (activeTab === 'favorites' && matchedEntries.length === 0) {
+            if (activeTab === 'favorites' && renderItems.length === 0) {
                 showToast("আপনার পছন্দের তালিকায় কোনো ভিডিও নেই!", "info");
             }
         }
 
-        const visibleEntries = matchedEntries.slice(0, renderLimit);
-        hasMoreToRender = (matchedEntries.length > visibleEntries.length) || (!allVideosLoaded && hasMoreVideos);
-
-        if (visibleEntries.length === 0) {
+        if (renderItems.length === 0) {
             Array.from(list.querySelectorAll('.card')).forEach(el => {
                 const oldId = el.getAttribute('data-id') || el.id.replace('card-', '');
                 cleanupCardElement(oldId, el);
@@ -3060,7 +3121,7 @@
         const emp = list.querySelector('.empty-state');
         if (emp) emp.remove();
 
-        const activeIds = new Set(visibleEntries.map(e => e.id));
+        const activeIds = new Set(renderItems.map(pair => pair[0]));
         Array.from(list.querySelectorAll('.card')).forEach(el => {
             const oldId = el.getAttribute('data-id') || el.id.replace('card-', '');
             if (!activeIds.has(oldId)) {
@@ -3068,10 +3129,7 @@
             }
         });
 
-        visibleEntries.forEach(({ id, v, rank }, idx) => {
-            videoDataCache[id] = v;
-            videoUrls[id] = v.url || '';
-
+        renderItems.forEach(([id, v], idx) => {
             let cardEl = document.getElementById('card-' + id);
             let isNewCard = false;
             const shouldEagerLoad = (idx < 4) || (isDeepLinkVideo && id === targetVideoId);
@@ -3089,7 +3147,8 @@
             cardEl.style.display = '';
 
             if (topMode) {
-                updateCardRankBadge(cardEl, id, rank);
+                const rankNum = (renderRanks && typeof renderRanks[idx] === 'number') ? renderRanks[idx] : (idx + 1);
+                updateCardRankBadge(cardEl, id, rankNum);
             }
 
             const currentAtIdx = list.children[idx];
@@ -3101,7 +3160,7 @@
             }
         });
 
-        loadedCount = visibleEntries.length;
+        loadedCount = renderItems.length;
         applyFeedVisibility();
 
         if (loadMoreObserver && loadMoreWrap && hasMoreToRender) {
@@ -3129,7 +3188,9 @@
             _sxPinnedSettled = true;
             if (v && typeof v === 'object') {
                 pinnedTargetData = v;
-                if (initialFeedLoaded) reconcileFeed(lastFeedItems);
+                if (initialFeedLoaded && currentCategory === 'All' && activeTab === 'home' && !currentSearchQuery) {
+                    reconcileFeed(lastFeedItems, lastFeedRanks);
+                }
             }
         }).catch(() => {
             _sxPinnedSettled = true;
@@ -3142,13 +3203,38 @@
     }
 
     let _initialRetryCount = 0;
-    function loadFeed(mode, includeMeta) {
-        const reqMode = (mode === 'all' || allVideosLoaded) ? 'all' : 'latest';
+    function loadCurrentView(opts = {}) {
+        const reset = opts.reset !== false;
+        const includeMeta = Boolean(opts.includeMeta);
+        const forceFresh = Boolean(opts.forceFresh);
+        const spec = buildCurrentViewSpec();
+        currentViewKey = spec.key;
+
+        // ০ms ইনস্ট্যান্ট ট্যাব সুইচ (৬০ সেকেন্ড মেমোরি ক্যাশ — সার্ভার ব্যান্ডউইথ ০ বাইট!)
+        if (reset && !forceFresh && !includeMeta) {
+            const cached = viewCache.get(spec.key);
+            if (cached && (Date.now() - cached.ts) < VIEW_CACHE_TTL_MS) {
+                feedRequestSeq++;
+                loadingMoreFeed = false;
+                resetLoadMoreButton();
+                lastFeedItems = cached.items.slice();
+                lastFeedRanks = cached.ranks ? cached.ranks.slice() : null;
+                hasMoreToRender = Boolean(cached.has_more);
+                reconcileFeed(lastFeedItems, lastFeedRanks);
+                return Promise.resolve();
+            }
+        }
+
+        const offset = reset ? 0 : lastFeedItems.length;
         const reqSeq = ++feedRequestSeq;
         loadingMoreFeed = true;
+        if (reset && loadedCount === 0 && initialFeedLoaded) {
+            list.innerHTML = '<div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i> ভিডিও লোড হচ্ছে...</div>';
+        }
         updateTopBanner();
 
-        return fetchFeedData(reqMode, feedLimit, Boolean(includeMeta), isDeepLinkVideo ? targetVideoId : '')
+        const pinArg = (reset && spec.mode === 'latest' && isDeepLinkVideo) ? targetVideoId : '';
+        return fetchFeedPage(spec, offset, FEED_PAGE, includeMeta, pinArg, forceFresh)
             .then(res => {
                 if (reqSeq !== feedRequestSeq) return;
                 initialFeedLoaded = true;
@@ -3166,27 +3252,47 @@
                     _sxPinnedSettled = true;
                 }
 
-                const items = Array.isArray(res.items) ? res.items : [];
-                if (reqMode === 'all') {
-                    allVideosLoaded = true;
-                    hasMoreVideos = false;
+                const pageItems = Array.isArray(res.items) ? res.items : [];
+                const pageRanks = Array.isArray(res.ranks) ? res.ranks : null;
+
+                if (reset) {
+                    lastFeedItems = pageItems;
+                    lastFeedRanks = pageRanks;
                 } else {
-                    hasMoreVideos = Boolean(res.has_more);
+                    const existingIds = new Set(lastFeedItems.map(p => p[0]));
+                    const mergedItems = lastFeedItems.slice();
+                    const mergedRanks = lastFeedRanks ? lastFeedRanks.slice() : (pageRanks ? [] : null);
+                    pageItems.forEach((pair, idx) => {
+                        if (!existingIds.has(pair[0])) {
+                            existingIds.add(pair[0]);
+                            mergedItems.push(pair);
+                            if (mergedRanks && pageRanks) mergedRanks.push(pageRanks[idx]);
+                        }
+                    });
+                    lastFeedItems = mergedItems;
+                    lastFeedRanks = mergedRanks;
                 }
-                lastFeedItems = items;
 
-                if (hasMoreVideos && (currentCategory !== 'All' || currentSearchQuery !== '' || activeTab === 'favorites')) {
-                    expandToFullFeed();
-                    return;
+                hasMoreToRender = Boolean(res.has_more) && (pageItems.length > 0 || reset);
+
+                viewCache.set(spec.key, {
+                    items: lastFeedItems.slice(),
+                    ranks: lastFeedRanks ? lastFeedRanks.slice() : null,
+                    has_more: hasMoreToRender,
+                    ts: Date.now()
+                });
+                if (viewCache.size > 16) {
+                    const oldestKey = viewCache.keys().next().value;
+                    if (oldestKey !== spec.key) viewCache.delete(oldestKey);
                 }
 
-                if (isDeepLinkVideo && targetVideoId && !pinnedTargetData && !items.some(pair => pair[0] === targetVideoId)) {
+                if (reset && spec.mode === 'latest' && isDeepLinkVideo && targetVideoId && !pinnedTargetData && !lastFeedItems.some(p => p[0] === targetVideoId)) {
                     ensurePinnedTargetFetch();
                 } else {
                     _sxPinnedSettled = true;
                 }
 
-                reconcileFeed(items);
+                reconcileFeed(lastFeedItems, lastFeedRanks);
             })
             .catch(err => {
                 if (reqSeq !== feedRequestSeq) return;
@@ -3196,7 +3302,7 @@
                 console.error("Videos load error:", err);
                 if (!initialFeedLoaded && _initialRetryCount < 1) {
                     _initialRetryCount++;
-                    setTimeout(() => loadFeed(reqMode, includeMeta), 2000);
+                    setTimeout(() => loadCurrentView({ reset, includeMeta, forceFresh }), 2000);
                     return;
                 }
                 initialFeedLoaded = true;
@@ -3208,6 +3314,8 @@
                         'ভিডিও লোড করা যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করুন।<br><br>' +
                         '<button type="button" class="btn-load-more" onclick="retryLoadFeed()"><i class="fa-solid fa-rotate-right"></i> আবার চেষ্টা করুন</button>' +
                         '</div>';
+                } else if (!reset) {
+                    showToast("আরও ভিডিও লোড করা যায়নি, আবার চেষ্টা করুন", "error");
                 }
             });
     }
@@ -3215,31 +3323,16 @@
     function retryLoadFeed() {
         _initialRetryCount = 0;
         initialFeedLoaded = false;
+        viewCache.clear();
         list.innerHTML = '<div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i> ভিডিও লোড হচ্ছে...</div>';
-        loadFeed(allVideosLoaded ? 'all' : 'latest', true);
+        loadCurrentView({ reset: true, includeMeta: true, forceFresh: true });
     }
 
     function loadMoreFeed() {
-        if (loadingMoreFeed) return;
-        renderLimit += FEED_PAGE;
-        if (allVideosLoaded) {
-            reconcileFeed(lastFeedItems);
-            return;
-        }
-        if (!hasMoreVideos) return;
+        if (loadingMoreFeed || !hasMoreToRender) return;
         const btn = document.getElementById('feed-load-more-btn');
         if (btn) btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> লোড হচ্ছে...';
-        feedLimit += FEED_PAGE;
-        loadFeed('all', false);
-    }
-
-    let fullFeedInFlight = false;
-    function expandToFullFeed() {
-        if (allVideosLoaded || fullFeedInFlight) return;
-        fullFeedInFlight = true;
-        loadFeed('all', false).finally(() => {
-            fullFeedInFlight = false;
-        });
+        loadCurrentView({ reset: false, includeMeta: false });
     }
 
     // ─── Full-Screen Launch Splash & Pre-Decode Readiness Controller ───
@@ -3396,8 +3489,8 @@
         requestAnimationFrame(tick);
     })();
 
-    // প্রথম লোডে এক রিকোয়েস্টেই সেটিংস, ক্যাটাগরি, লেটেস্ট ভিডিও ও ডিপ-লিংক ভিডিও লোড
-    loadFeed('latest', true);
+    // প্রথম লোডে এক রিকোয়েস্টেই সেটিংস, ক্যাটাগরি, লেটেস্ট ৩০ ভিডিও ও ডিপ-লিংক ভিডিও লোড
+    loadCurrentView({ reset: true, includeMeta: true });
 
     // Idle Timer
     function resetIdleTimer() {
@@ -3692,24 +3785,11 @@
 
     // ─── Bottom Navigation and Profile Modal Actions ───
     function showFavorites(el) {
-        const wasTopMode = isTopVideoMode();
         activeTab = 'favorites';
-        renderLimit = FEED_PAGE;
-        if (wasTopMode) {
-            topOrderSnapshot = null;
-            topSortPending = false;
-        }
         document.querySelectorAll('.bottom-nav .nav-item').forEach(item => item.classList.remove('active'));
         if (el) el.classList.add('active');
         pendingFavoritesEmptyToast = true;
-        if ((hasMoreVideos || !initialFeedLoaded) && !allVideosLoaded) {
-            expandToFullFeed();
-        }
-        if (initialFeedLoaded) {
-            reconcileFeed(lastFeedItems);
-        } else {
-            applyFeedVisibility();
-        }
+        loadCurrentView({ reset: true });
     }
 
     function showHome(el) {
@@ -3949,28 +4029,22 @@
     }
 
     function searchVideo() {
-        currentSearchQuery = document.getElementById('searchInput').value.toLowerCase().trim();
-        renderLimit = FEED_PAGE;
-        if (currentSearchQuery && (hasMoreVideos || !initialFeedLoaded) && !allVideosLoaded) {
-            expandToFullFeed();
-        }
-        if (initialFeedLoaded) reconcileFeed(lastFeedItems);
-        else applyFeedVisibility();
+        const nextQ = document.getElementById('searchInput').value.toLowerCase().trim();
+        if (nextQ === currentSearchQuery) return;
+        currentSearchQuery = nextQ;
+        if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = setTimeout(() => {
+            searchDebounceTimer = null;
+            loadCurrentView({ reset: true });
+        }, 280);
     }
 
     function filterCategory(cat, btnEl) {
+        const wasSameTop = isTopVideoMode() && (cat === TOP_CATEGORY_KEY);
         activeTab = 'home';
         pendingFavoritesEmptyToast = false;
         currentCategory = cat || 'All';
-        renderLimit = FEED_PAGE;
         const nowTopMode = isTopVideoMode();
-        if (nowTopMode) {
-            topOrderSnapshot = null;
-            topSortPending = true;
-        } else {
-            topOrderSnapshot = null;
-            topSortPending = false;
-        }
         document.querySelectorAll('.cat-btn').forEach(b => b.classList.remove('active'));
         if (btnEl) {
             btnEl.classList.add('active');
@@ -3978,14 +4052,11 @@
             const matchBtn = Array.from(document.querySelectorAll('.cat-btn')).find(b => b.getAttribute('data-cat') === currentCategory);
             if (matchBtn) matchBtn.classList.add('active');
         }
-        if (currentCategory !== 'All' && (hasMoreVideos || !initialFeedLoaded) && !allVideosLoaded) {
-            expandToFullFeed();
+        if (wasSameTop) {
+            const spec = buildCurrentViewSpec();
+            viewCache.delete(spec.key);
         }
-        if (initialFeedLoaded) {
-            reconcileFeed(lastFeedItems);
-        } else {
-            applyFeedVisibility();
-        }
+        loadCurrentView({ reset: true, forceFresh: wasSameTop });
         if (nowTopMode) {
             try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, 0); }
         }

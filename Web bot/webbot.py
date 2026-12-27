@@ -4,6 +4,7 @@ import gzip
 import json
 import html
 import time
+import hashlib
 import threading
 import requests
 import telebot
@@ -68,12 +69,78 @@ _CACHE_LOCKS = {k: threading.Lock() for k in _CACHE_TTL}
 _CACHE_MUT_LOCK = threading.Lock()
 _LAST_INVALIDATE_TS = 0.0
 
-_LIVE_TTL_SEC = 95.0
+_LIVE_TTL_SEC = 160.0
 _LIVE_LOCK = threading.Lock()
 _LIVE_SESSIONS = {}          # sid -> last_seen_monotonic
 _LIVE_LAST_SYNC_TS = 0.0
 _LIVE_PEAK_BY_DAY = {}       # 'YYYY-MM-DD' -> int
 _SEEN_VISITORS_BY_DAY = {}   # 'YYYY-MM-DD' -> set(visitor_key)
+
+_HTML_CACHE_LOCK = threading.Lock()
+_HTML_CACHE = {}             # abs_path -> {mtime_ns, size, raw, gz, etag}
+
+
+def _etag_matches(etag):
+    inm = (request.headers.get('If-None-Match') or '').strip()
+    if not inm:
+        return False
+    if inm == '*':
+        return True
+    clean_target = etag[2:] if etag.startswith('W/') else etag
+    for part in inm.split(','):
+        tok = part.strip()
+        if tok.startswith('W/'):
+            tok = tok[2:]
+        if tok == clean_target:
+            return True
+    return False
+
+
+def _serve_html_candidates(candidates, not_found_msg, max_age=300):
+    target_path = None
+    for p in candidates:
+        if os.path.exists(p):
+            target_path = os.path.abspath(p)
+            break
+    if not target_path:
+        return not_found_msg, 404
+
+    st = os.stat(target_path)
+    with _HTML_CACHE_LOCK:
+        entry = _HTML_CACHE.get(target_path)
+        if not entry or entry['mtime_ns'] != st.st_mtime_ns or entry['size'] != st.st_size:
+            with open(target_path, 'rb') as f:
+                raw = f.read()
+            etag = '"' + hashlib.sha256(raw).hexdigest()[:16] + '"'
+            gz = gzip.compress(raw, compresslevel=9)
+            entry = {
+                'mtime_ns': st.st_mtime_ns,
+                'size': st.st_size,
+                'raw': raw,
+                'gz': gz,
+                'etag': etag,
+            }
+            _HTML_CACHE[target_path] = entry
+
+    cache_ctrl = f'public, max-age={max_age}, must-revalidate'
+    if _etag_matches(entry['etag']):
+        return Response(b'', status=304, headers={
+            'ETag': entry['etag'],
+            'Cache-Control': cache_ctrl,
+            'Vary': 'Accept-Encoding',
+        })
+
+    ae = request.headers.get('Accept-Encoding', '')
+    headers = {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': cache_ctrl,
+        'ETag': entry['etag'],
+        'Vary': 'Accept-Encoding',
+    }
+    if 'gzip' in ae.lower():
+        headers['Content-Encoding'] = 'gzip'
+        return Response(entry['gz'], status=200, headers=headers)
+    return Response(entry['raw'], status=200, headers=headers)
 
 
 def _http_session():
@@ -93,7 +160,7 @@ def _bd_parts():
     return bd_now.strftime("%Y-%m-%d"), bd_now.strftime("%H")
 
 
-def _send_compressed(body_bytes, content_type, status=200, cache_control='no-store'):
+def _send_compressed(body_bytes, content_type, status=200, cache_control='no-store', use_etag=False):
     headers = {
         'Content-Type': content_type,
         'Cache-Control': cache_control,
@@ -101,17 +168,73 @@ def _send_compressed(body_bytes, content_type, status=200, cache_control='no-sto
     if cache_control.startswith('no-store'):
         headers['Pragma'] = 'no-cache'
         headers['Expires'] = '0'
+    if use_etag and status == 200:
+        etag = '"' + hashlib.sha1(body_bytes).hexdigest()[:16] + '"'
+        headers['ETag'] = etag
+        headers['Vary'] = 'Accept-Encoding'
+        if _etag_matches(etag):
+            return Response(b'', status=304, headers={
+                'ETag': etag,
+                'Cache-Control': cache_control,
+                'Vary': 'Accept-Encoding',
+            })
     ae = request.headers.get('Accept-Encoding', '')
-    if 'gzip' in ae.lower() and len(body_bytes) > 1024:
-        body_bytes = gzip.compress(body_bytes, compresslevel=5)
+    if 'gzip' in ae.lower() and len(body_bytes) > 512:
+        body_bytes = gzip.compress(body_bytes, compresslevel=6)
         headers['Content-Encoding'] = 'gzip'
         headers['Vary'] = 'Accept-Encoding'
     return Response(body_bytes, status=status, headers=headers)
 
 
-def _json_response(payload, status=200, cache_control='no-store'):
+def _json_response(payload, status=200, cache_control='no-store', use_etag=False):
     raw = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-    return _send_compressed(raw, 'application/json; charset=utf-8', status=status, cache_control=cache_control)
+    return _send_compressed(raw, 'application/json; charset=utf-8', status=status, cache_control=cache_control, use_etag=use_etag)
+
+
+def _wire_video(v):
+    """ক্লায়েন্টে পাঠানোর জন্য স্লিম ভিডিও অবজেক্ট (অপ্রয়োজনীয় ও শূন্য ফিল্ড বাদ দিয়ে ব্যান্ডউইথ বাঁচায়)"""
+    if not isinstance(v, dict):
+        return {}
+    out = {
+        "title": v.get("title") or "Untitled",
+        "category": v.get("category") or "Others",
+        "thumb": v.get("thumb") or "",
+        "url": v.get("url") or "",
+    }
+    views = _safe_int(v.get("views", 0))
+    likes = _safe_int(v.get("likes", 0))
+    c_count = _safe_int(v.get("commentCount", 0))
+    if views > 0:
+        out["views"] = views
+    if likes > 0:
+        out["likes"] = likes
+    if c_count > 0:
+        out["commentCount"] = c_count
+    fc_url = str(v.get("fullCollectionUrl") or "").strip()
+    watch_ads = v.get("watchAds")
+    if watch_ads not in (None, ""):
+        out["watchAds"] = watch_ads
+    if fc_url:
+        out["fullCollectionUrl"] = fc_url
+        fc_ads = v.get("fullCollectionAds")
+        if fc_ads not in (None, ""):
+            out["fullCollectionAds"] = fc_ads
+    elif watch_ads in (None, "") and v.get("fullCollectionAds") not in (None, ""):
+        out["fullCollectionAds"] = v.get("fullCollectionAds")
+    for opt in ("thumb2", "thumb3", "uploaderName"):
+        val = v.get(opt)
+        if val not in (None, ""):
+            out[opt] = val
+    return out
+
+
+def _top_sort_key(pair):
+    v = pair[1] if isinstance(pair[1], dict) else {}
+    views = max(0, _safe_int(v.get("views", 0)))
+    likes = max(0, _safe_int(v.get("likes", 0)))
+    score = views + (likes * 3)
+    ts = _safe_int(v.get("timestamp", 0))
+    return (-score, -views, -likes, -ts)
 
 
 def _compact_video(v):
@@ -414,7 +537,7 @@ def _bg_record_unlock(video_id, tg_user_id, unlock_ts, day_key):
 @webbot_bp.route('/')
 @webbot_bp.route('/index.html')
 def index():
-    """ভিডিও পোর্টাল ওয়েব পেজ সার্ভ করে"""
+    """ভিডিও পোর্টাল ওয়েব পেজ সার্ভ করে (ETag + 304 + pre-compressed gzip9)"""
     candidates = [
         os.path.join(_BASE_DIR, 'video.html'),
         'Web bot/video.html',
@@ -422,21 +545,12 @@ def index():
         'video.html',
         '../video.html',
     ]
-    for p in candidates:
-        if os.path.exists(p):
-            with open(p, 'rb') as f:
-                return _send_compressed(
-                    f.read(),
-                    'text/html; charset=utf-8',
-                    status=200,
-                    cache_control='no-store, no-cache, must-revalidate, post-check=0, pre-check=0, max-age=0',
-                )
-    return '<h2>video.html ফাইলটি পাওয়া যায়নি।</h2>', 404
+    return _serve_html_candidates(candidates, '<h2>video.html ফাইলটি পাওয়া যায়নি।</h2>', max_age=300)
 
 @webbot_bp.route('/admin')
 @webbot_bp.route('/admin.html')
 def admin():
-    """ভিডিও পোর্টাল এডমিন পেজ সার্ভ করে"""
+    """ভিডিও পোর্টাল এডমিন পেজ সার্ভ করে (ETag + 304 + pre-compressed gzip9)"""
     candidates = [
         os.path.join(_BASE_DIR, 'video_admin.html'),
         'Web bot/video_admin.html',
@@ -444,20 +558,11 @@ def admin():
         'video_admin.html',
         '../video_admin.html',
     ]
-    for p in candidates:
-        if os.path.exists(p):
-            with open(p, 'rb') as f:
-                return _send_compressed(
-                    f.read(),
-                    'text/html; charset=utf-8',
-                    status=200,
-                    cache_control='no-store, no-cache, must-revalidate, post-check=0, pre-check=0, max-age=0',
-                )
-    return '<h2>video_admin.html ফাইলটি পাওয়া যায়নি।</h2>', 404
+    return _serve_html_candidates(candidates, '<h2>video_admin.html ফাইলটি পাওয়া যায়নি।</h2>', max_age=60)
 
 
 # ══════════════════════════════════════════════════
-#  Mini App REST API (Zero WebSocket — Unlimited Concurrent Users)
+#  Mini App REST API (Zero WebSocket — Low Bandwidth — Unlimited Users)
 # ══════════════════════════════════════════════════
 
 @webbot_bp.route('/api/web/feed', methods=['GET'])
@@ -465,34 +570,107 @@ def api_web_feed():
     mode = (request.args.get('mode') or 'latest').strip().lower()
     include_meta = (request.args.get('meta') or '1').strip() != '0'
     pin_id = (request.args.get('v') or '').strip()
+    cat_filter = (request.args.get('cat') or '').strip()
+    q_filter = (request.args.get('q') or '').strip().lower()
+    ids_raw = (request.args.get('ids') or '').strip()
+    try:
+        offset = max(0, int(request.args.get('offset') or 0))
+    except (ValueError, TypeError):
+        offset = 0
     try:
         limit = int(request.args.get('limit') or 30)
     except (ValueError, TypeError):
         limit = 30
-    limit = max(1, min(limit, 5000))
+    limit = max(1, min(limit, 200 if mode != 'all' else 5000))
 
     try:
-        if mode == 'all' or limit > 30:
+        ranks = None
+        total = None
+
+        if mode == 'top':
             all_pairs = _get_all_videos_cached()
-            if mode == 'all':
-                items = all_pairs
+            ranked_all = sorted(all_pairs, key=_top_sort_key)
+            if q_filter:
+                matched = [
+                    (pair[0], pair[1], idx + 1)
+                    for idx, pair in enumerate(ranked_all)
+                    if q_filter in str(pair[1].get("title") or "").lower()
+                ]
+            else:
+                matched = [(pair[0], pair[1], idx + 1) for idx, pair in enumerate(ranked_all)]
+            total = len(matched)
+            page = matched[offset : offset + limit]
+            items = [(vid, _wire_video(v)) for vid, v, _ in page]
+            ranks = [r for _, _, r in page]
+            has_more = (offset + len(page)) < total
+
+        elif mode == 'cat':
+            all_pairs = _get_all_videos_cached()
+            matched = [
+                p for p in all_pairs
+                if (not cat_filter or cat_filter == 'All' or str(p[1].get("category") or "Others") == cat_filter)
+                and (not q_filter or q_filter in str(p[1].get("title") or "").lower())
+            ]
+            total = len(matched)
+            page = matched[offset : offset + limit]
+            items = [(vid, _wire_video(v)) for vid, v in page]
+            has_more = (offset + len(page)) < total
+
+        elif mode == 'search':
+            all_pairs = _get_all_videos_cached()
+            matched = [
+                p for p in all_pairs
+                if (not cat_filter or cat_filter == 'All' or str(p[1].get("category") or "Others") == cat_filter)
+                and (not q_filter or q_filter in str(p[1].get("title") or "").lower())
+            ]
+            total = len(matched)
+            page = matched[offset : offset + limit]
+            items = [(vid, _wire_video(v)) for vid, v in page]
+            has_more = (offset + len(page)) < total
+
+        elif mode == 'ids':
+            req_ids = [s.strip() for s in ids_raw.split(',') if s.strip() and _VIDEO_KEY_RE.match(s.strip())][:100]
+            if not req_ids:
+                items = []
+                total = 0
                 has_more = False
             else:
-                items = all_pairs[:limit]
-                has_more = len(all_pairs) > limit
+                want = set(req_ids)
+                all_pairs = _get_all_videos_cached()
+                matched = [p for p in all_pairs if p[0] in want]
+                total = len(matched)
+                page = matched[offset : offset + limit]
+                items = [(vid, _wire_video(v)) for vid, v in page]
+                has_more = (offset + len(page)) < total
+
+        elif mode == 'all':
+            all_pairs = _get_all_videos_cached()
+            items = [(vid, _wire_video(v)) for vid, v in all_pairs]
             total = len(all_pairs)
-        else:
-            latest_pairs = _get_latest_videos_cached()
-            items = latest_pairs[:limit]
-            has_more = len(latest_pairs) >= limit
-            total = None
+            has_more = False
+
+        else:  # 'latest'
+            if offset == 0 and limit <= 30:
+                latest_pairs = _get_latest_videos_cached()
+                page = latest_pairs[:limit]
+                items = [(vid, _wire_video(v)) for vid, v in page]
+                has_more = len(latest_pairs) >= limit
+            else:
+                all_pairs = _get_all_videos_cached()
+                total = len(all_pairs)
+                page = all_pairs[offset : offset + limit]
+                items = [(vid, _wire_video(v)) for vid, v in page]
+                has_more = (offset + len(page)) < total
 
         payload = {
             "ok": True,
             "mode": mode,
+            "offset": offset,
             "items": items,
             "has_more": has_more,
         }
+        if ranks is not None:
+            payload["ranks"] = ranks
         if total is not None:
             payload["total"] = total
 
@@ -506,7 +684,7 @@ def api_web_feed():
             except Exception:
                 payload["categories"] = []
 
-        if pin_id and _VIDEO_KEY_RE.match(pin_id) and not any(p[0] == pin_id for p in items):
+        if offset == 0 and pin_id and _VIDEO_KEY_RE.match(pin_id) and not any(p[0] == pin_id for p in items):
             pinned_vid = _find_cached_video(pin_id)
             if pinned_vid is None:
                 try:
@@ -516,9 +694,14 @@ def api_web_feed():
                 except Exception:
                     pinned_vid = None
             if pinned_vid is not None:
-                payload["pinned"] = [pin_id, pinned_vid]
+                payload["pinned"] = [pin_id, _wire_video(pinned_vid)]
 
-        return _json_response(payload, status=200)
+        return _json_response(
+            payload,
+            status=200,
+            cache_control='private, max-age=30, must-revalidate',
+            use_etag=True,
+        )
     except Exception as e:
         logger.error(f"/api/web/feed error: {e}")
         return _json_response({"ok": False, "error": "ডেটা লোড করা যায়নি"}, status=502)

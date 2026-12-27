@@ -6,14 +6,14 @@
 ╚══════════════════════════════════════════════════════════════╝
 """
 
-import os, io, re, time, json, uuid, shutil, tempfile, subprocess, threading, requests, telebot, logging, base64, hmac, hashlib, secrets
+import os, io, re, gzip, time, json, uuid, shutil, tempfile, subprocess, threading, requests, telebot, logging, base64, hmac, hashlib, secrets
 import html as _html
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton
 from pymongo import MongoClient, ReturnDocument
 from pymongo.errors import DuplicateKeyError
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, Response, request, jsonify
 from urllib.parse import quote, quote_plus, parse_qsl, urlsplit
 
 try:
@@ -6918,6 +6918,9 @@ def api_ref_use_life():
         logger.error(f"api_ref_use_life error: {type(e).__name__}")
         return jsonify({"error": "সার্ভার ত্রুটি"}), 500
 
+_PANEL_HTML_LOCK = threading.Lock()
+_PANEL_HTML_CACHE = {}
+
 @shortener_bp.route('/panel')
 @shortener_bp.route('/panel.html')
 @shortener_bp.route('/admin_panel')
@@ -6934,12 +6937,38 @@ def panel():
     for p in candidates:
         if os.path.exists(p):
             try:
-                with open(p, encoding='utf-8') as f:
-                    content = f.read()
-                    return content, 200, {
-                        'Content-Type': 'text/html; charset=utf-8',
-                        'Cache-Control': 'no-cache, no-store, must-revalidate'
-                    }
+                abs_p = os.path.abspath(p)
+                st = os.stat(abs_p)
+                with _PANEL_HTML_LOCK:
+                    entry = _PANEL_HTML_CACHE.get(abs_p)
+                    if not entry or entry['mtime_ns'] != st.st_mtime_ns or entry['size'] != st.st_size:
+                        with open(abs_p, 'rb') as f:
+                            raw = f.read()
+                        etag = '"' + hashlib.sha256(raw).hexdigest()[:16] + '"'
+                        entry = {
+                            'mtime_ns': st.st_mtime_ns,
+                            'size': st.st_size,
+                            'raw': raw,
+                            'gz': gzip.compress(raw, compresslevel=9),
+                            'etag': etag,
+                        }
+                        _PANEL_HTML_CACHE[abs_p] = entry
+
+                cache_ctrl = 'public, max-age=60, must-revalidate'
+                inm = (request.headers.get('If-None-Match') or '').strip()
+                if inm and (inm == '*' or any((tok.strip()[2:] if tok.strip().startswith('W/') else tok.strip()) == entry['etag'] for tok in inm.split(','))):
+                    return Response(b'', status=304, headers={'ETag': entry['etag'], 'Cache-Control': cache_ctrl, 'Vary': 'Accept-Encoding'})
+
+                headers = {
+                    'Content-Type': 'text/html; charset=utf-8',
+                    'Cache-Control': cache_ctrl,
+                    'ETag': entry['etag'],
+                    'Vary': 'Accept-Encoding',
+                }
+                if 'gzip' in (request.headers.get('Accept-Encoding') or '').lower():
+                    headers['Content-Encoding'] = 'gzip'
+                    return Response(entry['gz'], status=200, headers=headers)
+                return Response(entry['raw'], status=200, headers=headers)
             except Exception as e:
                 logger.error(f"Error reading admin_panel.html from {p}: {e}")
 
