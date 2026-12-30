@@ -727,6 +727,69 @@
         .gw-prog-fill { height: 100%; background: linear-gradient(90deg, var(--primary), var(--violet)); border-radius: 99px; transition: width 0.3s ease; }
         .gw-actions { display: flex; flex-wrap: wrap; gap: 7px; }
         .gw-actions .btn { flex: none; padding: 7px 12px; font-size: 12px; }
+
+        /* ===== Giveaway Analytics ===== */
+        .gw-funnel-bar {
+            height: 11px; border-radius: 99px; overflow: hidden;
+            background: rgba(255,255,255,0.06); display: flex; margin: 10px 0 12px;
+        }
+        .gw-funnel-seg { height: 100%; transition: width 0.35s ease; }
+        .gw-funnel-seg.used { background: linear-gradient(90deg, #1fd9a8, #10b981); }
+        .gw-funnel-seg.active { background: linear-gradient(90deg, #4ea1ff, #6366f1); }
+        .gw-funnel-seg.expired { background: linear-gradient(90deg, #fbbf24, #ff5a7a); }
+        .gw-funnel-legend {
+            display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+        }
+        @media (max-width: 680px) { .gw-funnel-legend { grid-template-columns: repeat(2, 1fr); } }
+        .gw-leg-box {
+            background: rgba(255,255,255,0.028); border: 1px solid var(--border);
+            border-radius: 11px; padding: 9px 11px;
+        }
+        .gw-leg-box span { display: block; font-size: 11px; color: var(--text-muted); margin-bottom: 3px; }
+        .gw-leg-box strong { font-family: var(--font-mono); font-size: 15px; font-weight: 800; color: #fff; }
+        .gw-chart-wrap {
+            display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px;
+            align-items: end; height: 150px; padding-top: 22px; margin-top: 6px;
+        }
+        .gw-day-col { display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: flex-end; gap: 6px; }
+        .gw-bars-pair { display: flex; align-items: flex-end; gap: 4px; height: 102px; width: 100%; justify-content: center; }
+        .gw-bar {
+            width: 14px; min-height: 4px; border-radius: 5px 5px 2px 2px;
+            position: relative; transition: height 0.3s ease;
+        }
+        .gw-bar.claims { background: linear-gradient(180deg, #fb3a68, #8b5cf6); }
+        .gw-bar.watches { background: linear-gradient(180deg, #1fd9a8, #0ea5e9); }
+        .gw-bar-val {
+            position: absolute; top: -16px; left: 50%; transform: translateX(-50%);
+            font-size: 9.5px; font-family: var(--font-mono); color: var(--text-muted); white-space: nowrap;
+        }
+        .gw-day-lbl { font-size: 10.5px; color: var(--text-muted); font-family: var(--font-mono); }
+        .gw-chart-legend { display: flex; gap: 14px; font-size: 11.5px; color: var(--text-muted); margin-top: 10px; flex-wrap: wrap; }
+        .gw-dot { width: 9px; height: 9px; border-radius: 3px; display: inline-block; margin-right: 5px; vertical-align: middle; }
+        .gw-act-tabs { display: flex; gap: 6px; }
+        .gw-act-tab {
+            background: rgba(255,255,255,0.04); border: 1px solid var(--border);
+            color: var(--text-muted); border-radius: 9px; padding: 5px 11px;
+            font-size: 11.5px; font-weight: 700; cursor: pointer;
+        }
+        .gw-act-tab.active { background: var(--primary-dim); border-color: var(--primary); color: #fff; }
+        .gw-log-row {
+            display: flex; align-items: center; justify-content: space-between; gap: 10px;
+            padding: 9px 11px; border-radius: 11px;
+            background: rgba(255,255,255,0.025); border: 1px solid var(--border);
+            margin-bottom: 8px; font-size: 12px;
+        }
+        .gw-log-row:last-child { margin-bottom: 0; }
+        .gw-log-main { min-width: 0; flex: 1; }
+        .gw-log-title { font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .gw-log-sub { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+        .gw-log-right { text-align: right; flex-shrink: 0; font-family: var(--font-mono); font-size: 11.5px; font-weight: 700; color: var(--success); }
+        .gw-code-analytics {
+            display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 10px;
+            border-radius: 10px; background: rgba(31, 217, 168, 0.06);
+            border: 1px solid rgba(31, 217, 168, 0.18);
+            margin-bottom: 11px; font-size: 11.5px; color: #d5f7ee;
+        }
     </style>
 </head>
 <body>
@@ -1419,6 +1482,51 @@
 
                 <button class="btn btn-success" onclick="saveSettings()" style="margin-top: 8px;"><i class="fa-solid fa-floppy-disk"></i> সেটিংস সেভ করুন</button>
             </div>
+
+            <!-- কাস্টম শেয়ারের লেখা -->
+            <div class="card">
+                <div class="card-header">
+                    <div class="title-group"><i class="fa-solid fa-share-nodes"></i><div><h3>শেয়ারের লেখা (Custom Share Text)</h3><p>ইউজাররা অ্যাপ, ভিডিও বা রেফার লিংক শেয়ার করলে যে লেখাটি সাথে যাবে (খালি রাখলে ডিফল্ট লেখা ব্যবহার হবে)</p></div></div>
+                </div>
+                <div class="input-group">
+                    <label>অ্যাপ শেয়ারের লেখা</label>
+                    <div class="input-wrapper"><i class="fa-solid fa-mobile-screen-button"></i><input type="text" id="shareAppText" placeholder="🎬 সেরা সব ভিডিও দেখুন আমাদের মিনি অ্যাপে! 👇"></div>
+                </div>
+                <div class="input-group">
+                    <label>ভিডিও শেয়ারের লেখা</label>
+                    <div class="input-wrapper"><i class="fa-solid fa-film"></i><input type="text" id="shareVideoText" placeholder="👉 ভিডিওটি দেখতে নিচের লিংকে ক্লিক করুন 👇"></div>
+                </div>
+                <div class="input-group">
+                    <label>রেফার শেয়ারের লেখা</label>
+                    <div class="input-wrapper"><i class="fa-solid fa-gift"></i><input type="text" id="shareRefText" placeholder="🎬 সেরা সব প্রিমিয়াম ভিডিও দেখুন আমাদের মিনি অ্যাপে! নিচের লিংকে ক্লিক করে ওপেন করুন 👇"></div>
+                </div>
+                <button type="button" class="btn btn-success" onclick="sxSaveShare()"><i class="fa-solid fa-floppy-disk"></i> লেখা সেভ করুন</button>
+            </div>
+
+            <!-- নোটিফিকেশন পাঠান -->
+            <div class="card">
+                <div class="card-header">
+                    <div class="title-group"><i class="fa-solid fa-bell"></i><div><h3>নোটিফিকেশন পাঠান</h3><p>মিনি অ্যাপের উপরের বেল আইকনে সব ইউজার এই নোটিফিকেশনগুলো দেখতে পাবে</p></div></div>
+                </div>
+                <div class="grid-2">
+                    <div class="input-group">
+                        <label>নোটিফিকেশনের শিরোনাম <span style="color:#fb3a68;">*</span></label>
+                        <div class="input-wrapper"><i class="fa-solid fa-heading"></i><input type="text" id="sxT" placeholder="যেমন: নতুন ভিডিও আপলোড হয়েছে!"></div>
+                    </div>
+                    <div class="input-group">
+                        <label>লিংক (ঐচ্ছিক)</label>
+                        <div class="input-wrapper"><i class="fa-solid fa-link"></i><input type="text" id="sxL" placeholder="https://t.me/yourchannel"></div>
+                    </div>
+                </div>
+                <div class="input-group">
+                    <label>নোটিফিকেশনের মেসেজ</label>
+                    <div class="input-wrapper"><i class="fa-solid fa-message"></i><input type="text" id="sxM" placeholder="বিস্তারিত বার্তা লিখুন..."></div>
+                </div>
+                <button type="button" class="btn btn-primary" onclick="sxSend()"><i class="fa-solid fa-paper-plane"></i> নোটিফিকেশন পাঠান</button>
+
+                <div class="section-label" style="margin-top:20px;"><i class="fa-solid fa-clock-rotate-left"></i> সর্বশেষ পাঠানো নোটিফিকেশন (শেষ ১০টি)</div>
+                <div id="sxSent" style="display:grid;gap:8px;"></div>
+            </div>
         </div>
     </div>
 
@@ -1456,24 +1564,113 @@
             <!-- Stats Row -->
             <div class="stats-grid">
                 <div class="stat-card">
-                    <div class="stat-icon icon-violet"><i class="fa-solid fa-ticket"></i></div>
-                    <p class="stat-label">মোট কোড</p>
-                    <div class="stat-value" id="gw-stat-total">0</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-icon icon-green"><i class="fa-solid fa-circle-check"></i></div>
-                    <p class="stat-label">সক্রিয় কোড</p>
-                    <div class="stat-value" id="gw-stat-active">0</div>
-                </div>
-                <div class="stat-card">
                     <div class="stat-icon icon-blue"><i class="fa-solid fa-users"></i></div>
-                    <p class="stat-label">মোট রিডিম</p>
+                    <p class="stat-label">মোট রিডিম (Claims)</p>
                     <div class="stat-value" id="gw-stat-claims">0</div>
+                    <p class="stat-sub">আজ: <strong id="gw-stat-claims-today">0</strong> · ৭ দিনে: <strong id="gw-stat-claims-7d">0</strong></p>
                 </div>
                 <div class="stat-card">
                     <div class="stat-icon icon-pink"><i class="fa-solid fa-heart"></i></div>
                     <p class="stat-label">মোট গিভওয়ে লাইফ</p>
                     <div class="stat-value" id="gw-stat-lives">0</div>
+                    <p class="stat-sub">কোড: <strong id="gw-stat-total">0</strong> (<span id="gw-stat-active">0</span> সক্রিয়)</p>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon icon-green"><i class="fa-solid fa-circle-play"></i></div>
+                    <p class="stat-label">লাইফ দিয়ে ভিডিও দেখা</p>
+                    <div class="stat-value" id="gw-stat-watches">0</div>
+                    <p class="stat-sub">আজ: <strong id="gw-stat-watches-today">0</strong> · প্যাক থেকে: <strong id="gw-stat-pack-used">0</strong></p>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-icon icon-amber"><i class="fa-solid fa-chart-pie"></i></div>
+                    <p class="stat-label">প্যাক ব্যবহারের হার</p>
+                    <div class="stat-value" id="gw-stat-usage-pct">0%</div>
+                    <p class="stat-sub">ইউনিক রিডিমার: <strong id="gw-stat-unique">0</strong> জন</p>
+                </div>
+            </div>
+
+            <!-- Giveaway Usage Analytics Funnel + 7-Day Trend -->
+            <div class="card">
+                <div class="card-header">
+                    <div class="title-group">
+                        <i class="fa-solid fa-chart-line"></i>
+                        <div>
+                            <h3>গিভওয়ে ও ডাটা-প্যাক লাইফ অ্যানালিটিক্স</h3>
+                            <p>ইউজাররা কতগুলো রিডিম করছে, কতগুলো ভিডিও দেখে খরচ করছে আর কতগুলো মেয়াদ শেষ হয়ে নষ্ট হচ্ছে</p>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="gw-funnel-bar" title="ব্যবহৃত / সক্রিয় বাকি / এক্সপায়ার্ড">
+                    <div class="gw-funnel-seg used" id="gw-bar-used" style="width:0%"></div>
+                    <div class="gw-funnel-seg active" id="gw-bar-active" style="width:0%"></div>
+                    <div class="gw-funnel-seg expired" id="gw-bar-expired" style="width:0%"></div>
+                </div>
+                <div class="gw-funnel-legend">
+                    <div class="gw-leg-box">
+                        <span>✅ ব্যবহৃত (প্যাক লাইফ)</span>
+                        <strong style="color:var(--success);" id="gw-leg-used">0</strong>
+                    </div>
+                    <div class="gw-leg-box">
+                        <span>🟢 এখনো বাকি (সক্রিয়)</span>
+                        <strong style="color:var(--info);" id="gw-leg-active">0</strong>
+                    </div>
+                    <div class="gw-leg-box">
+                        <span>⌛ এক্সপায়ার্ড (নষ্ট)</span>
+                        <strong style="color:var(--warning);" id="gw-leg-expired">0</strong>
+                    </div>
+                    <div class="gw-leg-box">
+                        <span>♾️ স্থায়ী গিভওয়ে লাইফ</span>
+                        <strong style="color:#c4b5fd;" id="gw-leg-perm">0</strong>
+                    </div>
+                </div>
+
+                <div style="margin-top:18px;border-top:1px solid var(--border);padding-top:14px;">
+                    <div style="font-size:12.5px;font-weight:700;color:#fff;margin-bottom:4px;"><i class="fa-solid fa-chart-column" style="color:var(--primary);margin-right:6px;"></i>গত ৭ দিনের রিডিম ও লাইফ ব্যবহার (BDT)</div>
+                    <div class="gw-chart-wrap" id="gw-7d-chart">
+                        <div style="grid-column:1/-1;text-align:center;color:var(--text-muted);font-size:12px;">ডেটা লোড হচ্ছে...</div>
+                    </div>
+                    <div class="gw-chart-legend">
+                        <span><i class="gw-dot" style="background:linear-gradient(180deg,#fb3a68,#8b5cf6);"></i>কোড রিডিম (জন)</span>
+                        <span><i class="gw-dot" style="background:linear-gradient(180deg,#1fd9a8,#0ea5e9);"></i>লাইফ দিয়ে ভিডিও দেখা</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Top Life-Watched Videos & Recent Activity -->
+            <div class="two-col" style="margin-bottom:18px;">
+                <div class="card" style="margin-bottom:0;">
+                    <div class="card-header">
+                        <div class="title-group">
+                            <i class="fa-solid fa-fire"></i>
+                            <div>
+                                <h3>লাইফ দিয়ে সবচেয়ে বেশি দেখা ভিডিও</h3>
+                                <p>গিভওয়ে ও ফ্রি লাইফ খরচ করে ইউজাররা যেসব ভিডিও বেশি দেখছে</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="gw-top-videos">
+                        <div class="empty-state" style="padding:26px 10px;"><i class="fa-solid fa-film"></i><p>ডেটা লোড হচ্ছে...</p></div>
+                    </div>
+                </div>
+
+                <div class="card" style="margin-bottom:0;">
+                    <div class="card-header">
+                        <div class="title-group">
+                            <i class="fa-solid fa-clock-rotate-left"></i>
+                            <div>
+                                <h3>সাম্প্রতিক অ্যাক্টিভিটি</h3>
+                                <p>কারা কোড রিডিম করছে ও লাইফ দিয়ে ভিডিও দেখছে</p>
+                            </div>
+                        </div>
+                        <div class="gw-act-tabs">
+                            <button type="button" class="gw-act-tab active" id="gw-act-btn-claims" onclick="switchGwActivityTab('claims')">🎟️ রিডিম</button>
+                            <button type="button" class="gw-act-tab" id="gw-act-btn-watches" onclick="switchGwActivityTab('watches')">🎬 ভিডিও</button>
+                        </div>
+                    </div>
+                    <div id="gw-recent-activity" style="max-height:330px;overflow-y:auto;">
+                        <div class="empty-state" style="padding:26px 10px;"><i class="fa-solid fa-clock"></i><p>ডেটা লোড হচ্ছে...</p></div>
+                    </div>
                 </div>
             </div>
 
@@ -1599,6 +1796,16 @@
     </div>
 
 </main>
+
+<!-- Giveaway Code Claimers Modal -->
+<div id="gwClaimsModal" class="modal" onclick="if(event.target===this)closeGwClaimsModal()">
+    <div class="modal-content" style="max-width:520px;">
+        <i class="fa-solid fa-xmark close-btn" role="button" tabindex="0" aria-label="বন্ধ করুন" onclick="closeGwClaimsModal()"></i>
+        <div class="modal-title"><i class="fa-solid fa-users"></i> রিডিমার তালিকা — <span id="gw-claims-modal-code" style="font-family:var(--font-mono);color:var(--primary);"></span></div>
+        <p id="gw-claims-modal-sub" style="font-size:12px;color:var(--text-muted);margin-bottom:14px;">লোড হচ্ছে...</p>
+        <div id="gw-claims-modal-list" style="max-height:58vh;overflow-y:auto;"></div>
+    </div>
+</div>
 
 <!-- Edit Video Modal -->
 <div id="editModal" class="modal">
@@ -2284,6 +2491,10 @@
             document.getElementById('set-repeat-adsgram-id').value = data.repeatAdsgramId || "";
             document.getElementById('set-dl-adsgram-id').value = data.dlAdsgramId || "";
             document.getElementById('set-repeat-ad-delay').value = data.repeatAdDelay || "";
+            ['shareAppText', 'shareVideoText', 'shareRefText'].forEach(k => {
+                const el = document.getElementById(k);
+                if (el) el.value = data[k] || "";
+            });
 
             configuredTgAppUrl = String(data.tgAppUrl || '').trim().replace(/\/+$/, '');
             const sName = data.siteName || "StreamX";
@@ -3111,8 +3322,206 @@
         }
     }
 
-    // ── ফ্রি লাইফ গিভওয়ে ও রিডিম কোড ম্যানেজার ──
+    // ── ফ্রি লাইফ গিভওয়ে ও রিডিম কোড ম্যানেজার + অ্যানালিটিক্স ──
     let giveawayCodesCache = [];
+    let giveawayAnalyticsData = null;
+    let gwActivityMode = 'claims';
+
+    function resolveVideoTitleById(vidId) {
+        if (!vidId) return 'Unknown Video';
+        if (Array.isArray(loadedVideosList)) {
+            const pair = loadedVideosList.find(p => p && p[0] === vidId);
+            if (pair && pair[1] && pair[1].title) return String(pair[1].title);
+        }
+        return 'ভিডিও #' + vidId;
+    }
+
+    function switchGwActivityTab(mode) {
+        gwActivityMode = mode === 'watches' ? 'watches' : 'claims';
+        const bC = document.getElementById('gw-act-btn-claims');
+        const bW = document.getElementById('gw-act-btn-watches');
+        if (bC) bC.classList.toggle('active', gwActivityMode === 'claims');
+        if (bW) bW.classList.toggle('active', gwActivityMode === 'watches');
+        renderGiveawayActivity();
+    }
+
+    function renderGiveawayActivity() {
+        const el = document.getElementById('gw-recent-activity');
+        if (!el) return;
+        const a = giveawayAnalyticsData;
+        if (!a) {
+            el.innerHTML = '<div class="empty-state" style="padding:26px 10px;"><i class="fa-solid fa-clock"></i><p>কোনো ডেটা নেই</p></div>';
+            return;
+        }
+        if (gwActivityMode === 'claims') {
+            const rows = Array.isArray(a.recent_claims) ? a.recent_claims : [];
+            if (!rows.length) {
+                el.innerHTML = '<div class="empty-state" style="padding:26px 10px;"><i class="fa-solid fa-ticket"></i><p>এখনো কোনো ইউজার কোড রিডিম করেনি</p></div>';
+                return;
+            }
+            el.innerHTML = rows.map(r => {
+                const who = r.user_name ? `${r.user_name} (${r.user_id})` : `User #${r.user_id}`;
+                const expTag = r.expires_at_ms ? `⚡ মেয়াদ: ${formatBdDateTime(r.expires_at_ms)}` : '♾️ স্থায়ী';
+                return `
+                    <div class="gw-log-row">
+                        <div class="gw-log-main">
+                            <div class="gw-log-title">👤 ${esc(who)}</div>
+                            <div class="gw-log-sub">🎟️ <b>${esc(r.code)}</b> · ${esc(expTag)} · ${esc(formatBdDateTime(r.claimed_at_ms))}</div>
+                        </div>
+                        <div class="gw-log-right">+${fmtNum(r.lives)} ❤️</div>
+                    </div>`;
+            }).join('');
+        } else {
+            const rows = Array.isArray(a.recent_watches) ? a.recent_watches : [];
+            if (!rows.length) {
+                el.innerHTML = '<div class="empty-state" style="padding:26px 10px;"><i class="fa-solid fa-circle-play"></i><p>এখনো লাইফ দিয়ে কোনো ভিডিও দেখা হয়নি</p></div>';
+                return;
+            }
+            el.innerHTML = rows.map(r => {
+                const who = r.user_name ? `${r.user_name} (${r.user_id})` : `User #${r.user_id}`;
+                const vTitle = resolveVideoTitleById(r.video_id);
+                const srcLabel = String(r.source || '').startsWith('pack:')
+                    ? `🎟️ প্যাক: ${r.source.slice(5)}`
+                    : '♾️ স্থায়ী লাইফ';
+                return `
+                    <div class="gw-log-row">
+                        <div class="gw-log-main">
+                            <div class="gw-log-title">🎬 ${esc(vTitle)}</div>
+                            <div class="gw-log-sub">👤 ${esc(who)} · ${esc(srcLabel)} · ${esc(formatBdDateTime(r.at_ms))}</div>
+                        </div>
+                        <div class="gw-log-right" style="color:#fbbf24;">-1 ❤️</div>
+                    </div>`;
+            }).join('');
+        }
+    }
+
+    function renderGiveawayAnalytics() {
+        const a = giveawayAnalyticsData;
+        if (!a || !a.summary) return;
+        const s = a.summary;
+
+        setText('gw-stat-total', fmtNum(s.total_codes || 0));
+        setText('gw-stat-active', fmtNum(s.active_codes || 0));
+        setText('gw-stat-claims', fmtNum(s.total_claims || 0));
+        setText('gw-stat-claims-today', fmtNum(s.today_claims || 0));
+        setText('gw-stat-claims-7d', fmtNum(s.last_7d_claims || 0));
+        setText('gw-stat-lives', fmtNum(s.total_lives_given || 0));
+        setText('gw-stat-watches', fmtNum(s.total_life_watches || 0));
+        setText('gw-stat-watches-today', fmtNum(s.today_life_watches || 0));
+        setText('gw-stat-pack-used', fmtNum(s.pack_lives_used || 0));
+        setText('gw-stat-usage-pct', `${s.pack_usage_pct || 0}%`);
+        setText('gw-stat-unique', fmtNum(s.unique_redeemers || 0));
+
+        setText('gw-leg-used', fmtNum(s.pack_lives_used || 0));
+        setText('gw-leg-active', fmtNum(s.pack_lives_active || 0));
+        setText('gw-leg-expired', fmtNum(s.pack_lives_expired || 0));
+        setText('gw-leg-perm', fmtNum(s.perm_lives_given || 0));
+
+        const timedTotal = Math.max(1, (s.pack_lives_used || 0) + (s.pack_lives_active || 0) + (s.pack_lives_expired || 0));
+        const hasTimed = ((s.pack_lives_used || 0) + (s.pack_lives_active || 0) + (s.pack_lives_expired || 0)) > 0;
+        const bUsed = document.getElementById('gw-bar-used');
+        const bAct = document.getElementById('gw-bar-active');
+        const bExp = document.getElementById('gw-bar-expired');
+        if (bUsed) bUsed.style.width = hasTimed ? `${Math.round(((s.pack_lives_used || 0) / timedTotal) * 100)}%` : '0%';
+        if (bAct) bAct.style.width = hasTimed ? `${Math.round(((s.pack_lives_active || 0) / timedTotal) * 100)}%` : '0%';
+        if (bExp) bExp.style.width = hasTimed ? `${Math.round(((s.pack_lives_expired || 0) / timedTotal) * 100)}%` : '0%';
+
+        // ৭ দিনের চার্ট
+        const chartEl = document.getElementById('gw-7d-chart');
+        if (chartEl && Array.isArray(a.daily_7d)) {
+            const maxVal = Math.max(1, ...a.daily_7d.map(d => Math.max(d.claims || 0, d.total_watches || 0)));
+            chartEl.innerHTML = a.daily_7d.map((d, idx) => {
+                const hC = d.claims > 0 ? Math.max(8, Math.round((d.claims / maxVal) * 96)) : 4;
+                const hW = d.total_watches > 0 ? Math.max(8, Math.round((d.total_watches / maxVal) * 96)) : 4;
+                const lbl = (idx === a.daily_7d.length - 1) ? 'আজ' : d.label;
+                return `
+                    <div class="gw-day-col" title="${esc(d.day)}: রিডিম ${d.claims} জন (${d.lives_given} লাইফ), ভিডিও দেখা ${d.total_watches} বার">
+                        <div class="gw-bars-pair">
+                            <div class="gw-bar claims" style="height:${hC}px;"><span class="gw-bar-val">${d.claims || ''}</span></div>
+                            <div class="gw-bar watches" style="height:${hW}px;"><span class="gw-bar-val">${d.total_watches || ''}</span></div>
+                        </div>
+                        <span class="gw-day-lbl">${esc(lbl)}</span>
+                    </div>`;
+            }).join('');
+        }
+
+        // টপ লাইফ ভিডিও
+        const topEl = document.getElementById('gw-top-videos');
+        if (topEl) {
+            const tv = Array.isArray(a.top_videos) ? a.top_videos : [];
+            if (!tv.length) {
+                topEl.innerHTML = '<div class="empty-state" style="padding:26px 10px;"><i class="fa-solid fa-film"></i><p>এখনো লাইফ দিয়ে কোনো ভিডিও দেখা হয়নি</p></div>';
+            } else {
+                topEl.innerHTML = tv.map((item, idx) => {
+                    const cls = idx === 0 ? 'top1' : (idx === 1 ? 'top2' : (idx === 2 ? 'top3' : ''));
+                    const vTitle = resolveVideoTitleById(item.video_id);
+                    return `
+                        <div class="rank-item">
+                            <div class="rank-num ${cls}">#${idx + 1}</div>
+                            <div style="flex:1;min-width:0;">
+                                <div style="font-size:13px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(vTitle)}</div>
+                                <div class="rank-sub">
+                                    <span>⚡ প্যাক: ${fmtNum(item.pack_watches)} বার</span>
+                                    <span>👥 ${fmtNum(item.unique_users)} জন</span>
+                                </div>
+                            </div>
+                            <div class="rank-views">${fmtNum(item.total_watches)} ❤️</div>
+                        </div>`;
+                }).join('');
+            }
+        }
+
+        renderGiveawayActivity();
+    }
+
+    async function openGwClaimsModal(code) {
+        const cfg = getRepostApiCfg();
+        if (!cfg.key) return toggleGiveawayAuthBox(true);
+        const modal = document.getElementById('gwClaimsModal');
+        const listEl = document.getElementById('gw-claims-modal-list');
+        setText('gw-claims-modal-code', code);
+        setText('gw-claims-modal-sub', 'রিডিমার তালিকা লোড হচ্ছে...');
+        if (listEl) listEl.innerHTML = '<div class="empty-state" style="padding:24px;"><i class="fa-solid fa-spinner fa-spin"></i></div>';
+        if (modal) modal.style.display = 'flex';
+        try {
+            const r = await fetch(cfg.url + '/api/redeem/claims/' + encodeURIComponent(code), {
+                headers: { 'X-Admin-Key': cfg.key }
+            });
+            const res = await r.json().catch(() => ({}));
+            if (!r.ok || !res.ok) throw new Error(res.error || 'লোড ব্যর্থ');
+            const rows = Array.isArray(res.claims) ? res.claims : [];
+            setText('gw-claims-modal-sub', `মোট ${fmtNum(rows.length)} জন ইউজার এই কোডটি রিডিম করেছে`);
+            if (!rows.length) {
+                if (listEl) listEl.innerHTML = '<div class="empty-state" style="padding:24px;"><i class="fa-solid fa-users"></i><p>এখনো কেউ এই কোডটি রিডিম করেনি</p></div>';
+                return;
+            }
+            if (listEl) {
+                listEl.innerHTML = rows.map(c => {
+                    const who = c.user_name ? `${c.user_name} (${c.user_id})` : `User #${c.user_id}`;
+                    const expBadge = c.expires_at_ms
+                        ? (c.is_expired ? '⌛ মেয়াদ শেষ' : `⚡ বাকি (${formatBdDateTime(c.expires_at_ms)} পর্যন্ত)`)
+                        : '♾️ স্থায়ী';
+                    const usedTxt = c.expires_at_ms ? ` · ব্যবহৃত: ${c.used_from_pack}/${c.lives}` : '';
+                    return `
+                        <div class="gw-log-row">
+                            <div class="gw-log-main">
+                                <div class="gw-log-title">👤 ${esc(who)}</div>
+                                <div class="gw-log-sub">🕒 ${esc(formatBdDateTime(c.claimed_at_ms))} · ${esc(expBadge)}${esc(usedTxt)}</div>
+                            </div>
+                            <div class="gw-log-right">+${fmtNum(c.lives)} ❤️</div>
+                        </div>`;
+                }).join('');
+            }
+        } catch (e) {
+            setText('gw-claims-modal-sub', 'ডেটা লোড করা যায়নি');
+            if (listEl) listEl.innerHTML = `<div class="empty-state" style="padding:20px;"><p>${esc(e.message || e)}</p></div>`;
+        }
+    }
+
+    function closeGwClaimsModal() {
+        const modal = document.getElementById('gwClaimsModal');
+        if (modal) modal.style.display = 'none';
+    }
 
     function toggleGiveawayAuthBox(forceShow) {
         const box = document.getElementById('gw-auth-box');
@@ -3199,14 +3608,17 @@
             listEl.innerHTML = '<div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i><p>লোড হচ্ছে...</p></div>';
         }
         try {
-            const r = await fetch(cfg.url + '/api/redeem/list', { headers: { 'X-Admin-Key': cfg.key } });
-            if (r.status === 401 || r.status === 503) {
+            const [rList, rAna] = await Promise.all([
+                fetch(cfg.url + '/api/redeem/list', { headers: { 'X-Admin-Key': cfg.key } }),
+                fetch(cfg.url + '/api/redeem/analytics', { headers: { 'X-Admin-Key': cfg.key } }).catch(() => null),
+            ]);
+            if (rList.status === 401 || rList.status === 503) {
                 toggleGiveawayAuthBox(true);
                 showToast("অ্যাডমিন API Key সঠিক নয় — সঠিক PANEL_SECRET দিন।", "error");
                 return;
             }
-            const res = await r.json().catch(() => ({}));
-            if (!r.ok || !res.ok) throw new Error(res.error || 'ডেটা লোড ব্যর্থ');
+            const res = await rList.json().catch(() => ({}));
+            if (!rList.ok || !res.ok) throw new Error(res.error || 'ডেটা লোড ব্যর্থ');
             toggleGiveawayAuthBox(false);
             giveawayCodesCache = Array.isArray(res.items) ? res.items : [];
             const st = res.stats || {};
@@ -3214,6 +3626,14 @@
             setText('gw-stat-active', fmtNum(st.active_codes || 0));
             setText('gw-stat-claims', fmtNum(st.total_claims || 0));
             setText('gw-stat-lives', fmtNum(st.total_lives_given || 0));
+
+            if (rAna && rAna.ok) {
+                const anaRes = await rAna.json().catch(() => null);
+                if (anaRes && anaRes.ok) {
+                    giveawayAnalyticsData = anaRes;
+                    renderGiveawayAnalytics();
+                }
+            }
             renderGiveawayList();
         } catch (e) {
             console.error('loadGiveawayCodes error:', e);
@@ -3244,6 +3664,14 @@
                 ? `<span class="gw-tag"><i class="fa-regular fa-clock"></i> কোডের মেয়াদ: ${esc(formatBdDateTime(item.code_expires_at_ms))}</span>`
                 : `<span class="gw-tag"><i class="fa-regular fa-clock"></i> কোড: মেয়াদহীন</span>`;
             const noteTag = item.note ? `<span class="gw-tag"><i class="fa-solid fa-tag"></i> ${esc(item.note)}</span>` : '';
+            const codeAna = (giveawayAnalyticsData && giveawayAnalyticsData.per_code && giveawayAnalyticsData.per_code[item.code]) || null;
+            const anaStrip = (codeAna && item.life_ttl_seconds > 0 && codeAna.timed_given > 0)
+                ? `<div class="gw-code-analytics">
+                        <span>🎬 ব্যবহৃত: <b>${fmtNum(codeAna.pack_used)}/${fmtNum(codeAna.timed_given)}</b> (${codeAna.usage_pct}%)</span>
+                        <span>· 🟢 বাকি: <b>${fmtNum(codeAna.pack_active)}</b></span>
+                        <span>· ⌛ এক্সপায়ার্ড: <b>${fmtNum(codeAna.pack_expired)}</b></span>
+                   </div>`
+                : '';
             return `
                 <div class="gw-item">
                     <div class="gw-item-top">
@@ -3256,6 +3684,7 @@
                         ${codeExpTag}
                         ${noteTag}
                     </div>
+                    ${anaStrip}
                     <div class="gw-prog-wrap">
                         <div class="gw-prog-head">
                             <span>রিডিম অগ্রগতি</span>
@@ -3264,6 +3693,7 @@
                         <div class="gw-prog-bar"><div class="gw-prog-fill" style="width:${pct}%"></div></div>
                     </div>
                     <div class="gw-actions">
+                        <button type="button" class="btn btn-ghost btn-sm" onclick="openGwClaimsModal(${escJsAttr(item.code)})"><i class="fa-solid fa-users"></i> রিডিমার (${fmtNum(item.used_count)})</button>
                         <button type="button" class="btn btn-ghost btn-sm" onclick="copyGiveawayCode(${escJsAttr(item.code)})"><i class="fa-regular fa-copy"></i> কোড কপি</button>
                         <button type="button" class="btn btn-primary btn-sm" onclick="copyGiveawayPost(${escJsAttr(item.code)})"><i class="fa-solid fa-bullhorn"></i> গিভওয়ে পোস্ট কপি</button>
                         <button type="button" class="btn btn-ghost btn-sm" onclick="toggleGiveawayCode(${escJsAttr(item.code)})"><i class="fa-solid fa-${item.active ? 'pause' : 'play'}"></i> ${item.active ? 'বন্ধ করুন' : 'চালু করুন'}</button>
@@ -3409,8 +3839,108 @@
             document.getElementById('editModal').style.display = 'none';
             closeCommentModal();
             closeRepostModal();
+            closeGwClaimsModal();
         }
     });
+
+    // ── কাস্টম শেয়ারের লেখা ও ইউজার নোটিফিকেশন ──
+    const _sxShareKeys = ['shareAppText', 'shareVideoText', 'shareRefText'];
+    function _sxVal(id) {
+        const el = document.getElementById(id);
+        return el ? el.value.trim() : '';
+    }
+    function sxSaveShare() {
+        const payload = {};
+        _sxShareKeys.forEach(k => { payload[k] = _sxVal(k); });
+        db.ref('settings').update(payload)
+            .then(() => {
+                invalidateWebFeedCache();
+                showToast("শেয়ারের লেখা সফলভাবে সেভ হয়েছে!", "success");
+            })
+            .catch(err => showToast("সেভ করা যায়নি: " + (err.message || err), "error"));
+    }
+    function sxSend() {
+        const title = _sxVal('sxT');
+        const msg = _sxVal('sxM');
+        const link = _sxVal('sxL');
+        if (!title) return showToast("নোটিফিকেশনের শিরোনাম দিন!", "error");
+        if (link && !/^https?:\/\//i.test(link)) {
+            return showToast("লিংক অবশ্যই https:// বা http:// দিয়ে শুরু হতে হবে!", "error");
+        }
+        db.ref('notifications').push({ title, msg, link, ts: Date.now() })
+            .then(() => {
+                ['sxT', 'sxM', 'sxL'].forEach(id => {
+                    const el = document.getElementById(id);
+                    if (el) el.value = '';
+                });
+                showToast("নোটিফিকেশন সফলভাবে পাঠানো হয়েছে!", "success");
+            })
+            .catch(err => showToast("পাঠানো যায়নি: " + (err.message || err), "error"));
+    }
+    db.ref('notifications').limitToLast(10).on('value', snap => {
+        const box = document.getElementById('sxSent');
+        if (!box) return;
+        box.textContent = '';
+        const rows = [];
+        snap.forEach(c => {
+            const v = c.val();
+            if (v && typeof v === 'object') rows.push({ ref: c.ref, val: v });
+        });
+        if (!rows.length) {
+            const p = document.createElement('p');
+            p.style.cssText = 'font-size:12.5px;color:var(--text-muted);text-align:center;padding:12px 0;';
+            p.textContent = 'এখনো কোনো নোটিফিকেশন পাঠানো হয়নি।';
+            box.appendChild(p);
+            return;
+        }
+        rows.reverse().forEach(({ ref, val }) => {
+            const item = document.createElement('div');
+            item.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border-radius:12px;background:rgba(255,255,255,0.03);border:1px solid var(--border);flex-wrap:wrap;';
+
+            const info = document.createElement('div');
+            info.style.cssText = 'flex:1;min-width:180px;';
+
+            const tEl = document.createElement('div');
+            tEl.style.cssText = 'font-weight:700;font-size:13.5px;color:#fff;';
+            tEl.textContent = val.title || '(শিরোনাম নেই)';
+            info.appendChild(tEl);
+
+            if (val.msg) {
+                const mEl = document.createElement('div');
+                mEl.style.cssText = 'font-size:12px;color:var(--text-muted);margin-top:3px;';
+                mEl.textContent = val.msg;
+                info.appendChild(mEl);
+            }
+
+            const meta = document.createElement('div');
+            meta.style.cssText = 'font-size:11px;color:var(--text-dim);margin-top:4px;display:flex;gap:10px;flex-wrap:wrap;';
+            if (val.ts) {
+                const tsSpan = document.createElement('span');
+                tsSpan.textContent = '🕒 ' + formatBdDateTime(val.ts);
+                meta.appendChild(tsSpan);
+            }
+            if (val.link) {
+                const lkSpan = document.createElement('span');
+                lkSpan.textContent = '🔗 ' + val.link;
+                meta.appendChild(lkSpan);
+            }
+            if (meta.childNodes.length) info.appendChild(meta);
+
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'btn btn-danger btn-sm';
+            delBtn.innerHTML = '<i class="fa-solid fa-trash"></i> মুছুন';
+            delBtn.onclick = () => {
+                if (!confirm(`"${val.title || 'এই নোটিফিকেশন'}" মুছে ফেলতে চান?`)) return;
+                ref.remove()
+                    .then(() => showToast("নোটিফিকেশন মুছে ফেলা হয়েছে!", "success"))
+                    .catch(err => showToast("মুছে ফেলা যায়নি: " + (err.message || err), "error"));
+            };
+
+            item.append(info, delBtn);
+            box.appendChild(item);
+        });
+    }, err => console.error('notifications error:', err));
 </script>
 </body>
 </html>

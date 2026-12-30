@@ -1739,6 +1739,45 @@
             50%      { opacity: 0.5; transform: translate(-50%, -50%) scale(1.12); }
         }
     </style>
+<style id="sx-glass-ui">
+:root{--primary:#db2777;--primary-dark:#be185d;--primary-glow:rgba(219,39,119,.35);--bg:#0b0d1c;--surface:#14162a;--card:#191b31;--card2:rgba(255,255,255,.07);--border:rgba(255,255,255,.1);--border2:rgba(255,255,255,.16);--text-muted:#a9a5c2;--text-secondary:#c9c5de;--nav-bg:rgba(24,26,48,.82);--header-bg:rgba(11,13,28,.78);--grad:linear-gradient(100deg,#7c3aed,#db2777)}
+body{padding-bottom:92px}
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(circle at 0 0,rgba(124,58,237,.38),transparent 45%),radial-gradient(circle at 100% 45%,rgba(6,182,212,.2),transparent 42%),radial-gradient(circle at 0 100%,rgba(219,39,119,.26),transparent 42%)}
+header{-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px)}
+.notif-dot[hidden]{display:none!important}
+.brand-icon,.avatar-circle{background:var(--grad)}
+.cat-btn,.search-wrap input,.redeem-input,.comment-input-area input{background:var(--card2);border-radius:999px;transition:all .22s}
+.cat-btn.active,.cat-btn.cat-btn-top.active{background:var(--grad);border-color:transparent;box-shadow:0 4px 14px var(--primary-glow)}
+.search-wrap input:focus,.redeem-input:focus,.comment-input-area input:focus{border-color:#a78bfa;box-shadow:0 0 0 3px rgba(167,139,250,.22)}
+.top-feed-banner,.stat-box,.ref-rules-box,.redeem-box,.timed-packs-box,.ref-link-box,.unlocked-video-item{background:var(--card2);border:1px solid var(--border);border-radius:16px}
+.card{margin:0 8px 12px;border:1px solid var(--border);border-radius:18px;background:rgba(255,255,255,.045);box-shadow:inset 0 1px 0 rgba(255,255,255,.07)}
+.feed .card:not(.sx-target-spotlight){animation:sxIn .42s cubic-bezier(.22,1,.36,1) backwards}
+/* আনলক বাটন: জায়গা ও মাপ আগের মতো, শুধু রং ও ইফেক্ট */
+.btn-unlock,.btn-full-collection{position:relative;overflow:hidden;border-radius:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 5px 16px rgba(0,0,0,.3)}
+.btn-unlock{background:var(--grad)}
+.btn-unlock::after,.btn-full-collection::after{content:"";position:absolute;top:0;bottom:0;left:0;width:45%;pointer-events:none;background:linear-gradient(105deg,transparent,rgba(255,255,255,.28),transparent);transform:translateX(-130%);animation:sxShine 4.2s ease-in-out infinite}
+.btn-unlock:active,.btn-full-collection:active{transform:scale(.97)}
+.copy-share-btn,.react-btn{border-radius:12px;transition:transform .15s,background .2s}
+.copy-share-btn:active,.react-btn:active,.nav-item:active,.cat-btn:active{transform:scale(.94)}
+.heart-btn.liked i{animation:sxPop .35s ease}
+.bottom-nav{left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));max-width:580px;margin:0 auto;padding:5px;border:1px solid var(--border2);border-radius:999px;-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.nav-item{height:100%;border-radius:999px;transition:background .25s,transform .15s}
+.nav-item.active{background:var(--grad);color:#fff}
+.profile-content,.comment-content,.idle-box{background:rgba(23,24,46,.95);border:1px solid var(--border2);border-radius:24px;box-shadow:0 20px 50px rgba(0,0,0,.55)}
+.comment-content{border-radius:24px 24px 0 0}
+.comment-item{animation:sxIn .3s ease backwards}
+.btn-choice-life,.ref-share-btn,.redeem-btn,.idle-btn,.btn-load-more,.comment-input-area button{background:var(--grad);border-color:transparent;border-radius:999px;color:#fff;transition:transform .15s,opacity .2s}
+.btn-choice-ad,.ref-copy-btn{background:var(--card2);border:1px solid var(--border2);border-radius:999px}
+.btn-choice-life:active,.btn-choice-ad:active,.ref-action-btn:active,.redeem-btn:active,.idle-btn:active,.btn-load-more:active{transform:scale(.96)}
+.custom-toast{background:rgba(30,32,58,.95);border:1px solid var(--border2)}
+.sx-launch-splash{background:radial-gradient(circle at 20% 15%,#3b1d78,transparent 55%),radial-gradient(circle at 85% 85%,#6b1747,transparent 55%),#0b0d1c}
+.sx-prog-fill{background:var(--grad)}
+button:focus-visible{outline:2px solid #c4b5fd;outline-offset:2px}
+@keyframes sxIn{from{opacity:0;transform:translateY(14px)}}
+@keyframes sxShine{0%,60%{transform:translateX(-130%)}90%,100%{transform:translateX(330%)}}
+@keyframes sxPop{50%{transform:scale(1.4)}}
+@media (prefers-reduced-motion:reduce){.card,.comment-item,.btn-unlock::after,.btn-full-collection::after,.heart-btn i{animation:none!important}}
+</style>
 </head>
 <body class="sx-launching" oncontextmenu="return false;" ondragstart="return false;" ondrop="return false;">
 
@@ -1793,13 +1832,10 @@
         <div class="header-actions">
             <button type="button" class="ref-header-pill" id="ref-header-btn" style="display:none;" onclick="openReferralModal()" title="রেফার ও ফ্রি লাইফ">
                 <i class="fa-solid fa-gift"></i>
-                <span class="ref-lives-badge">❤️ <span id="header-lives-count">0</span></span>
+                <span class="ref-lives-badge"><i class="fa-solid fa-heart"></i> <span id="header-lives-count">0</span></span>
             </button>
-            <i class="fa-solid fa-magnifying-glass"></i>
-            <div style="position:relative;">
-                <i class="fa-regular fa-bell"></i>
-                <span class="notif-dot"></span>
-            </div>
+            <i class="fa-solid fa-magnifying-glass" role="button" aria-label="ভিডিও খুঁজুন"></i>
+            <div style="position:relative;cursor:pointer;" role="button" aria-label="নোটিফিকেশন" onclick="sxNotif(true)"><i class="fa-regular fa-bell"></i><span class="notif-dot" id="sx-dot" hidden></span></div>
             <div class="avatar-circle" id="user-avatar" onclick="openProfileModal()">R</div>
         </div>
     </div>
@@ -1818,8 +1854,12 @@
 <script>
     document.querySelector('.fa-magnifying-glass').addEventListener('click', function() {
         const sa = document.getElementById('search-area');
-        sa.style.display = sa.style.display === 'none' ? 'block' : 'none';
-        if(sa.style.display === 'block') document.getElementById('searchInput').focus();
+        const opening = sa.style.display === 'none';
+        sa.style.display = opening ? 'block' : 'none';
+        if (opening) {
+            try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, 0); }
+            document.getElementById('searchInput').focus();
+        }
     });
 </script>
 
@@ -1875,10 +1915,10 @@
 </nav>
 
 <!-- ─── PROFILE MODAL ─── -->
-<div id="profileModal" class="profile-modal">
+<div id="profileModal" class="profile-modal" onclick="if(event.target===this)closeProfileModal()">
     <div class="profile-content">
         <div class="profile-header">
-            <span>👤 আমার প্রোফাইল</span>
+            <span><i class="fa-solid fa-user"></i> আমার প্রোফাইল</span>
             <div class="close-profile" onclick="closeProfileModal()">&times;</div>
         </div>
         <div class="profile-body">
@@ -1899,8 +1939,9 @@
                 </div>
             </div>
             
+            <button type="button" id="profile-ref-btn" class="btn-load-more sx-ref" style="display:none;" onclick="closeProfileModal();openReferralModal()"><i class="fa-solid fa-gift"></i> ফ্রি লাইফ ও রেফার</button>
             <div class="profile-unlocked-section">
-                <h3>🔓 আপনার আনলক করা ভিডিওসমূহ</h3>
+                <h3><i class="fa-solid fa-lock-open"></i> আপনার আনলক করা ভিডিওসমূহ</h3>
                 <div class="unlocked-videos-list" id="unlocked-videos-list">
                     <p class="no-videos">এখনো কোনো ভিডিও আনলক করা হয়নি</p>
                 </div>
@@ -1914,7 +1955,7 @@
     <div class="comment-content">
         <div class="comment-handle"></div>
         <div class="comment-header">
-            <span>💬 কমেন্টস (<span id="modal-comment-count">0</span>)</span>
+            <span><i class="fa-solid fa-comment"></i> কমেন্টস (<span id="modal-comment-count">0</span>)</span>
             <div class="close-comment" onclick="closeComments()">&times;</div>
         </div>
         <div class="comment-list" id="comment-list-container"></div>
@@ -1937,22 +1978,22 @@
 <div id="referralModal" class="profile-modal" onclick="if(event.target===this)closeReferralModal()">
     <div class="profile-content" style="max-width:390px;">
         <div class="profile-header">
-            <span>🎁 রেফার ও ফ্রি লাইফ</span>
+            <span><i class="fa-solid fa-gift"></i> রেফার ও ফ্রি লাইফ</span>
             <div class="close-profile" onclick="closeReferralModal()">&times;</div>
         </div>
         <div class="profile-body" style="padding:16px 16px;max-height:82vh;overflow-y:auto;">
             <div class="ref-stats-grid">
                 <div class="stat-box" style="padding:10px 6px;">
                     <span class="stat-num" id="ref-modal-lives">0</span>
-                    <span class="stat-lbl">❤️ ফ্রি লাইফ</span>
+                    <span class="stat-lbl"><i class="fa-solid fa-heart"></i> ফ্রি লাইফ</span>
                 </div>
                 <div class="stat-box" style="padding:10px 6px;">
                     <span class="stat-num" id="ref-modal-active">0</span>
-                    <span class="stat-lbl">✅ অ্যাক্টিভ</span>
+                    <span class="stat-lbl"><i class="fa-solid fa-circle-check"></i> অ্যাক্টিভ</span>
                 </div>
                 <div class="stat-box" style="padding:10px 6px;">
                     <span class="stat-num" id="ref-modal-pending">0</span>
-                    <span class="stat-lbl">⏳ পেন্ডিং</span>
+                    <span class="stat-lbl"><i class="fa-solid fa-hourglass-half"></i> পেন্ডিং</span>
                 </div>
             </div>
 
@@ -1999,7 +2040,7 @@
 <div id="lifeChoiceModal" class="profile-modal" onclick="if(event.target===this)closeLifeChoiceModal()">
     <div class="profile-content" style="max-width:350px;">
         <div class="profile-header">
-            <span>🎬 কীভাবে ভিডিও দেখতে চান?</span>
+            <span><i class="fa-solid fa-clapperboard"></i> কীভাবে ভিডিও দেখতে চান?</span>
             <div class="close-profile" id="close-life-choice" onclick="closeLifeChoiceModal()">&times;</div>
         </div>
         <div class="profile-body" style="padding:20px 16px;">
@@ -2649,6 +2690,7 @@
         if (splashBrandEl && data.siteName) splashBrandEl.textContent = String(data.siteName);
         tgAppUrl = data.tgAppUrl || "";
         tutorialUrl = data.tutorialUrl || "";
+        window.sxSettings = data;
         repeatAdDelay = parseInt(data.repeatAdDelay, 10) || 0;
         const parsedAdInterval = parseInt(data.adInterval, 10);
         adInterval = (data.adInterval !== undefined && data.adInterval !== "" && !isNaN(parsedAdInterval)) ? parsedAdInterval : 15;
@@ -3972,8 +4014,9 @@
             document.querySelectorAll('.bottom-nav .nav-item').forEach(item => item.classList.remove('active'));
             el.classList.add('active');
         }
-        let shareUrl = (tgAppUrl && tgAppUrl.trim() !== '') ? tgAppUrl.trim() : window.location.href;
-        let text = "🎬 সেরা সব ভিডিও দেখুন আমাদের মিনি অ্যাপে! 👇";
+        let shareUrl = (tgAppUrl && tgAppUrl.trim() !== '') ? tgAppUrl.trim() : '';
+        if (!shareUrl) { showToast('শেয়ার লিংক সেট করা নেই', 'error'); return; }
+        let text = sxText('shareAppText', "🎬 সেরা সব ভিডিও দেখুন আমাদের মিনি অ্যাপে! 👇");
         let telegramShareUrl = `https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(text)}`;
 
         if (isTgMiniApp() && window.Telegram?.WebApp?.openTelegramLink) {
@@ -4085,6 +4128,8 @@
         
         const viewedIds = Object.keys(userViewedCache).filter(key => !!userViewedCache[key]);
         document.getElementById('views-count-user').textContent = viewedIds.length;
+        const profRefBtn = document.getElementById('profile-ref-btn');
+        if (profRefBtn) profRefBtn.style.display = isRefEligible() ? 'inline-flex' : 'none';
         
         renderUnlockedVideos(unlockedIds);
     }
@@ -4220,7 +4265,7 @@
             
         let cardTitleEl = document.getElementById('title-' + id);
         let videoTitle = cardTitleEl ? cardTitleEl.textContent.trim() : "🎬 প্রিমিয়াম ভিডিও";
-        let text = `${videoTitle}\n\n👉 ভিডিওটি দেখতে নিচের লিংকে ক্লিক করুন 👇`;
+        let text = `${videoTitle}\n\n` + sxText('shareVideoText', '👉 ভিডিওটি দেখতে নিচের লিংকে ক্লিক করুন 👇');
         let telegramShareUrl = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
 
         if (isTgMiniApp() && window.Telegram?.WebApp?.openTelegramLink) {
@@ -4312,12 +4357,15 @@
 
     function updateRefUi() {
         const headerBtn = document.getElementById('ref-header-btn');
+        const profRefBtn = document.getElementById('profile-ref-btn');
         if (!isRefEligible()) {
             if (headerBtn) headerBtn.style.display = 'none';
+            if (profRefBtn) profRefBtn.style.display = 'none';
             return;
         }
         const bal = getLiveRefBalances();
         if (headerBtn) headerBtn.style.display = 'inline-flex';
+        if (profRefBtn) profRefBtn.style.display = 'inline-flex';
         const headerLives = document.getElementById('header-lives-count');
         if (headerLives) headerLives.textContent = String(bal.totalLives);
         const modalLives = document.getElementById('ref-modal-lives');
@@ -4510,7 +4558,7 @@
             fetchRefMe();
             return;
         }
-        const shareText = "🎬 সেরা সব প্রিমিয়াম ভিডিও দেখুন আমাদের মিনি অ্যাপে! নিচের লিংকে ক্লিক করে ওপেন করুন 👇";
+        const shareText = sxText('shareRefText', "🎬 সেরা সব প্রিমিয়াম ভিডিও দেখুন আমাদের মিনি অ্যাপে! নিচের লিংকে ক্লিক করে ওপেন করুন 👇");
         const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(refState.referralLink)}&text=${encodeURIComponent(shareText)}`;
         try {
             if (window.Telegram?.WebApp?.openTelegramLink) {
@@ -4738,6 +4786,104 @@
             }
         }, activeAdsgramController, resetBtn);
     }
+</script>
+<div id="sx-notif" class="profile-modal" onclick="if(event.target===this)sxNotif(false)"><div class="profile-content"><div class="profile-header"><span><i class="fa-solid fa-bell"></i> নোটিফিকেশন</span><div class="close-profile" onclick="sxNotif(false)">&times;</div></div><div id="sx-list" class="profile-body"></div></div></div>
+<style>
+#profileModal,#sx-notif{padding:0}
+#profileModal .profile-content,#sx-notif .profile-content{max-width:600px;width:100%;height:100%;max-height:none;border:0;border-radius:0;overflow-y:auto;background:#0b0d1c}
+#profileModal .profile-header,#sx-notif .profile-header{position:sticky;top:0;background:#0b0d1c;z-index:2}
+#profileModal .profile-avatar-large{width:104px;height:104px;flex:none;box-shadow:0 0 0 4px rgba(167,139,250,.35)}
+.unlocked-videos-list{max-height:none;overflow:visible}
+.sx-ref{width:100%;margin:0 0 20px;padding:13px;color:#fff;border:0;justify-content:center}
+.sx-n{width:100%;text-align:left;padding:14px;margin-bottom:10px;border:1px solid var(--border2);border-radius:16px;background:var(--card2);color:#fff;white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;display:flex;flex-direction:column;gap:6px}
+.sx-n.has-link{cursor:pointer}
+.sx-n-meta{font-size:11px;color:var(--text-muted);display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px}
+.sx-n-link{color:#c4b5fd;font-weight:600}
+</style>
+<script>
+function sxText(k, d) {
+    const v = window.sxSettings && window.sxSettings[k];
+    return (v && String(v).trim()) || d;
+}
+let sxItems = [];
+function sxSeen() {
+    try { return Number(localStorage.getItem('sx_seen')) || 0; } catch (e) { return 0; }
+}
+function sxLoad() {
+    return fbRestJson('notifications.json?orderBy=%22$key%22&limitToLast=30', {}, 8000)
+        .then(o => {
+            sxItems = Object.values(o || {})
+                .filter(x => x && typeof x === 'object' && x.ts)
+                .sort((a, b) => Number(b.ts) - Number(a.ts))
+                .slice(0, 30);
+            const dot = document.getElementById('sx-dot');
+            if (dot) dot.hidden = !(sxItems[0] && Number(sxItems[0].ts) > sxSeen());
+        })
+        .catch(() => {});
+}
+function sxFormatTime(ts) {
+    try {
+        return new Date(Number(ts)).toLocaleString('bn-BD', { timeZone: 'Asia/Dhaka', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    } catch (e) { return ''; }
+}
+function sxDraw() {
+    const box = document.getElementById('sx-list');
+    if (!box) return;
+    box.textContent = '';
+    if (!sxItems.length) {
+        const empty = document.createElement('p');
+        empty.className = 'no-videos';
+        empty.textContent = 'এখনো কোনো নোটিফিকেশন নেই';
+        box.appendChild(empty);
+        return;
+    }
+    for (const x of sxItems) {
+        const l = x.link ? safeUrl(x.link) : '';
+        const b = document.createElement(l ? 'button' : 'div');
+        if (l) b.type = 'button';
+        b.className = 'sx-n' + (l ? ' has-link' : '');
+        const t = document.createElement('b');
+        t.textContent = x.title || '';
+        const p = document.createElement('div');
+        p.style.fontSize = '13px';
+        p.style.color = 'var(--text-secondary)';
+        p.textContent = x.msg || '';
+        const meta = document.createElement('div');
+        meta.className = 'sx-n-meta';
+        const tsEl = document.createElement('span');
+        tsEl.textContent = x.ts ? sxFormatTime(x.ts) : '';
+        meta.appendChild(tsEl);
+        if (l) {
+            const lk = document.createElement('span');
+            lk.className = 'sx-n-link';
+            lk.textContent = 'ওপেন করুন →';
+            meta.appendChild(lk);
+            b.onclick = () => {
+                const tg = window.Telegram && window.Telegram.WebApp;
+                if (/^https:\/\/(t\.me|telegram\.me)\//i.test(l) && tg && tg.openTelegramLink && isTgMiniApp()) tg.openTelegramLink(l);
+                else window.open(l, '_blank', 'noopener,noreferrer');
+            };
+        }
+        b.append(t, p, meta);
+        box.appendChild(b);
+    }
+}
+function sxNotif(on) {
+    const modal = document.getElementById('sx-notif');
+    if (!modal) return;
+    modal.style.display = on ? 'flex' : 'none';
+    if (!on) return;
+    sxDraw();
+    sxLoad().then(() => {
+        sxDraw();
+        if (sxItems[0]) {
+            try { localStorage.setItem('sx_seen', String(sxItems[0].ts)); } catch (e) {}
+        }
+        const dot = document.getElementById('sx-dot');
+        if (dot) dot.hidden = true;
+    });
+}
+sxLoad();
 </script>
 </body>
 </html>

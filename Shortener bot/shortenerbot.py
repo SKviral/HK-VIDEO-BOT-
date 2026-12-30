@@ -6785,6 +6785,35 @@ def _dt_to_ms(dt):
     return int(nd.replace(tzinfo=timezone.utc).timestamp() * 1000)
 
 
+def _extract_initdata_user_label(data):
+    try:
+        raw_init = str((data or {}).get("init_data") or "")
+        pairs = dict(parse_qsl(raw_init, keep_blank_values=True))
+        u = json.loads(pairs.get("user") or "{}")
+        if not isinstance(u, dict):
+            return ""
+        fn = str(u.get("first_name") or "").strip()
+        ln = str(u.get("last_name") or "").strip()
+        un = str(u.get("username") or "").strip()
+        full = (fn + " " + ln).strip()
+        if full and un:
+            return f"{full} (@{un})"[:80]
+        if full:
+            return full[:80]
+        if un:
+            return f"@{un}"[:80]
+    except Exception:
+        pass
+    return ""
+
+
+def _bd_day_str(dt):
+    nd = _as_utc_naive(dt)
+    if not nd:
+        return ""
+    return (nd + timedelta(hours=6)).strftime("%Y-%m-%d")
+
+
 def _compute_lives_summary(doc, now=None, prune_uid=None):
     """স্থায়ী লাইফ + মেয়াদযুক্ত গিভওয়ে প্যাক লাইফ (ডাটা প্যাকের মতো) হিসাব করে।"""
     now = now or datetime.utcnow()
@@ -7062,8 +7091,10 @@ def api_ref_use_life():
             }), 403
 
         try:
+            user_label = _extract_initdata_user_label(data)
             ref_life_log_col.insert_one({
                 "user_id": uid,
+                "user_name": user_label,
                 "video_id": raw_vid,
                 "source": used_source or "permanent",
                 "at": now,
@@ -7124,10 +7155,12 @@ def api_ref_redeem():
         pack_exp = (now + timedelta(seconds=life_ttl_sec)) if life_ttl_sec > 0 else None
 
         # ধাপ ১: অ্যাটমিক ডুপ্লিকেট গার্ড (একই ইউজার কখনোই ২ বার রিডিম করতে পারবে না)
+        user_label = _extract_initdata_user_label(data)
         try:
             redeem_claims_col.insert_one({
                 "code": code,
                 "user_id": uid,
+                "user_name": user_label,
                 "lives": lives_amount,
                 "expires_at": pack_exp,
                 "claimed_at": now,
@@ -7358,6 +7391,260 @@ def api_redeem_delete(code):
     if res.deleted_count == 0:
         return jsonify({"error": "কোডটি পাওয়া যায়নি"}), 404
     return jsonify({"ok": True, "code": norm}), 200
+
+
+@shortener_bp.route('/api/redeem/analytics', methods=['GET', 'OPTIONS'])
+@require_auth
+def api_redeem_analytics():
+    """গিভওয়ে রিডিম কোড ও লাইফ ব্যবহারের সম্পূর্ণ অ্যানালিটিক্স (BDT UTC+6)।"""
+    if not _MONGO_VALID:
+        return jsonify({"error": "ডাটাবেস সংযোগ সক্রিয় নয়"}), 503
+    try:
+        now = datetime.utcnow()
+        bd_now = now + timedelta(hours=6)
+        today_key = bd_now.strftime("%Y-%m-%d")
+        yest_key = (bd_now - timedelta(days=1)).strftime("%Y-%m-%d")
+        last_7_keys = [(bd_now - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(6, -1, -1)]
+        last_7_set = set(last_7_keys)
+
+        daily_map = {
+            dk: {"day": dk, "label": dk[5:], "claims": 0, "lives_given": 0, "pack_watches": 0, "total_watches": 0}
+            for dk in last_7_keys
+        }
+
+        codes_docs = list(redeem_codes_col.find({}).sort("created_at", -1).limit(300))
+        claims_docs = list(redeem_claims_col.find({}).sort("claimed_at", -1))
+        watch_docs = list(ref_life_log_col.find({}).sort("at", -1))
+
+        # সক্রিয় (অব্যবহৃত ও মেয়াদ-বাকি) প্যাক লাইফ হিসাব
+        active_by_code = {}
+        total_pack_active = 0
+        try:
+            pack_users = list(ref_users_col.find(
+                {"timed_packs.0": {"$exists": True}},
+                {"user_id": 1, "timed_packs": 1},
+            ))
+        except Exception:
+            pack_users = list(ref_users_col.find({}))
+        for udoc in pack_users:
+            tpacks = udoc.get("timed_packs")
+            if not isinstance(tpacks, list):
+                continue
+            for p in tpacks:
+                if not isinstance(p, dict):
+                    continue
+                rem = int(p.get("remaining", 0) or 0)
+                exp = _as_utc_naive(p.get("expires_at"))
+                if rem > 0 and exp is not None and exp > now:
+                    c_code = str(p.get("code") or "")
+                    active_by_code[c_code] = active_by_code.get(c_code, 0) + rem
+                    total_pack_active += rem
+
+        # রিডিম ক্লেইম অ্যানালিটিক্স
+        per_code = {}
+        unique_redeemers = set()
+        today_claims = 0
+        yest_claims = 0
+        last_7d_claims = 0
+        total_lives_given = 0
+        timed_lives_given = 0
+        perm_lives_given = 0
+
+        for cl in claims_docs:
+            c_code = str(cl.get("code") or "")
+            uid = str(cl.get("user_id") or "")
+            lv = max(0, int(cl.get("lives", 0) or 0))
+            is_timed = cl.get("expires_at") is not None
+            dk = _bd_day_str(cl.get("claimed_at"))
+
+            if uid:
+                unique_redeemers.add(uid)
+            total_lives_given += lv
+            if is_timed:
+                timed_lives_given += lv
+            else:
+                perm_lives_given += lv
+
+            if dk == today_key:
+                today_claims += 1
+            elif dk == yest_key:
+                yest_claims += 1
+            if dk in last_7_set:
+                last_7d_claims += 1
+                daily_map[dk]["claims"] += 1
+                daily_map[dk]["lives_given"] += lv
+
+            st = per_code.setdefault(c_code, {
+                "claims": 0, "lives_given": 0, "timed_given": 0,
+                "pack_used": 0, "pack_active": 0, "pack_expired": 0, "usage_pct": 0,
+            })
+            st["claims"] += 1
+            st["lives_given"] += lv
+            if is_timed:
+                st["timed_given"] += lv
+
+        # লাইফ দিয়ে ভিডিও দেখার লগ অ্যানালিটিক্স
+        total_life_watches = len(watch_docs)
+        today_watches = 0
+        last_7d_watches = 0
+        pack_lives_used = 0
+        video_stats = {}
+
+        for wl in watch_docs:
+            src = str(wl.get("source") or "permanent")
+            vid = str(wl.get("video_id") or "")
+            uid = str(wl.get("user_id") or "")
+            dk = _bd_day_str(wl.get("at"))
+            is_pack = src.startswith("pack:")
+            pack_code = src[5:] if is_pack else ""
+
+            if is_pack:
+                pack_lives_used += 1
+                st = per_code.setdefault(pack_code, {
+                    "claims": 0, "lives_given": 0, "timed_given": 0,
+                    "pack_used": 0, "pack_active": 0, "pack_expired": 0, "usage_pct": 0,
+                })
+                st["pack_used"] += 1
+
+            if dk == today_key:
+                today_watches += 1
+            if dk in last_7_set:
+                last_7d_watches += 1
+                daily_map[dk]["total_watches"] += 1
+                if is_pack:
+                    daily_map[dk]["pack_watches"] += 1
+
+            if vid:
+                vs = video_stats.setdefault(vid, {"video_id": vid, "total_watches": 0, "pack_watches": 0, "_users": set()})
+                vs["total_watches"] += 1
+                if is_pack:
+                    vs["pack_watches"] += 1
+                if uid:
+                    vs["_users"].add(uid)
+
+        # প্রতিটি কোডের active / expired / usage_pct চূড়ান্ত হিসাব
+        for c_code, st in per_code.items():
+            act = active_by_code.get(c_code, 0)
+            st["pack_active"] = act
+            if st["timed_given"] > 0:
+                st["pack_expired"] = max(0, st["timed_given"] - st["pack_used"] - act)
+                st["usage_pct"] = min(100, round((st["pack_used"] * 100.0) / st["timed_given"]))
+            else:
+                st["pack_expired"] = 0
+                st["usage_pct"] = 0
+
+        pack_lives_expired = max(0, timed_lives_given - pack_lives_used - total_pack_active)
+        pack_usage_pct = min(100, round((pack_lives_used * 100.0) / timed_lives_given)) if timed_lives_given > 0 else 0
+
+        top_videos = sorted(
+            video_stats.values(),
+            key=lambda x: (-x["pack_watches"], -x["total_watches"]),
+        )[:8]
+        top_videos_out = [
+            {
+                "video_id": x["video_id"],
+                "total_watches": x["total_watches"],
+                "pack_watches": x["pack_watches"],
+                "unique_users": len(x["_users"]),
+            }
+            for x in top_videos
+        ]
+
+        recent_claims_out = [
+            {
+                "code": str(cl.get("code") or ""),
+                "user_id": str(cl.get("user_id") or ""),
+                "user_name": str(cl.get("user_name") or ""),
+                "lives": int(cl.get("lives", 0) or 0),
+                "claimed_at_ms": _dt_to_ms(cl.get("claimed_at")),
+                "expires_at_ms": _dt_to_ms(cl.get("expires_at")),
+            }
+            for cl in claims_docs[:15]
+        ]
+
+        recent_watches_out = [
+            {
+                "video_id": str(wl.get("video_id") or ""),
+                "user_id": str(wl.get("user_id") or ""),
+                "user_name": str(wl.get("user_name") or ""),
+                "source": str(wl.get("source") or "permanent"),
+                "at_ms": _dt_to_ms(wl.get("at")),
+            }
+            for wl in watch_docs[:15]
+        ]
+
+        serialized_codes = [_serialize_redeem_code(d, now=now) for d in codes_docs]
+        summary = {
+            "total_codes": len(serialized_codes),
+            "active_codes": sum(1 for x in serialized_codes if x["status"] == "active"),
+            "total_claims": len(claims_docs),
+            "today_claims": today_claims,
+            "yesterday_claims": yest_claims,
+            "last_7d_claims": last_7d_claims,
+            "unique_redeemers": len(unique_redeemers),
+            "total_lives_given": total_lives_given,
+            "timed_lives_given": timed_lives_given,
+            "perm_lives_given": perm_lives_given,
+            "pack_lives_used": pack_lives_used,
+            "pack_lives_active": total_pack_active,
+            "pack_lives_expired": pack_lives_expired,
+            "pack_usage_pct": pack_usage_pct,
+            "total_life_watches": total_life_watches,
+            "today_life_watches": today_watches,
+            "last_7d_life_watches": last_7d_watches,
+        }
+
+        return jsonify({
+            "ok": True,
+            "summary": summary,
+            "daily_7d": [daily_map[dk] for dk in last_7_keys],
+            "per_code": per_code,
+            "top_videos": top_videos_out,
+            "recent_claims": recent_claims_out,
+            "recent_watches": recent_watches_out,
+        }), 200
+    except Exception as e:
+        logger.error(f"api_redeem_analytics error: {e}")
+        return jsonify({"error": "গিভওয়ে অ্যানালিটিক্স লোড করা যায়নি"}), 500
+
+
+@shortener_bp.route('/api/redeem/claims/<code>', methods=['GET', 'OPTIONS'])
+@require_auth
+def api_redeem_code_claims(code):
+    """নির্দিষ্ট একটি রিডিম কোড কারা রিডিম করেছে ও কতবার ভিডিও দেখেছে তা দেখায়।"""
+    if not _MONGO_VALID:
+        return jsonify({"error": "ডাটাবেস সংযোগ সক্রিয় নয়"}), 503
+    norm = str(code or "").strip().upper()
+    if not _REDEEM_CODE_RE.match(norm):
+        return jsonify({"error": "অবৈধ কোড"}), 400
+    try:
+        claims = list(redeem_claims_col.find({"code": norm}).sort("claimed_at", -1).limit(100))
+        pack_src = f"pack:{norm}"
+        logs = list(ref_life_log_col.find({"source": pack_src}))
+        used_by_user = {}
+        for lg in logs:
+            u = str(lg.get("user_id") or "")
+            if u:
+                used_by_user[u] = used_by_user.get(u, 0) + 1
+
+        now = datetime.utcnow()
+        out = []
+        for cl in claims:
+            uid = str(cl.get("user_id") or "")
+            exp = _as_utc_naive(cl.get("expires_at"))
+            out.append({
+                "user_id": uid,
+                "user_name": str(cl.get("user_name") or ""),
+                "lives": int(cl.get("lives", 0) or 0),
+                "used_from_pack": used_by_user.get(uid, 0),
+                "is_expired": bool(exp is not None and exp <= now),
+                "claimed_at_ms": _dt_to_ms(cl.get("claimed_at")),
+                "expires_at_ms": _dt_to_ms(exp),
+            })
+        return jsonify({"ok": True, "code": norm, "total": len(out), "claims": out}), 200
+    except Exception as e:
+        logger.error(f"api_redeem_code_claims error for {norm}: {e}")
+        return jsonify({"error": "রিডিম তালিকা লোড করা যায়নি"}), 500
 
 _PANEL_HTML_LOCK = threading.Lock()
 _PANEL_HTML_CACHE = {}

@@ -4,6 +4,7 @@ import gzip
 import json
 import html
 import time
+import hmac
 import hashlib
 import threading
 import requests
@@ -96,7 +97,7 @@ def _etag_matches(etag):
     return False
 
 
-def _serve_html_candidates(candidates, not_found_msg, max_age=300):
+def _serve_html_candidates(candidates, not_found_msg, max_age=300, cache_scope='public'):
     target_path = None
     for p in candidates:
         if os.path.exists(p):
@@ -122,12 +123,13 @@ def _serve_html_candidates(candidates, not_found_msg, max_age=300):
             }
             _HTML_CACHE[target_path] = entry
 
-    cache_ctrl = f'public, max-age={max_age}, must-revalidate'
+    cache_ctrl = f'{cache_scope}, max-age={max_age}, must-revalidate' if max_age > 0 else f'{cache_scope}, no-cache'
+    vary_hdr = 'Accept-Encoding, Authorization' if cache_scope == 'private' else 'Accept-Encoding'
     if _etag_matches(entry['etag']):
         return Response(b'', status=304, headers={
             'ETag': entry['etag'],
             'Cache-Control': cache_ctrl,
-            'Vary': 'Accept-Encoding',
+            'Vary': vary_hdr,
         })
 
     ae = request.headers.get('Accept-Encoding', '')
@@ -135,7 +137,7 @@ def _serve_html_candidates(candidates, not_found_msg, max_age=300):
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': cache_ctrl,
         'ETag': entry['etag'],
-        'Vary': 'Accept-Encoding',
+        'Vary': vary_hdr,
     }
     if 'gzip' in ae.lower():
         headers['Content-Encoding'] = 'gzip'
@@ -550,7 +552,21 @@ def index():
 @webbot_bp.route('/admin')
 @webbot_bp.route('/admin.html')
 def admin():
-    """ভিডিও পোর্টাল এডমিন পেজ সার্ভ করে (ETag + 304 + pre-compressed gzip9)"""
+    """ভিডিও পোর্টাল এডমিন পেজ সার্ভ করে (ETag + 304 + pre-compressed gzip9 + ঐচ্ছিক Basic Auth)"""
+    # ADMIN_PASSWORD সেট থাকলে তবেই লগইন চাইবে
+    pw = (os.environ.get('ADMIN_PASSWORD') or '').strip()
+    if pw:
+        auth = request.authorization
+        provided = (auth.password or '') if auth else ''
+        if not (auth and hmac.compare_digest(provided.encode('utf-8'), pw.encode('utf-8'))):
+            return Response(
+                'Login required',
+                401,
+                {
+                    'WWW-Authenticate': 'Basic realm="admin"',
+                    'Cache-Control': 'no-store',
+                },
+            )
     candidates = [
         os.path.join(_BASE_DIR, 'video_admin.html'),
         'Web bot/video_admin.html',
@@ -558,7 +574,12 @@ def admin():
         'video_admin.html',
         '../video_admin.html',
     ]
-    return _serve_html_candidates(candidates, '<h2>video_admin.html ফাইলটি পাওয়া যায়নি।</h2>', max_age=60)
+    return _serve_html_candidates(
+        candidates,
+        '<h2>video_admin.html ফাইলটি পাওয়া যায়নি।</h2>',
+        max_age=0 if pw else 60,
+        cache_scope='private' if pw else 'public',
+    )
 
 
 # ══════════════════════════════════════════════════
