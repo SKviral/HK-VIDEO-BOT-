@@ -519,13 +519,83 @@ def resolve_channel_tutorial(ch, cat, num, user=None):
         
     return ""
 
+_ACTIVE_CH_STATUSES = ("on", True, "active", 1, "1", "ON")
+
+def _is_channel_active(ch):
+    if not isinstance(ch, dict):
+        return False
+    st = ch.get("status", "on")
+    if st is None or st == "":
+        return True
+    return st in _ACTIVE_CH_STATUSES
+
+def _norm_ch_key(raw_id):
+    s = str(raw_id or "").strip()
+    if not s:
+        return ""
+    return s.lower() if s.startswith("@") else s
+
+def _collect_all_active_channels(include_log=True, dedupe_by_id_only=True):
+    """auto_channels_col ও সব categories_col থেকে সব চালু চ্যানেল একসাথে সংগ্রহ করে (ডুপ্লিকেট বাদ)।"""
+    out, seen = [], set()
+    sources = list(auto_channels_col.find({}))
+    for cat in categories_col.find({}):
+        cat_lang = cat.get("lang") or "en"
+        for c in (cat.get("channels") or []):
+            if not isinstance(c, dict):
+                continue
+            item = dict(c)
+            if not item.get("lang"):
+                item["lang"] = cat_lang
+            sources.append(item)
+
+    for ch in sources:
+        if not _is_channel_active(ch):
+            continue
+        ch_type = ch.get("type", "ad")
+        if not include_log and ch_type == "log":
+            continue
+        raw = str(ch.get("channel_id", "")).strip()
+        key_id = _norm_ch_key(raw)
+        if not key_id:
+            continue
+        dedupe_key = key_id if dedupe_by_id_only else (key_id, ch_type)
+        if dedupe_key in seen:
+            continue
+        seen.add(dedupe_key)
+        item = dict(ch)
+        item["channel_id"] = raw
+        item["type"] = ch_type
+        out.append(item)
+    return out
+
+def _ensure_auto_channel_record(name, channel_id, ch_type="ad", lang="en", tut1="", tut2=""):
+    """ক্যাটাগরিতে নতুন চ্যানেল যোগ হলে auto_channels_col-এও সিঙ্ক করে (আগে থেকে না থাকলে)।"""
+    raw = str(channel_id or "").strip()
+    if not raw:
+        return
+    key_id = _norm_ch_key(raw)
+    for existing in auto_channels_col.find({}):
+        if _norm_ch_key(existing.get("channel_id")) == key_id and existing.get("type", "ad") == ch_type:
+            return
+    auto_channels_col.insert_one({
+        "ch_id": str(uuid.uuid4().hex)[:8],
+        "type": ch_type,
+        "name": str(name or raw).strip(),
+        "channel_id": raw,
+        "lang": lang if lang in LANG_TEXTS else "en",
+        "tutorial_url_1": tut1 or "",
+        "tutorial_url_2": tut2 or "",
+        "status": "on",
+    })
+
 def _post_to_category(cat_id, mtype, mid, user, d_link, s_link, is_scheduled=False):
     if cat_id == "__all_preview__":   # "সব চ্যানেল" প্রিভিউয়ের জন্য ভার্চুয়াল ক্যাটাগরি
         cat = {"name": "All", "channels": [
             {"name": c.get("name", "?"), "channel_id": c.get("channel_id", ""), "type": c.get("type", "ad"),
              "lang": c.get("lang", "en"), "tutorial_url_1": c.get("tutorial_url_1", ""),
              "tutorial_url_2": c.get("tutorial_url_2", ""), "status": "on"}
-            for c in auto_channels_col.find({"status": "on"})]}
+            for c in _collect_all_active_channels(include_log=True, dedupe_by_id_only=False)]}
     else:
         cat = get_category(cat_id)
     if not cat:
@@ -688,11 +758,13 @@ def _scheduled_post_worker():
                             pr_mk = _build_post_markup(user, d_link, pr_share, is_premium=True)
                             _set_post_ctx(user, d_link)
                             count = 0
-                            for ch in auto_channels_col.find({"type":"ad","status":"on"}):
-                                try: _send_media(ch['channel_id'], mtype, mid_, ad_cap, ad_mk, protect, disable_notification=sched_silent); count+=1
-                                except: pass
-                            for ch in auto_channels_col.find({"type":"premium","status":"on"}):
-                                try: _send_media(ch['channel_id'], mtype, mid_, pr_cap, pr_mk, protect, disable_notification=sched_silent); count+=1
+                            for ch in _collect_all_active_channels(include_log=False, dedupe_by_id_only=False):
+                                try:
+                                    if ch.get("type") == "premium":
+                                        _send_media(ch['channel_id'], mtype, mid_, pr_cap, pr_mk, protect, disable_notification=sched_silent)
+                                    else:
+                                        _send_media(ch['channel_id'], mtype, mid_, ad_cap, ad_mk, protect, disable_notification=sched_silent)
+                                    count += 1
                                 except: pass
                             try: bot.send_message(admin_id, f"⏰ <b>সিডিউল পোস্ট সম্পন্ন!</b>\n📤 {count}টি চ্যানেলে পোস্ট হয়েছে।{silent_note}")
                             except: pass
@@ -1420,7 +1492,7 @@ def _do_post_all_channels(chat_id, user, mtype, mid, d_link, s_link, reset_state
     file_count = _get_file_count_from_link(d_link)
 
     post_count = 0
-    for ch in auto_channels_col.find({"status": "on"}):
+    for ch in _collect_all_active_channels(include_log=True, dedupe_by_id_only=False):
         ch_type = ch.get("type", "ad")
         lang = ch.get("lang", "en")
         if lang not in LANG_TEXTS: lang = "en"
@@ -1722,19 +1794,20 @@ def _tp_channels_for(cat_id):
     """ক্যাটাগরির (বা সব) চালু চ্যানেল — লগ চ্যানেল বাদ। [(name, channel_id)]"""
     out, seen = [], set()
     if cat_id == "all":
-        src = list(auto_channels_col.find({"status": "on"}))
+        src = _collect_all_active_channels(include_log=False, dedupe_by_id_only=True)
     else:
         cat = get_category(cat_id)
         src = (cat or {}).get("channels", [])
     for ch in src:
-        if ch.get("status", "on") not in ["on", True, "active", 1, "1", "ON"]:
+        if not _is_channel_active(ch):
             continue
         if ch.get("type") == "log":
             continue
         raw = str(ch.get("channel_id", "")).strip()
-        if not raw or raw in seen:
+        key = _norm_ch_key(raw)
+        if not key or key in seen:
             continue
-        seen.add(raw)
+        seen.add(key)
         try: target = int(raw)
         except ValueError: target = raw
         out.append((ch.get("name") or raw, target))
@@ -1757,14 +1830,18 @@ def _tp_ask_category(cid, user):
     cats = get_categories()
     m = _mk()
     for c in cats:
-        m.add(_btn(f"📂 {c['name']}", f"tp_cat_{c['cat_id']}"))
-    m.add(_btn("🌐 সব চ্যানেলে", "tp_cat_all"))
+        cnt = len(_tp_channels_for(c['cat_id']))
+        m.add(_btn(f"📂 {c['name']} ({cnt}টি)", f"tp_cat_{c['cat_id']}"))
+    all_cnt = len(_tp_channels_for("all"))
+    m.add(_btn(f"🌐 সব চ্যানেলে ({all_cnt}টি)", "tp_cat_all"))
     m.row(_btn("🗑 কন্টেন্ট বদলাবো", "tp_reset"), _btn("❌ বাতিল", "tp_cancel"))
     bot.send_message(
         cid,
         f"✅ <b>কন্টেন্ট নেওয়া হয়েছে</b>\n{'─'*24}\n{_tp_content_summary(user)}\n{'─'*24}\n"
         f"⏱ ডিলিট হবে: <b>{fmt_duration(user.get('tp_minutes') or 0)}</b> পর\n\n"
-        f"📂 <b>কোন ক্যাটাগরিতে পোস্ট করবেন?</b>\n<i>💡 আরও টেক্সট/ভিডিও পাঠালে কন্টেন্টে যোগ হবে (ভিডিও + টেক্সট একসাথে)।</i>",
+        f"📂 <b>কোন ক্যাটাগরিতে পোস্ট করবেন?</b>\n"
+        f"<i>💡 নতুন কোনো চ্যানেল ক্যাটাগরিতে যুক্ত না থাকলে <b>🌐 সব চ্যানেলে</b> সিলেক্ট করলে সব চালু চ্যানেলেই পোস্ট হবে।</i>\n"
+        f"<i>💡 আরও টেক্সট/ভিডিও পাঠালে কন্টেন্টে যোগ হবে (ভিডিও + টেক্সট একসাথে)।</i>",
         reply_markup=m)
 
 
@@ -2623,31 +2700,7 @@ def _poll_clear(cid):
 
 def _poll_channels_for(cat_id):
     """পোলের জন্য চালু চ্যানেল তালিকা (লগ চ্যানেল বাদ, ডুপ্লিকেট বাদ)। [(name, target_chat_id)]"""
-    out, seen = [], set()
-    sources = []
-    if cat_id == "all":
-        sources.extend(list(auto_channels_col.find({"status": "on"})))
-        for cat in categories_col.find():
-            sources.extend(cat.get("channels") or [])
-    else:
-        cat = get_category(cat_id)
-        sources.extend((cat or {}).get("channels") or [])
-
-    for ch in sources:
-        if ch.get("status", "on") not in ["on", True, "active", 1, "1", "ON"]:
-            continue
-        if ch.get("type") == "log":
-            continue
-        raw = str(ch.get("channel_id", "")).strip()
-        if not raw or raw in seen:
-            continue
-        seen.add(raw)
-        try:
-            target = int(raw)
-        except ValueError:
-            target = raw
-        out.append((ch.get("name") or raw, target))
-    return out
+    return _tp_channels_for(cat_id)
 
 
 def _poll_bar(pct, width=10):
@@ -5617,11 +5670,12 @@ def _cb_inner(call):
         if ch:
             new_st = "off" if ch.get("status","on")=="on" else "on"
             auto_channels_col.update_one({"ch_id":ch['ch_id']},{"$set":{"status":new_st}})
+            ch_key = _norm_ch_key(ch.get("channel_id"))
             for cat in categories_col.find():
                 chs = cat.get("channels", [])
                 changed = False
                 for c in chs:
-                    if c.get("channel_id") == ch.get("channel_id"):
+                    if _norm_ch_key(c.get("channel_id")) == ch_key:
                         c["status"] = new_st
                         changed = True
                 if changed:
@@ -5632,8 +5686,9 @@ def _cb_inner(call):
         ch = auto_channels_col.find_one({"ch_id": data[6:]})
         if ch:
             auto_channels_col.delete_one({"ch_id":ch['ch_id']})
+            ch_key = _norm_ch_key(ch.get("channel_id"))
             for cat in categories_col.find():
-                chs = [c for c in cat.get("channels", []) if c.get("channel_id") != ch.get("channel_id")]
+                chs = [c for c in cat.get("channels", []) if _norm_ch_key(c.get("channel_id")) != ch_key]
                 categories_col.update_one({"_id": cat["_id"]}, {"$set": {"channels": chs}})
             bot.answer_callback_query(call.id,"✅ মুছে ফেলা হয়েছে!", show_alert=True)
             call.data=f"list_ch_{ch['type']}"; cb(call)
@@ -6071,6 +6126,7 @@ def _handle_message_inner(message):
                     "tutorial_url_2": ""
                 })
                 categories_col.update_one({"_id": cat["_id"]}, {"$set": {"channels": channels}})
+                _ensure_auto_channel_record(cn, ci, ch_type=type_n, lang=lang_n)
                 update_step(cid, "none")
                 lang_name = LANG_TEXTS.get(lang_n, {}).get("name", lang_n)
                 type_names = {"ad":"📺 Ad","premium":"💎 Premium","log":"💾 Log"}
@@ -6163,6 +6219,7 @@ def _handle_message_inner(message):
                 channels = list(cat.get("channels") or [])
                 channels.append({"name":cn,"channel_id":ci,"type":ch_type_new,"status":"on"})
                 categories_col.update_one({"_id":cat["_id"]},{"$set":{"channels":channels}})
+                _ensure_auto_channel_record(cn, ci, ch_type=ch_type_new, lang=cat.get("lang") or "en")
                 update_step(cid,"none")
                 type_names = {"ad":"📺 Ad","premium":"💎 Premium","log":"💾 Log"}
                 bot.send_message(cid,f"✅ {type_names.get(ch_type_new,'?')} চ্যানেল যোগ হয়েছে: <b>{_html.escape(cn)}</b>")
@@ -8057,11 +8114,12 @@ def api_update_channel(ch_id):
     if update_fields:
         auto_channels_col.update_one({"_id": ch["_id"]}, {"$set": update_fields})
         # Sync updates to any category channel lists
+        ch_key = _norm_ch_key(ch.get("channel_id"))
         for cat in categories_col.find():
             chs = cat.get("channels") or []
             changed = False
             for c in chs:
-                if c.get("channel_id") == ch.get("channel_id"):
+                if _norm_ch_key(c.get("channel_id")) == ch_key:
                     for k, v in update_fields.items():
                         c[k] = v
                     changed = True
