@@ -134,7 +134,8 @@ def build_main_menu(settings: dict = None) -> dict:
          {"text": "📁 ক্যাটাগরি", "callback_data": "manage_categories", "style": "primary"}],
         [{"text": "⏰ শিডিউল পোস্ট", "callback_data": "schedule_menu", "style": "success"},
          {"text": q_label, "callback_data": "queue_manager", "style": "primary"}],
-        [{"text": "📊 পোস্ট অ্যানালিটিক্স", "callback_data": "analytics_menu", "style": "success"}],
+        [{"text": "📊 পোস্ট অ্যানালিটিক্স", "callback_data": "analytics_menu", "style": "success"},
+         {"text": "🎛️ পোস্ট ফিল্টার", "callback_data": "pf_menu", "style": "primary"}],
         [{"text": "✏️ হেডার সেট", "callback_data": "set_header", "style": "primary"},
          {"text": "✏️ ফুটার সেট", "callback_data": "set_footer", "style": "primary"}],
         [{"text": "👁 হেডার/ফুটার দেখাও", "callback_data": "view_hf", "style": "success"}],
@@ -166,22 +167,123 @@ def help_text(settings: dict = None) -> str:
         "   - '📁 ক্যাটাগরি' থেকে একটি ক্যাটাগরিতে একাধিক চ্যানেল যুক্ত করতে পারবে\n"
         "   - '⏰ শিডিউল পোস্ট' → ক্যাটাগরি → High / Medium / Low কোয়ালিটি সিলেক্ট করে পোস্ট কিউ ও আলাদা টাইমে অটো পোস্ট চালু/বন্ধ করতে পারবে\n"
         "   - '📥 কিউ ম্যানেজার' থেকে সব কিউ পোস্ট দেখা, প্রিভিউ, সবার আগে আনা ও ডিলিট করা যাবে\n"
+        "   - '🎛️ পোস্ট ফিল্টার' থেকে নির্দিষ্ট চ্যানেলের জন্য পুরোনো হেডার/ফুটার ও টেক্সট/লিংক বদলে নতুনটা সেট করা যাবে\n"
         "   - '📊 পোস্ট অ্যানালিটিক্স' থেকে আজ, গতকাল, ৭ দিন, ৩০ দিন ও মোট সফল পোস্টের হিসাব দেখা যাবে\n\n"
-        "মেনু থেকে অর্ডার, সাইলেন্ট মোড, ক্যাটাগরি, শিডিউল, কিউ, অ্যানালিটিক্স, চ্যানেল, হেডার ও ফুটার ম্যানেজ করতে পারো।"
+        "মেনু থেকে অর্ডার, সাইলেন্ট মোড, ক্যাটাগরি, শিডিউল, কিউ, পোস্ট ফিল্টার, অ্যানালিটিক্স, চ্যানেল, হেডার ও ফুটার ম্যানেজ করতে পারো।"
     )
 
 
-def build_caption(link: str, settings: dict = None) -> str:
-    s = settings if settings is not None else db.get_settings()
-    header = s.get("header", "")
-    footer = s.get("footer", "")
-    parts = [p for p in [header, link, footer] if p]
-    return "\n\n".join(parts)
+def _normalize_newlines(text: str) -> str:
+    return (text or "").replace("\r\n", "\n").replace("\r", "\n")
 
 
-def send_single_post(channel_id: str, file_id: Optional[str], link: str, media_type: str, settings: dict = None) -> dict:
+def _build_flexible_pattern(target: str) -> str:
+    """Build a whitespace-tolerant regex matching `target` even if Telegram copy-paste altered spacing/blank lines."""
+    lines = _normalize_newlines(target).strip().split("\n")
+    parts = []
+    for ln in lines:
+        s = ln.strip()
+        if s:
+            tokens = [re.escape(tok) for tok in s.split()]
+            parts.append(r"[ \t]+".join(tokens))
+    if not parts:
+        return ""
+    return r"[ \t]*\n+[ \t]*".join(parts)
+
+
+def _strip_block_smart(body: str, target: str, position: str = "any") -> tuple[str, bool]:
+    """Remove `target` header/footer block from `body` tolerating minor spacing/newline differences."""
+    clean_target = _normalize_newlines(target).strip()
+    if not clean_target or not body:
+        return body, False
+
+    pat = _build_flexible_pattern(clean_target)
+    if not pat:
+        return body, False
+
+    if position == "start":
+        m = re.match(r"^\s*" + pat + r"(?:[ \t]*\n+|[ \t]*$)", body)
+        if m:
+            return body[m.end():].lstrip("\n "), True
+        if clean_target in body:
+            return body.replace(clean_target, "", 1).strip(), True
+        new_body, cnt = re.subn(pat, "", body, count=1)
+        return (new_body.strip(), True) if cnt else (body, False)
+
+    if position == "end":
+        m = re.search(r"(?:^|\n+[ \t]*)" + pat + r"\s*$", body)
+        if m:
+            return body[:m.start()].rstrip("\n "), True
+        idx = body.rfind(clean_target)
+        if idx != -1:
+            return (body[:idx] + body[idx + len(clean_target):]).strip(), True
+        matches = list(re.finditer(pat, body))
+        if matches:
+            last = matches[-1]
+            return (body[:last.start()] + body[last.end():]).strip(), True
+        return body, False
+
+    if clean_target in body:
+        return body.replace(clean_target, "").strip(), True
+    new_body, cnt = re.subn(pat, "", body)
+    return (new_body.strip(), True) if cnt else (body, False)
+
+
+def build_caption(link: str, settings: dict = None, channel_id: Optional[str] = None) -> str:
     s = settings if settings is not None else db.get_settings()
-    caption = build_caption(link or "", settings=s)
+    global_header = (s.get("header") or "").strip()
+    global_footer = (s.get("footer") or "").strip()
+    body = _normalize_newlines(link or "").strip()
+
+    flt = db.get_channel_filter(str(channel_id)) if channel_id else None
+    if not flt or not flt.get("enabled") or not db.has_filter_rules(flt):
+        parts = [p for p in [global_header, body, global_footer] if p]
+        return "\n\n".join(parts)
+
+    old_h = (flt.get("old_header") or "").strip()
+    new_h = (flt.get("new_header") or "").strip()
+    old_f = (flt.get("old_footer") or "").strip()
+    new_f = (flt.get("new_footer") or "").strip()
+
+    # 1. Remove old header / old footer from the forwarded post caption
+    if old_h:
+        body, _ = _strip_block_smart(body, old_h, position="start")
+    if old_f:
+        body, _ = _strip_block_smart(body, old_f, position="end")
+
+    # 2. Apply custom find->replace rules on the middle body (protects new header/footer)
+    for rule in flt.get("replace_rules") or []:
+        old_s = (rule.get("old") or "").strip()
+        new_s = (rule.get("new") or "").strip()
+        if not old_s:
+            continue
+        if old_s in body:
+            body = body.replace(old_s, new_s)
+        else:
+            pat = _build_flexible_pattern(old_s)
+            if pat:
+                body = re.sub(pat, lambda _: new_s, body)
+
+    body = re.sub(r"\n{3,}", "\n\n", body).strip()
+
+    # 3. Prefer channel's configured header/footer over global header/footer when header/footer filter is set
+    final_header = new_h if (old_h or new_h) else global_header
+    final_footer = new_f if (old_f or new_f) else global_footer
+
+    parts = [p for p in [final_header, body, final_footer] if p]
+    return re.sub(r"\n{3,}", "\n\n", "\n\n".join(parts)).strip()
+
+
+def send_single_post(
+    channel_id: str,
+    file_id: Optional[str],
+    link: str,
+    media_type: str,
+    settings: dict = None,
+    apply_filter: bool = True,
+) -> dict:
+    s = settings if settings is not None else db.get_settings()
+    caption = build_caption(link or "", settings=s, channel_id=str(channel_id) if apply_filter else None)
     silent = s.get("silent_mode", "off") == "on"
     if media_type == "text" or not file_id:
         return send_message(channel_id, caption, disable_notification=silent)
@@ -466,6 +568,7 @@ def show_category_channels_manager(chat_id, cat_id: int) -> None:
         ])
 
     rows.append([{"text": "➕ নতুন চ্যানেল ID যোগ করো", "callback_data": f"cat_ch_add:{resolved_id}", "style": "success"}])
+    rows.append([{"text": "🎛️ চ্যানেল পোস্ট ফিল্টার", "callback_data": "pf_menu", "style": "primary"}])
     rows.append([
         {"text": "🔙 ক্যাটাগরি ড্যাশবোর্ড", "callback_data": f"cq_cat:{resolved_id}", "style": "primary"},
         {"text": "🏠 মেইন মেনু", "callback_data": "main_menu", "style": "primary"},
@@ -1228,6 +1331,196 @@ def show_queue_item_detail(chat_id, post_id: int, page: int = 0) -> None:
     send_message(chat_id, text, reply_markup=kb)
 
 
+# ---------- per-channel post filter views ----------
+
+def _filter_summary_badge(flt: Optional[dict]) -> tuple[str, str]:
+    """Return (short_status_text, button_style) for channel list."""
+    if not flt or not db.has_filter_rules(flt):
+        return "⚪ সেট নেই", "primary"
+    tags = []
+    if (flt.get("old_header") or "").strip() or (flt.get("new_header") or "").strip():
+        tags.append("হেডার")
+    if (flt.get("old_footer") or "").strip() or (flt.get("new_footer") or "").strip():
+        tags.append("ফুটার")
+    if flt.get("replace_rules"):
+        tags.append(f"{len(flt['replace_rules'])} রুল")
+    detail = "/".join(tags)
+    if flt.get("enabled"):
+        return f"🟢 চালু ({detail})", "success"
+    return f"🔴 বন্ধ ({detail})", "primary"
+
+
+def show_post_filter_menu(chat_id) -> None:
+    channels = db.list_channels()
+    if not channels:
+        send_message(
+            chat_id,
+            "🎛️ পোস্ট ফিল্টার\n\nকোনো চ্যানেল যোগ করা নেই। আগে মেনু থেকে চ্যানেল যোগ করো।",
+            reply_markup=build_main_menu(),
+        )
+        return
+
+    filters_map = db.list_channel_filters()
+    active_cnt = sum(
+        1
+        for ch in channels
+        for f in (filters_map.get(ch["chat_id"]),)
+        if f and f.get("enabled") and db.has_filter_rules(f)
+    )
+
+    lines = [
+        "🎛️ পোস্ট ফিল্টার (চ্যানেল-ভিত্তিক)\n",
+        f"📢 মোট চ্যানেল: {len(channels)} টি | 🟢 ফিল্টার চালু: {active_cnt} টি\n",
+        "যেকোনো চ্যানেল সিলেক্ট করে ওই চ্যানেলের জন্য পুরোনো হেডার/ফুটার ও টেক্সট/লিংক বদল সেট করতে পারো।\n"
+        "যেসব চ্যানেলে ফিল্টার চালু নেই, সেগুলোতে পোস্ট আগের মতো নরমালি যাবে:",
+    ]
+
+    rows = []
+    for ch in channels:
+        cid = ch["chat_id"]
+        cname = resolve_channel_name(ch)
+        cat_lbl = _cat_display(ch.get("category") or db.DEFAULT_CATEGORY)
+        badge, style = _filter_summary_badge(filters_map.get(cid))
+        rows.append([
+            {
+                "text": f"📢 {cname} [{cat_lbl}] — {badge}",
+                "callback_data": f"pf_ch:{cid}",
+                "style": style,
+            }
+        ])
+
+    rows.append([{"text": "🔙 মেইন মেনু", "callback_data": "main_menu", "style": "primary"}])
+    send_message(chat_id, "\n".join(lines), reply_markup=inline_keyboard(rows))
+
+
+def show_channel_post_filter_hub(chat_id, channel_id: str) -> None:
+    ch = db.get_channel(channel_id)
+    ch_name = resolve_channel_name(ch if ch else channel_id)
+    cat_lbl = _cat_display((ch.get("category") if ch else None) or db.DEFAULT_CATEGORY)
+    flt = db.get_channel_filter(channel_id)
+    has_rules = db.has_filter_rules(flt)
+    enabled = bool(flt.get("enabled")) if flt else False
+
+    if not has_rules:
+        status_txt = "সেট করা হয়নি ⚪"
+    else:
+        status_txt = "চালু 🟢 (ডিরেক্ট ও শিডিউল দুই পোস্টেই কাজ করবে)" if enabled else "বন্ধ 🔴 (সাময়িক বিরতি)"
+
+    old_h = (flt.get("old_header") or "").strip() if flt else ""
+    new_h = (flt.get("new_header") or "").strip() if flt else ""
+    old_f = (flt.get("old_footer") or "").strip() if flt else ""
+    new_f = (flt.get("new_footer") or "").strip() if flt else ""
+    rules = (flt.get("replace_rules") or []) if flt else []
+
+    h_state = "সেট আছে ✅" if (old_h or new_h) else "সেট নেই"
+    f_state = "সেট আছে ✅" if (old_f or new_f) else "সেট নেই"
+
+    lines = [
+        f"🎛️ পোস্ট ফিল্টার — 📢 {ch_name}\n",
+        f"📁 ক্যাটাগরি: {cat_lbl}",
+        f"📌 স্ট্যাটাস: {status_txt}\n",
+        f"📌 হেডার বদল: {h_state}",
+    ]
+    if old_h or new_h:
+        lines.append(f"   • পুরোনো: {_truncate(old_h, 45) if old_h else '(বাদ দেওয়া হবে না)'}")
+        lines.append(f"   • নতুন: {_truncate(new_h, 45) if new_h else '(শুধু পুরোনো রিমুভ)'}")
+
+    lines.append(f"📎 ফুটার বদল: {f_state}")
+    if old_f or new_f:
+        lines.append(f"   • পুরোনো: {_truncate(old_f, 45) if old_f else '(বাদ দেওয়া হবে না)'}")
+        lines.append(f"   • নতুন: {_truncate(new_f, 45) if new_f else '(শুধু পুরোনো রিমুভ)'}")
+
+    lines.append(f"🔁 টেক্সট/লিংক বদল রুল: {len(rules)} টি")
+
+    rows = [
+        [{"text": "✏️ হেডার/ফুটার বদল", "callback_data": f"pf_hf:{channel_id}", "style": "success"}],
+        [{"text": f"🔁 টেক্সট/লিংক বদল ({len(rules)})", "callback_data": f"pf_rr:{channel_id}", "style": "primary"}],
+    ]
+    if has_rules:
+        tog_txt = "⏸️ ফিল্টার বন্ধ করো" if enabled else "▶️ ফিল্টার চালু করো"
+        tog_style = "danger" if enabled else "success"
+        rows.append([
+            {"text": tog_txt, "callback_data": f"pf_tog:{channel_id}", "style": tog_style},
+            {"text": "🧪 টেস্ট প্রিভিউ", "callback_data": f"pf_test:{channel_id}", "style": "primary"},
+        ])
+        rows.append([{"text": "🗑️ সব ফিল্টার রিসেট করো", "callback_data": f"pf_clr:{channel_id}", "style": "danger"}])
+
+    rows.append([
+        {"text": "🔙 চ্যানেল লিস্ট", "callback_data": "pf_menu", "style": "primary"},
+        {"text": "🏠 মেইন মেনু", "callback_data": "main_menu", "style": "primary"},
+    ])
+    send_message(chat_id, "\n".join(lines), reply_markup=inline_keyboard(rows))
+
+
+def show_channel_hf_filter(chat_id, channel_id: str) -> None:
+    ch_name = resolve_channel_name(channel_id)
+    flt = db.get_channel_filter(channel_id) or {}
+    old_h = (flt.get("old_header") or "").strip()
+    new_h = (flt.get("new_header") or "").strip()
+    old_f = (flt.get("old_footer") or "").strip()
+    new_f = (flt.get("new_footer") or "").strip()
+
+    text = (
+        f"✏️ হেডার/ফুটার বদল — 📢 {ch_name}\n\n"
+        f"📌 পুরোনো হেডার (বাদ যাবে):\n{old_h or '(সেট করা হয়নি)'}\n\n"
+        f"✨ নতুন হেডার (বসবে):\n{new_h or ('(রিমুভ মোড)' if old_h else '(সেট করা হয়নি)')}\n\n"
+        "━━━━━━━━━━━━━━\n\n"
+        f"📎 পুরোনো ফুটার (বাদ যাবে):\n{old_f or '(সেট করা হয়নি)'}\n\n"
+        f"✨ নতুন ফুটার (বসবে):\n{new_f or ('(রিমুভ মোড)' if old_f else '(সেট করা হয়নি)')}"
+    )
+
+    rows = [
+        [{"text": "📌 হেডার বদল সেট করো", "callback_data": f"pf_sh:{channel_id}", "style": "success"}],
+        [{"text": "📎 ফুটার বদল সেট করো", "callback_data": f"pf_sf:{channel_id}", "style": "success"}],
+    ]
+    del_row = []
+    if old_h or new_h:
+        del_row.append({"text": "🗑️ হেডার বদল মুছুন", "callback_data": f"pf_dh:{channel_id}", "style": "danger"})
+    if old_f or new_f:
+        del_row.append({"text": "🗑️ ফুটার বদল মুছুন", "callback_data": f"pf_df:{channel_id}", "style": "danger"})
+    if del_row:
+        rows.append(del_row)
+    rows.append([
+        {"text": "🔙 ফিল্টার হাব", "callback_data": f"pf_ch:{channel_id}", "style": "primary"},
+        {"text": "🏠 মেইন মেনু", "callback_data": "main_menu", "style": "primary"},
+    ])
+    send_message(chat_id, text, reply_markup=inline_keyboard(rows))
+
+
+def show_channel_replace_rules(chat_id, channel_id: str) -> None:
+    ch_name = resolve_channel_name(channel_id)
+    flt = db.get_channel_filter(channel_id) or {}
+    rules = flt.get("replace_rules") or []
+
+    lines = [
+        f"🔁 টেক্সট/লিংক বদল — 📢 {ch_name}\n",
+        "পোস্টের ভেতরের যেকোনো নির্দিষ্ট টেক্সট, @username বা লিংক অটোমেটিক বদলে নতুনটা বসাতে রুল যোগ করো:\n",
+    ]
+    rows = [
+        [{"text": "➕ নতুন টেক্সট/লিংক বদল যোগ", "callback_data": f"pf_radd:{channel_id}", "style": "success"}]
+    ]
+    if not rules:
+        lines.append("এখনো কোনো টেক্সট/লিংক বদল রুল যোগ করা হয়নি।")
+    else:
+        for idx, r in enumerate(rules, start=1):
+            old_t = _truncate(r["old"], 28)
+            new_t = _truncate(r["new"], 28) if r["new"] else "(রিমুভ)"
+            lines.append(f"{idx}. {old_t}\n   ➜ {new_t}")
+            rows.append([
+                {
+                    "text": f"🗑️ #{idx}: {_truncate(r['old'], 22)} ➜ {_truncate(r['new'], 16) if r['new'] else 'রিমুভ'}",
+                    "callback_data": f"pf_rdel:{channel_id}:{r['id']}",
+                    "style": "danger",
+                }
+            ])
+
+    rows.append([
+        {"text": "🔙 ফিল্টার হাব", "callback_data": f"pf_ch:{channel_id}", "style": "primary"},
+        {"text": "🏠 মেইন মেনু", "callback_data": "main_menu", "style": "primary"},
+    ])
+    send_message(chat_id, "\n".join(lines), reply_markup=inline_keyboard(rows))
+
+
 def _clear_schedule_pending(chat_id) -> None:
     db.set_pending(
         chat_id,
@@ -1236,6 +1529,8 @@ def _clear_schedule_pending(chat_id) -> None:
         schedule_channel_id=None,
         schedule_category=None,
         schedule_quality=None,
+        filter_channel_id=None,
+        filter_temp_old=None,
     )
 
 
@@ -1671,6 +1966,115 @@ def handle_callback(cq: dict) -> None:
         _clear_schedule_pending(chat_id)
         show_category_quality_hub(chat_id, cat_id)
 
+    # ---------- per-channel post filter callbacks ----------
+    elif data == "pf_menu":
+        _clear_schedule_pending(chat_id)
+        show_post_filter_menu(chat_id)
+
+    elif data.startswith("pf_ch:"):
+        ch_id = data.split(":", 1)[1]
+        _clear_schedule_pending(chat_id)
+        show_channel_post_filter_hub(chat_id, ch_id)
+
+    elif data.startswith("pf_hf:"):
+        ch_id = data.split(":", 1)[1]
+        _clear_schedule_pending(chat_id)
+        show_channel_hf_filter(chat_id, ch_id)
+
+    elif data.startswith("pf_rr:"):
+        ch_id = data.split(":", 1)[1]
+        _clear_schedule_pending(chat_id)
+        show_channel_replace_rules(chat_id, ch_id)
+
+    elif data.startswith("pf_tog:"):
+        ch_id = data.split(":", 1)[1]
+        new_en = db.toggle_channel_filter(ch_id)
+        ch_name = resolve_channel_name(ch_id)
+        msg = (
+            f"🟢 📢 {ch_name}-এর পোস্ট ফিল্টার চালু করা হয়েছে ✅"
+            if new_en
+            else f"🔴 📢 {ch_name}-এর পোস্ট ফিল্টার বন্ধ করা হয়েছে।"
+        )
+        send_message(chat_id, msg)
+        show_channel_post_filter_hub(chat_id, ch_id)
+
+    elif data.startswith("pf_sh:"):
+        ch_id = data.split(":", 1)[1]
+        ch_name = resolve_channel_name(ch_id)
+        db.set_pending(chat_id, state="awaiting_pf_old_header", filter_channel_id=ch_id, filter_temp_old=None)
+        send_message(
+            chat_id,
+            f"📌 হেডার বদল (ধাপ ১/২) — 📢 {ch_name}\n\n"
+            "আপনার ফরওয়ার্ড করা পোস্টের যে পুরোনো হেডার রিমুভ করতে চান, সেটি হুবহু কপি করে পাঠান।\n"
+            "(কোনো পুরোনো হেডার বাদ না দিয়ে শুধু নতুন হেডার বসাতে চাইলে 'skip' লিখুন)",
+            reply_markup=inline_keyboard([[{"text": "❌ বাতিল", "callback_data": f"pf_ch:{ch_id}", "style": "danger"}]]),
+        )
+
+    elif data.startswith("pf_sf:"):
+        ch_id = data.split(":", 1)[1]
+        ch_name = resolve_channel_name(ch_id)
+        db.set_pending(chat_id, state="awaiting_pf_old_footer", filter_channel_id=ch_id, filter_temp_old=None)
+        send_message(
+            chat_id,
+            f"📎 ফুটার বদল (ধাপ ১/২) — 📢 {ch_name}\n\n"
+            "আপনার ফরওয়ার্ড করা পোস্টের যে পুরোনো ফুটার রিমুভ করতে চান, সেটি হুবহু কপি করে পাঠান।\n"
+            "(কোনো পুরোনো ফুটার বাদ না দিয়ে শুধু নতুন ফুটার বসাতে চাইলে 'skip' লিখুন)",
+            reply_markup=inline_keyboard([[{"text": "❌ বাতিল", "callback_data": f"pf_ch:{ch_id}", "style": "danger"}]]),
+        )
+
+    elif data.startswith("pf_dh:"):
+        ch_id = data.split(":", 1)[1]
+        db.upsert_channel_filter(ch_id, old_header="", new_header="")
+        send_message(chat_id, "🗑️ এই চ্যানেলের হেডার বদল রুল মুছে ফেলা হয়েছে ✅")
+        show_channel_hf_filter(chat_id, ch_id)
+
+    elif data.startswith("pf_df:"):
+        ch_id = data.split(":", 1)[1]
+        db.upsert_channel_filter(ch_id, old_footer="", new_footer="")
+        send_message(chat_id, "🗑️ এই চ্যানেলের ফুটার বদল রুল মুছে ফেলা হয়েছে ✅")
+        show_channel_hf_filter(chat_id, ch_id)
+
+    elif data.startswith("pf_radd:"):
+        ch_id = data.split(":", 1)[1]
+        ch_name = resolve_channel_name(ch_id)
+        db.set_pending(chat_id, state="awaiting_pf_rule_old", filter_channel_id=ch_id, filter_temp_old=None)
+        send_message(
+            chat_id,
+            f"🔁 টেক্সট/লিংক বদল (ধাপ ১/২) — 📢 {ch_name}\n\n"
+            "পোস্টের ভেতরের যে আগের টেক্সট বা লিংক বদলাতে চান, সেটি পাঠান:",
+            reply_markup=inline_keyboard([[{"text": "❌ বাতিল", "callback_data": f"pf_rr:{ch_id}", "style": "danger"}]]),
+        )
+
+    elif data.startswith("pf_rdel:"):
+        parts = data.split(":", 2)
+        if len(parts) != 3:
+            return
+        ch_id = parts[1]
+        rid = _safe_int(parts[2])
+        if rid is not None and db.remove_channel_replace_rule(ch_id, rid):
+            send_message(chat_id, "🗑️ বদল রুলটি মুছে ফেলা হয়েছে ✅")
+        else:
+            send_message(chat_id, "রুলটি পাওয়া যায়নি।")
+        show_channel_replace_rules(chat_id, ch_id)
+
+    elif data.startswith("pf_test:"):
+        ch_id = data.split(":", 1)[1]
+        ch_name = resolve_channel_name(ch_id)
+        db.set_pending(chat_id, state="awaiting_pf_test", filter_channel_id=ch_id, filter_temp_old=None)
+        send_message(
+            chat_id,
+            f"🧪 টেস্ট প্রিভিউ — 📢 {ch_name}\n\n"
+            "একটি স্যাম্পল পোস্ট ফরওয়ার্ড করুন অথবা ক্যাপশন টেক্সট পাঠান — এই চ্যানেলে পোস্টটি ঠিক কেমন দেখাবে তা আমি দেখিয়ে দেব:",
+            reply_markup=inline_keyboard([[{"text": "❌ বাতিল", "callback_data": f"pf_ch:{ch_id}", "style": "danger"}]]),
+        )
+
+    elif data.startswith("pf_clr:"):
+        ch_id = data.split(":", 1)[1]
+        ch_name = resolve_channel_name(ch_id)
+        db.clear_channel_filter(ch_id)
+        send_message(chat_id, f"🗑️ 📢 {ch_name}-এর সব পোস্ট ফিল্টার রিসেট করা হয়েছে ✅")
+        show_channel_post_filter_hub(chat_id, ch_id)
+
     # ---------- analytics & queue manager callbacks ----------
     elif data == "analytics_menu":
         _clear_schedule_pending(chat_id)
@@ -1711,7 +2115,13 @@ def handle_callback(cq: dict) -> None:
         if not post or post.get("status") != "pending":
             send_message(chat_id, "এই পোস্টটি আর কিউতে নেই।")
             return
-        send_single_post(chat_id, post.get("file_id"), post.get("link") or "", post.get("media_type") or "photo")
+        send_single_post(
+            chat_id,
+            post.get("file_id"),
+            post.get("link") or "",
+            post.get("media_type") or "photo",
+            apply_filter=False,
+        )
         show_queue_item_detail(chat_id, post_id, page or 0)
 
     elif data.startswith("q_send:"):
@@ -2011,6 +2421,11 @@ def handle_update(update: dict) -> None:
         show_queue_manager(chat_id)
         return
 
+    if text.startswith("/filter"):
+        _clear_schedule_pending(chat_id)
+        show_post_filter_menu(chat_id)
+        return
+
     pending = db.get_pending(chat_id)
     state = pending.get("state") if pending else None
 
@@ -2081,6 +2496,150 @@ def handle_update(update: dict) -> None:
         db.set_setting("footer", text.strip())
         db.set_pending(chat_id, state=None)
         send_message(chat_id, "ফুটার সেট হয়েছে ✅", reply_markup=build_main_menu())
+        return
+
+    # ---------- per-channel post filter text flows ----------
+    if state == "awaiting_pf_old_header":
+        raw_in = (text or message.get("caption") or "").strip()
+        ch_id = pending.get("filter_channel_id") if pending else None
+        if not ch_id:
+            _clear_schedule_pending(chat_id)
+            send_message(chat_id, "চ্যানেল সিলেক্ট করা নেই।", reply_markup=build_main_menu())
+            return
+        if not raw_in:
+            send_message(chat_id, "পুরোনো হেডারের টেক্সট পাঠান (অথবা 'skip' লিখুন)।")
+            return
+        old_val = "" if raw_in.lower() in ("skip", "বাদ", "none") else raw_in
+        db.set_pending(chat_id, state="awaiting_pf_new_header", filter_channel_id=ch_id, filter_temp_old=old_val)
+        ch_name = resolve_channel_name(ch_id)
+        send_message(
+            chat_id,
+            f"📌 হেডার বদল (ধাপ ২/২) — 📢 {ch_name}\n\n"
+            "এখন এই চ্যানেলের জন্য নতুন হেডার পাঠান (টেক্সট ও লিংকসহ)।\n"
+            "(কোনো নতুন হেডার না বসিয়ে শুধু পুরোনো হেডার রিমুভ করতে চাইলে 'remove' লিখুন)",
+            reply_markup=inline_keyboard([[{"text": "❌ বাতিল", "callback_data": f"pf_ch:{ch_id}", "style": "danger"}]]),
+        )
+        return
+
+    if state == "awaiting_pf_new_header":
+        raw_in = (text or message.get("caption") or "").strip()
+        ch_id = pending.get("filter_channel_id") if pending else None
+        if not ch_id:
+            _clear_schedule_pending(chat_id)
+            send_message(chat_id, "চ্যানেল সিলেক্ট করা নেই।", reply_markup=build_main_menu())
+            return
+        if not raw_in:
+            send_message(chat_id, "নতুন হেডারের টেক্সট পাঠান (অথবা 'remove' লিখুন)।")
+            return
+        old_val = (pending.get("filter_temp_old") or "") if pending else ""
+        new_val = "" if raw_in.lower() in ("remove", "none", "খালি") else raw_in
+        db.upsert_channel_filter(ch_id, old_header=old_val, new_header=new_val, enabled=True)
+        _clear_schedule_pending(chat_id)
+        ch_name = resolve_channel_name(ch_id)
+        send_message(chat_id, f"✅ 📢 {ch_name}-এর জন্য হেডার বদল সেভ ও চালু হয়েছে!")
+        show_channel_hf_filter(chat_id, ch_id)
+        return
+
+    if state == "awaiting_pf_old_footer":
+        raw_in = (text or message.get("caption") or "").strip()
+        ch_id = pending.get("filter_channel_id") if pending else None
+        if not ch_id:
+            _clear_schedule_pending(chat_id)
+            send_message(chat_id, "চ্যানেল সিলেক্ট করা নেই।", reply_markup=build_main_menu())
+            return
+        if not raw_in:
+            send_message(chat_id, "পুরোনো ফুটারের টেক্সট পাঠান (অথবা 'skip' লিখুন)।")
+            return
+        old_val = "" if raw_in.lower() in ("skip", "বাদ", "none") else raw_in
+        db.set_pending(chat_id, state="awaiting_pf_new_footer", filter_channel_id=ch_id, filter_temp_old=old_val)
+        ch_name = resolve_channel_name(ch_id)
+        send_message(
+            chat_id,
+            f"📎 ফুটার বদল (ধাপ ২/২) — 📢 {ch_name}\n\n"
+            "এখন এই চ্যানেলের জন্য নতুন ফুটার পাঠান (টেক্সট ও লিংকসহ)।\n"
+            "(কোনো নতুন ফুটার না বসিয়ে শুধু পুরোনো ফুটার রিমুভ করতে চাইলে 'remove' লিখুন)",
+            reply_markup=inline_keyboard([[{"text": "❌ বাতিল", "callback_data": f"pf_ch:{ch_id}", "style": "danger"}]]),
+        )
+        return
+
+    if state == "awaiting_pf_new_footer":
+        raw_in = (text or message.get("caption") or "").strip()
+        ch_id = pending.get("filter_channel_id") if pending else None
+        if not ch_id:
+            _clear_schedule_pending(chat_id)
+            send_message(chat_id, "চ্যানেল সিলেক্ট করা নেই।", reply_markup=build_main_menu())
+            return
+        if not raw_in:
+            send_message(chat_id, "নতুন ফুটারের টেক্সট পাঠান (অথবা 'remove' লিখুন)।")
+            return
+        old_val = (pending.get("filter_temp_old") or "") if pending else ""
+        new_val = "" if raw_in.lower() in ("remove", "none", "খালি") else raw_in
+        db.upsert_channel_filter(ch_id, old_footer=old_val, new_footer=new_val, enabled=True)
+        _clear_schedule_pending(chat_id)
+        ch_name = resolve_channel_name(ch_id)
+        send_message(chat_id, f"✅ 📢 {ch_name}-এর জন্য ফুটার বদল সেভ ও চালু হয়েছে!")
+        show_channel_hf_filter(chat_id, ch_id)
+        return
+
+    if state == "awaiting_pf_rule_old":
+        raw_in = (text or message.get("caption") or "").strip()
+        ch_id = pending.get("filter_channel_id") if pending else None
+        if not ch_id:
+            _clear_schedule_pending(chat_id)
+            send_message(chat_id, "চ্যানেল সিলেক্ট করা নেই।", reply_markup=build_main_menu())
+            return
+        if not raw_in:
+            send_message(chat_id, "আগের যে টেক্সট বা লিংক বদলাতে চান, সেটি পাঠান।")
+            return
+        db.set_pending(chat_id, state="awaiting_pf_rule_new", filter_channel_id=ch_id, filter_temp_old=raw_in)
+        ch_name = resolve_channel_name(ch_id)
+        send_message(
+            chat_id,
+            f"🔁 টেক্সট/লিংক বদল (ধাপ ২/২) — 📢 {ch_name}\n\n"
+            "এর জায়গায় নতুন টেক্সট বা লিংক কী বসবে তা পাঠান:\n"
+            "(শুধু মুছে ফেলতে চাইলে 'remove' লিখুন)",
+            reply_markup=inline_keyboard([[{"text": "❌ বাতিল", "callback_data": f"pf_rr:{ch_id}", "style": "danger"}]]),
+        )
+        return
+
+    if state == "awaiting_pf_rule_new":
+        raw_in = (text or message.get("caption") or "").strip()
+        ch_id = pending.get("filter_channel_id") if pending else None
+        old_val = (pending.get("filter_temp_old") or "").strip() if pending else ""
+        if not ch_id or not old_val:
+            _clear_schedule_pending(chat_id)
+            send_message(chat_id, "তথ্য পাওয়া যায়নি, আবার চেষ্টা করুন।", reply_markup=build_main_menu())
+            return
+        if not raw_in:
+            send_message(chat_id, "নতুন টেক্সট বা লিংক পাঠান (অথবা 'remove' লিখুন)।")
+            return
+        new_val = "" if raw_in.lower() in ("remove", "none", "খালি") else raw_in
+        db.add_channel_replace_rule(ch_id, old_val, new_val)
+        _clear_schedule_pending(chat_id)
+        send_message(chat_id, "✅ নতুন টেক্সট/লিংক বদল রুল যুক্ত হয়েছে!")
+        show_channel_replace_rules(chat_id, ch_id)
+        return
+
+    if state == "awaiting_pf_test":
+        sample = (text or message.get("caption") or "").strip()
+        ch_id = pending.get("filter_channel_id") if pending else None
+        if not ch_id:
+            _clear_schedule_pending(chat_id)
+            send_message(chat_id, "চ্যানেল সিলেক্ট করা নেই।", reply_markup=build_main_menu())
+            return
+        if not sample:
+            send_message(chat_id, "স্যাম্পল ক্যাপশন বা টেক্সটসহ পোস্ট পাঠান।")
+            return
+        _clear_schedule_pending(chat_id)
+        ch_name = resolve_channel_name(ch_id)
+        preview_out = build_caption(sample, channel_id=ch_id)
+        send_message(
+            chat_id,
+            f"🧪 টেস্ট রেজাল্ট — 📢 {ch_name}\n"
+            "━━━━━━━━━━━━━━\n"
+            f"{preview_out or '(খালি)'}",
+        )
+        show_channel_post_filter_hub(chat_id, ch_id)
         return
 
     mode = get_order_mode()

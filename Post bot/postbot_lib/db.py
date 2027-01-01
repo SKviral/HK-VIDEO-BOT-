@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import json
 import logging
 import os
 import re
@@ -41,6 +42,8 @@ _PENDING_COLUMNS = {
     "schedule_channel_id",
     "schedule_category",
     "schedule_quality",
+    "filter_channel_id",
+    "filter_temp_old",
 }
 
 # ── Isolated MongoDB collections (never touches Shortener Bot or Approve Bot channels/data) ──
@@ -55,6 +58,7 @@ _channel_schedules_col = None      # legacy backup (read-only during one-time mi
 _category_schedules_col = None     # active (category, quality) schedules
 _scheduled_posts_col = None
 _detected_channels_col = None
+_channel_filters_col = None
 _counters_col = None
 _daily_stats_col = None
 _channel_stats_col = None
@@ -240,7 +244,7 @@ def init_db() -> None:
     global USING_MONGO, _mongo_client, _mongo_db, _mongo_initialized
     global _settings_col, _categories_col, _channels_col, _pending_col
     global _channel_schedules_col, _category_schedules_col, _scheduled_posts_col
-    global _detected_channels_col, _counters_col
+    global _detected_channels_col, _channel_filters_col, _counters_col
     global _daily_stats_col, _channel_stats_col
 
     with _lock:
@@ -276,6 +280,7 @@ def init_db() -> None:
                 _category_schedules_col = _mongo_db["postbot_category_schedules"]
                 _scheduled_posts_col = _mongo_db["postbot_scheduled_posts"]
                 _detected_channels_col = _mongo_db["postbot_detected_channels"]
+                _channel_filters_col = _mongo_db["postbot_channel_filters"]
                 _counters_col = _mongo_db["postbot_counters"]
                 _daily_stats_col = _mongo_db["postbot_daily_stats"]
                 _channel_stats_col = _mongo_db["postbot_channel_stats"]
@@ -361,6 +366,8 @@ CREATE TABLE IF NOT EXISTS pending (
     schedule_channel_id TEXT,
     schedule_category TEXT,
     schedule_quality TEXT,
+    filter_channel_id TEXT,
+    filter_temp_old TEXT,
     updated_at REAL DEFAULT (strftime('%s','now'))
 );
 
@@ -432,6 +439,17 @@ CREATE TABLE IF NOT EXISTS channel_daily_stats (
     fail_count INTEGER NOT NULL DEFAULT 0,
     last_posted_at REAL,
     PRIMARY KEY (channel_id, date_key)
+);
+
+CREATE TABLE IF NOT EXISTS channel_filters (
+    channel_id TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    old_header TEXT DEFAULT '',
+    new_header TEXT DEFAULT '',
+    old_footer TEXT DEFAULT '',
+    new_footer TEXT DEFAULT '',
+    replace_rules_json TEXT DEFAULT '[]',
+    updated_at REAL DEFAULT (strftime('%s','now'))
 );
 """
 
@@ -545,6 +563,10 @@ def _get_conn() -> sqlite3.Connection:
             conn.execute("ALTER TABLE pending ADD COLUMN schedule_category TEXT")
         if "schedule_quality" not in p_cols:
             conn.execute("ALTER TABLE pending ADD COLUMN schedule_quality TEXT")
+        if "filter_channel_id" not in p_cols:
+            conn.execute("ALTER TABLE pending ADD COLUMN filter_channel_id TEXT")
+        if "filter_temp_old" not in p_cols:
+            conn.execute("ALTER TABLE pending ADD COLUMN filter_temp_old TEXT")
         _migrate_v2_sqlite(conn)
         conn.commit()
         _conn = conn
@@ -2015,3 +2037,191 @@ def get_channel_analytics() -> list:
 
     results.sort(key=lambda x: (-x["total_ok"], -x["today_ok"], x["channel_id"]))
     return results
+
+
+# ---------- per-channel post filters (header/footer replace & text/link replace) ----------
+
+def _norm_channel_filter(doc: Optional[dict]) -> Optional[dict]:
+    if not doc:
+        return None
+    d = dict(doc)
+    d.pop("_id", None)
+    raw_rules = d.get("replace_rules")
+    if raw_rules is None and "replace_rules_json" in d:
+        try:
+            raw_rules = json.loads(d.get("replace_rules_json") or "[]")
+        except Exception:
+            raw_rules = []
+    clean_rules = []
+    if isinstance(raw_rules, list):
+        for r in raw_rules:
+            if isinstance(r, dict) and (r.get("old") or ""):
+                clean_rules.append(
+                    {
+                        "id": int(r.get("id") or (len(clean_rules) + 1)),
+                        "old": str(r.get("old") or ""),
+                        "new": str(r.get("new") or ""),
+                    }
+                )
+    return {
+        "channel_id": str(d.get("channel_id") or ""),
+        "enabled": bool(d.get("enabled", True)),
+        "old_header": str(d.get("old_header") or ""),
+        "new_header": str(d.get("new_header") or ""),
+        "old_footer": str(d.get("old_footer") or ""),
+        "new_footer": str(d.get("new_footer") or ""),
+        "replace_rules": clean_rules,
+        "updated_at": d.get("updated_at"),
+    }
+
+
+def has_filter_rules(flt: Optional[dict]) -> bool:
+    if not flt:
+        return False
+    return bool(
+        (flt.get("old_header") or "").strip()
+        or (flt.get("new_header") or "").strip()
+        or (flt.get("old_footer") or "").strip()
+        or (flt.get("new_footer") or "").strip()
+        or flt.get("replace_rules")
+    )
+
+
+def get_channel_filter(channel_id: str) -> Optional[dict]:
+    _ensure_ready()
+    cid = str(channel_id)
+    if USING_MONGO:
+        return _norm_channel_filter(_channel_filters_col.find_one({"_id": cid}))
+    with _lock:
+        conn = _get_conn()
+        row = conn.execute("SELECT * FROM channel_filters WHERE channel_id = ?", (cid,)).fetchone()
+        return _norm_channel_filter(dict(row)) if row else None
+
+
+def list_channel_filters() -> dict:
+    """Return {channel_id: filter_dict} for all channels that have filter records."""
+    _ensure_ready()
+    if USING_MONGO:
+        out = {}
+        for doc in _channel_filters_col.find({}):
+            norm = _norm_channel_filter(doc)
+            if norm and norm["channel_id"]:
+                out[norm["channel_id"]] = norm
+        return out
+    with _lock:
+        conn = _get_conn()
+        rows = conn.execute("SELECT * FROM channel_filters").fetchall()
+        out = {}
+        for r in rows:
+            norm = _norm_channel_filter(dict(r))
+            if norm and norm["channel_id"]:
+                out[norm["channel_id"]] = norm
+        return out
+
+
+def upsert_channel_filter(channel_id: str, **fields) -> dict:
+    """Create or partially update a channel's post filter settings."""
+    _ensure_ready()
+    cid = str(channel_id)
+    allowed = {"enabled", "old_header", "new_header", "old_footer", "new_footer", "replace_rules"}
+    invalid = set(fields) - allowed
+    if invalid:
+        raise ValueError(f"Invalid channel filter fields: {sorted(invalid)}")
+
+    existing = get_channel_filter(cid) or {
+        "channel_id": cid,
+        "enabled": True,
+        "old_header": "",
+        "new_header": "",
+        "old_footer": "",
+        "new_footer": "",
+        "replace_rules": [],
+    }
+    merged = dict(existing)
+    for k, v in fields.items():
+        if k == "enabled":
+            merged[k] = bool(v)
+        elif k == "replace_rules":
+            merged[k] = list(v or [])
+        else:
+            merged[k] = str(v or "")
+    merged["channel_id"] = cid
+    merged["updated_at"] = time.time()
+
+    if USING_MONGO:
+        _channel_filters_col.update_one(
+            {"_id": cid},
+            {"$set": merged},
+            upsert=True,
+        )
+        return _norm_channel_filter(merged)
+
+    with _lock:
+        conn = _get_conn()
+        conn.execute(
+            """
+            INSERT INTO channel_filters (
+                channel_id, enabled, old_header, new_header, old_footer, new_footer, replace_rules_json, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(channel_id) DO UPDATE SET
+                enabled = excluded.enabled,
+                old_header = excluded.old_header,
+                new_header = excluded.new_header,
+                old_footer = excluded.old_footer,
+                new_footer = excluded.new_footer,
+                replace_rules_json = excluded.replace_rules_json,
+                updated_at = excluded.updated_at
+            """,
+            (
+                cid,
+                1 if merged["enabled"] else 0,
+                merged["old_header"],
+                merged["new_header"],
+                merged["old_footer"],
+                merged["new_footer"],
+                json.dumps(merged["replace_rules"], ensure_ascii=False),
+                merged["updated_at"],
+            ),
+        )
+        conn.commit()
+    return _norm_channel_filter(merged)
+
+
+def toggle_channel_filter(channel_id: str) -> bool:
+    existing = get_channel_filter(channel_id)
+    new_enabled = not bool(existing["enabled"]) if existing else True
+    upsert_channel_filter(channel_id, enabled=new_enabled)
+    return new_enabled
+
+
+def add_channel_replace_rule(channel_id: str, old_text: str, new_text: str) -> dict:
+    existing = get_channel_filter(channel_id)
+    rules = list(existing["replace_rules"]) if existing else []
+    next_id = max((int(r["id"]) for r in rules), default=0) + 1
+    rules.append({"id": next_id, "old": str(old_text), "new": str(new_text)})
+    return upsert_channel_filter(channel_id, replace_rules=rules, enabled=True)
+
+
+def remove_channel_replace_rule(channel_id: str, rule_id: int) -> bool:
+    existing = get_channel_filter(channel_id)
+    if not existing:
+        return False
+    rid = int(rule_id)
+    rules = [r for r in existing["replace_rules"] if int(r["id"]) != rid]
+    if len(rules) == len(existing["replace_rules"]):
+        return False
+    upsert_channel_filter(channel_id, replace_rules=rules)
+    return True
+
+
+def clear_channel_filter(channel_id: str) -> None:
+    _ensure_ready()
+    cid = str(channel_id)
+    if USING_MONGO:
+        _channel_filters_col.delete_one({"_id": cid})
+        return
+    with _lock:
+        conn = _get_conn()
+        conn.execute("DELETE FROM channel_filters WHERE channel_id = ?", (cid,))
+        conn.commit()
