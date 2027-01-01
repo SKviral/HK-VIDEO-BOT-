@@ -565,6 +565,72 @@ def _format_eta(target_ts: Optional[float], is_active: bool) -> str:
     return f"~{days} দিন {rem_h} ঘ." if rem_h else f"~{days} দিন পর"
 
 
+def _format_duration_bn(total_seconds: float) -> str:
+    """Format a queue runway duration cleanly in Bengali (e.g., '45 মিনিট', '12 ঘন্টা', '1 দিন', '2 দিন 6 ঘন্টা')."""
+    secs = max(0.0, float(total_seconds))
+    if secs < 60:
+        return "১ মিনিটের কম"
+    total_mins = max(1, int(round(secs / 60.0)))
+    if total_mins < 60:
+        return f"{total_mins} মিনিট"
+    total_hours, rem_mins = divmod(total_mins, 60)
+    if total_hours < 24:
+        return f"{total_hours} ঘন্টা {rem_mins} মিনিট" if rem_mins else f"{total_hours} ঘন্টা"
+    days, rem_hours = divmod(total_hours, 24)
+    if rem_mins >= 30:
+        rem_hours += 1
+        if rem_hours == 24:
+            days += 1
+            rem_hours = 0
+    return f"{days} দিন {rem_hours} ঘন্টা" if rem_hours else f"{days} দিন"
+
+
+def _compute_queue_runway(pending_cnt: int, sched: Optional[dict]) -> Optional[dict]:
+    """Calculate how long `pending_cnt` queued posts will last at `sched`'s interval and exact finish time."""
+    if pending_cnt <= 0 or not sched:
+        return None
+    interval_mins = int(sched.get("interval_minutes") or 0)
+    if interval_mins < 1:
+        return None
+    interval_sec = interval_mins * 60
+    is_active = bool(sched.get("is_active"))
+    now = time.time()
+
+    if is_active:
+        next_run = sched.get("next_run_at")
+        first_wait = max(0.0, float(next_run) - now) if next_run else 0.0
+        remaining_sec = first_wait + max(0, pending_cnt - 1) * interval_sec
+        finish_ts = now + remaining_sec
+        finish_str = db.get_local_now(finish_ts).strftime("%d %b, %I:%M %p")
+        return {
+            "is_active": True,
+            "seconds": remaining_sec,
+            "duration_txt": _format_duration_bn(remaining_sec),
+            "finish_ts": finish_ts,
+            "finish_str": finish_str,
+        }
+
+    total_sec = pending_cnt * interval_sec
+    return {
+        "is_active": False,
+        "seconds": total_sec,
+        "duration_txt": _format_duration_bn(total_sec),
+        "finish_ts": None,
+        "finish_str": None,
+    }
+
+
+def _format_runway_line(pending_cnt: int, sched: Optional[dict]) -> str:
+    if pending_cnt <= 0:
+        return "কিউ খালি"
+    rw = _compute_queue_runway(pending_cnt, sched)
+    if not rw:
+        return "টাইম সেট করা হয়নি"
+    if rw["is_active"]:
+        return f"{rw['duration_txt']} (শেষ: {rw['finish_str']})"
+    return f"{rw['duration_txt']} চলবে (বিরতিতে ⏸️)"
+
+
 def _truncate(text: str, limit: int = 38) -> str:
     clean = " ".join((text or "").split())
     if not clean:
@@ -663,11 +729,14 @@ def show_category_quality_hub(chat_id, cat_id: int) -> None:
         if sc:
             icon = "▶️" if sc["is_active"] else "⏸️"
             eta = _format_eta(sc.get("next_run_at"), sc["is_active"]) if cnt > 0 else "খালি"
+            rw = _compute_queue_runway(cnt, sc)
+            rw_part = f" | ⏳ {rw['duration_txt']}" if rw else ""
             meta = f"{cnt}টি | {format_interval(sc['interval_minutes'])} {icon}"
             if cnt > 0 and sc["is_active"]:
-                lines.append(f"• {qlbl}: {cnt}টি ({eta})")
+                end_part = f" (শেষ: {rw['finish_str']})" if rw else ""
+                lines.append(f"• {qlbl}: {cnt}টি ({eta}{rw_part}{end_part})")
             elif cnt > 0:
-                lines.append(f"• {qlbl}: {cnt}টি (বিরতিতে ⏸️)")
+                lines.append(f"• {qlbl}: {cnt}টি (বিরতিতে ⏸️{rw_part})")
             style = "success" if sc["is_active"] else "primary"
         else:
             meta = f"{cnt}টি | টাইম নেই"
@@ -721,6 +790,7 @@ def show_quality_schedule_dashboard(chat_id, cat_id: int, quality: str) -> None:
         else ""
     )
 
+    runway_txt = _format_runway_line(pending_cnt, sched)
     text = (
         f"⏰ কিউ ও শিডিউল ড্যাশবোর্ড\n\n"
         f"📁 ক্যাটাগরি: {_cat_display(cat_name)} (📢 {len(channels)} টি চ্যানেল)\n"
@@ -728,7 +798,8 @@ def show_quality_schedule_dashboard(chat_id, cat_id: int, quality: str) -> None:
         f"📥 কিউতে থাকা পোস্ট: {pending_cnt} টি\n"
         f"⏱️ ইন্টারভাল টাইম: {interval_txt}\n"
         f"📌 স্ট্যাটাস: {status_txt}\n"
-        f"🕒 পরবর্তী পোস্ট: {eta_txt}"
+        f"🕒 পরবর্তী পোস্ট: {eta_txt}\n"
+        f"⏳ কিউ চলবে: {runway_txt}"
         f"{warn_ch}\n\n"
         "এই কোয়ালিটি চালু করলে নির্দিষ্ট সময় পরপর কিউয়ের পোস্টগুলো এই ক্যাটাগরির সব চ্যানেলে অটোমেটিক পোস্ট হবে।"
     )
@@ -812,6 +883,26 @@ def show_analytics_dashboard(chat_id) -> None:
         else ""
     )
 
+    runway_lines = []
+    for sc in schedules:
+        c_name = sc["category"]
+        q_name = sc["quality"]
+        q_cnt = db.count_pending_scheduled_posts(category=c_name, quality=q_name)
+        if q_cnt > 0:
+            rw = _compute_queue_runway(q_cnt, sc)
+            if rw:
+                if rw["is_active"]:
+                    runway_lines.append(
+                        f"   • {_quality_icon(q_name)} {_cat_display(c_name)} ({q_name.title()}): "
+                        f"{q_cnt}টি → ⏳ {rw['duration_txt']} (শেষ: {rw['finish_str']})"
+                    )
+                else:
+                    runway_lines.append(
+                        f"   • {_quality_icon(q_name)} {_cat_display(c_name)} ({q_name.title()}): "
+                        f"{q_cnt}টি → ⏳ {rw['duration_txt']} (বিরতি ⏸️)"
+                    )
+    runway_block = ("\n⏳ কিউ শেষ হওয়ার হিসাব:\n" + "\n".join(runway_lines[:10])) if runway_lines else ""
+
     text = (
         "📊 পোস্ট অ্যানালিটিক্স ড্যাশবোর্ড\n\n"
         f"✅ সর্বমোট সফল পোস্ট: {stats['total_ok']} টি\n"
@@ -830,6 +921,7 @@ def show_analytics_dashboard(chat_id) -> None:
         "📥 বর্তমান কিউ স্ট্যাটাস:\n"
         f"   • কিউতে আছে: {total_q} টি পোস্ট ({q_cats} টি ক্যাটাগরিতে)\n"
         f"   • কোয়ালিটি শিডিউল চালু: {active_sched} টি | বিরতিতে: {paused_sched} টি"
+        f"{runway_block}"
     )
 
     q_btn = f"📥 কিউ ম্যানেজার ({total_q})" if total_q > 0 else "📥 কিউ ম্যানেজার"
@@ -961,6 +1053,16 @@ def show_queue_manager(chat_id) -> None:
             q_detail = f"🔥{by_q['high']} ⚡{by_q['medium']} 🌿{by_q['low']}"
             act_txt = f" ({active_icons} ▶️)" if active_icons else " (⏸️)"
             lines.append(f"• 📁 {_cat_display(cname)} [📢{ch_n}]: {q_detail}{act_txt}")
+            sc_by_q = {s["quality"]: s for s in c_scheds}
+            for qual in db.QUALITIES:
+                q_cnt = by_q.get(qual, 0)
+                if q_cnt <= 0:
+                    continue
+                rw = _compute_queue_runway(q_cnt, sc_by_q.get(qual))
+                if rw and rw["is_active"]:
+                    lines.append(f"   └ {_quality_label(qual)}: {q_cnt}টি → ⏳ {rw['duration_txt']} (শেষ: {rw['finish_str']})")
+                elif rw:
+                    lines.append(f"   └ {_quality_label(qual)}: {q_cnt}টি → ⏳ {rw['duration_txt']} (বিরতি ⏸️)")
         status_tag = f"{active_icons} ▶️" if active_icons else "⏸️"
         style = "success" if (cnt > 0 and active_icons) else "primary"
         rows.append([
@@ -1022,12 +1124,14 @@ def show_quality_queue_page(chat_id, cat_id: int, quality: str, page: int = 0) -
         else []
     )
 
+    runway_txt = _format_runway_line(total, sched)
     lines = [
         f"📥 কিউ লিস্ট — 📁 {_cat_display(cat_name)}\n",
         f"🎯 কোয়ালিটি: {_quality_label(qual)} | 📢 চ্যানেল: {len(channels)} টি",
         f"📦 মোট কিউ পোস্ট: {total} টি (পৃষ্ঠা {page + 1}/{total_pages})",
         f"⏱️ ইন্টারভাল: {interval_txt} | স্ট্যাটাস: {status_txt}",
-        f"🕒 পরবর্তী পোস্ট: {eta_txt}\n",
+        f"🕒 পরবর্তী পোস্ট: {eta_txt}",
+        f"⏳ কিউ চলবে: {runway_txt}\n",
     ]
 
     rows = []
