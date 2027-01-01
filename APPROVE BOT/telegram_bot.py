@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import sqlite3
+import sys
 import tempfile
 import traceback
 from datetime import datetime, timedelta
@@ -36,11 +37,20 @@ try:
 except ImportError:
     MongoClient = None
 
+_ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _ROOT_DIR not in sys.path:
+    sys.path.insert(0, _ROOT_DIR)
+try:
+    import shared_channels
+except Exception:
+    shared_channels = None
+
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from telegram import (
     Bot,
     Chat,
     ChatJoinRequest,
+    ChatMember,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     InputMediaPhoto,
@@ -53,6 +63,7 @@ from telegram.ext import (
     Application,
     CallbackQueryHandler,
     ChatJoinRequestHandler,
+    ChatMemberHandler,
     CommandHandler,
     ContextTypes,
     MessageHandler,
@@ -446,47 +457,63 @@ def get_channel(channel_id: int) -> Optional[dict]:
         return None
 
 
-def upsert_channel(channel_id: int, title: str, username: str, invite_link: str, added_by: int):
+def upsert_channel(channel_id: int, title: str, username: str, invite_link: str, added_by: int, category: Optional[str] = None):
+    clean_cat = str(category).strip() if category and str(category).strip() else None
     if USING_MONGO:
         try:
+            set_fields = {
+                "channel_id": channel_id,
+                "title": title,
+                "username": username,
+                "invite_link": invite_link,
+                "added_by": added_by,
+            }
+            set_on_insert = {
+                "auto_accept": 1,
+                "delay_seconds": 0,
+                "silent_mode": 0,
+                "welcome_msg": None,
+                "welcome_photo": None,
+                "welcome_buttons": [],
+                "request_msg_enabled": 0,
+                "request_msg": None,
+                "request_photo": None,
+                "request_buttons": [],
+                "added_at": datetime.utcnow().isoformat(),
+            }
+            if clean_cat:
+                set_fields["category"] = clean_cat
+            else:
+                set_on_insert["category"] = "Uncategorized"
             channels_col.update_one(
                 {"channel_id": channel_id},
-                {
-                    "$set": {
-                        "channel_id": channel_id,
-                        "title": title,
-                        "username": username,
-                        "invite_link": invite_link,
-                        "added_by": added_by
-                    },
-                    "$setOnInsert": {
-                        "auto_accept": 1,
-                        "delay_seconds": 0,
-                        "silent_mode": 0,
-                        "welcome_msg": None,
-                        "welcome_photo": None,
-                        "welcome_buttons": [],
-                        "request_msg_enabled": 0,
-                        "request_msg": None,
-                        "request_photo": None,
-                        "request_buttons": [],
-                        "category": "Uncategorized",
-                        "added_at": datetime.utcnow().isoformat()
-                    }
-                },
-                upsert=True
+                {"$set": set_fields, "$setOnInsert": set_on_insert},
+                upsert=True,
             )
+            eff_cat = clean_cat or ((channels_col.find_one({"channel_id": channel_id}, {"category": 1}) or {}).get("category") or "")
+            _wc_publish_approve(channel_id, title=title, username=username, invite_link=invite_link, category=eff_cat, clear_dismiss=True)
             return
         except Exception as e:
             logger.error(f"upsert_channel mongo error: {e}")
     try:
         with get_db() as conn:
-            conn.execute("""
-                INSERT INTO channels (channel_id, title, username, invite_link, added_by)
-                VALUES (?,?,?,?,?)
-                ON CONFLICT(channel_id) DO UPDATE SET title=excluded.title,
-                    username=excluded.username, invite_link=excluded.invite_link
-            """, (channel_id, title, username, invite_link, added_by))
+            if clean_cat:
+                conn.execute("""
+                    INSERT INTO channels (channel_id, title, username, invite_link, category, added_by)
+                    VALUES (?,?,?,?,?,?)
+                    ON CONFLICT(channel_id) DO UPDATE SET title=excluded.title,
+                        username=excluded.username, invite_link=excluded.invite_link,
+                        category=excluded.category
+                """, (channel_id, title, username, invite_link, clean_cat, added_by))
+            else:
+                conn.execute("""
+                    INSERT INTO channels (channel_id, title, username, invite_link, added_by)
+                    VALUES (?,?,?,?,?)
+                    ON CONFLICT(channel_id) DO UPDATE SET title=excluded.title,
+                        username=excluded.username, invite_link=excluded.invite_link
+                """, (channel_id, title, username, invite_link, added_by))
+        eff_cat = clean_cat or ((get_channel(channel_id) or {}).get("category") or "")
+        _wc_publish_approve(channel_id, title=title, username=username, invite_link=invite_link, category=eff_cat, clear_dismiss=True)
     except Exception as e:
         logger.error(f"upsert_channel sqlite error: {e}")
 
@@ -506,6 +533,16 @@ def update_channel_setting(channel_id: int, key: str, value):
                 {"channel_id": channel_id},
                 {"$set": {key: value}}
             )
+            if key == "category":
+                ch = get_channel(channel_id) or {}
+                _wc_publish_approve(
+                    channel_id,
+                    title=ch.get("title") or "",
+                    username=ch.get("username") or "",
+                    invite_link=ch.get("invite_link") or "",
+                    category=str(value or ""),
+                    clear_dismiss=True,
+                )
             return
         except Exception as e:
             logger.error(f"update_channel_setting mongo error: {e}")
@@ -513,8 +550,306 @@ def update_channel_setting(channel_id: int, key: str, value):
         val_to_save = json.dumps(value) if isinstance(value, (list, dict)) else value
         with get_db() as conn:
             conn.execute(f"UPDATE channels SET {key}=? WHERE channel_id=?", (val_to_save, channel_id))
+        if key == "category":
+            ch = get_channel(channel_id) or {}
+            _wc_publish_approve(
+                channel_id,
+                title=ch.get("title") or "",
+                username=ch.get("username") or "",
+                invite_link=ch.get("invite_link") or "",
+                category=str(value or ""),
+                clear_dismiss=True,
+            )
     except Exception as e:
         logger.error(f"update_channel_setting sqlite error: {e}")
+
+
+# ─── SHARED WAITING CHANNEL HUB & AUTO-DETECT HELPERS ───────────────────────
+_WC_BOOTSTRAPPED = False
+_DC_RECENT_NOTIFY: dict[int, float] = {}
+
+
+def _wc_publish_approve(channel_id, title: str = "", username: str = "", invite_link: str = "",
+                        category: str = "", clear_dismiss: bool = False):
+    if not shared_channels:
+        return None
+    try:
+        return shared_channels.publish_channel(
+            channel_id=str(channel_id),
+            title=title,
+            username=username,
+            invite_link=invite_link,
+            category=category,
+            source_bot="approve_bot",
+            clear_dismiss_for="approve_bot" if clear_dismiss else None,
+        )
+    except Exception as e:
+        logger.warning(f"ApproveBot WaitingChannel publish error: {e}")
+        return None
+
+
+def _wc_ensure_bootstrapped():
+    global _WC_BOOTSTRAPPED
+    if _WC_BOOTSTRAPPED or not shared_channels:
+        return
+    try:
+        shared_channels.sync_existing_mongo_channels()
+        _WC_BOOTSTRAPPED = True
+    except Exception as e:
+        logger.debug(f"ApproveBot WaitingChannel bootstrap skipped: {e}")
+
+
+def _wc_existing_sets() -> tuple[set[str], set[str]]:
+    ids, unames = set(), set()
+    for ch in get_channels():
+        cid = str(ch.get("channel_id") or "").strip()
+        if cid:
+            ids.add(cid)
+        un = str(ch.get("username") or "").strip().lstrip("@").lower()
+        if un:
+            unames.add(un)
+    return ids, unames
+
+
+def _wc_list(include_dismissed: bool = False) -> list[dict]:
+    if not shared_channels:
+        return []
+    _wc_ensure_bootstrapped()
+    ids, unames = _wc_existing_sets()
+    try:
+        return shared_channels.list_waiting_for(
+            "approve_bot",
+            existing_channel_ids=ids,
+            existing_usernames=unames,
+            include_dismissed=include_dismissed,
+        )
+    except Exception as e:
+        logger.warning(f"ApproveBot _wc_list error: {e}")
+        return []
+
+
+def _wc_count() -> int:
+    try:
+        return len(_wc_list())
+    except Exception:
+        return 0
+
+
+def _all_known_categories() -> list[str]:
+    seen = {}
+    for ch in get_channels():
+        c = shared_channels.clean_category(ch.get("category")) if shared_channels else str(ch.get("category") or "").strip()
+        if c and c.lower() != "uncategorized" and c.lower() not in seen:
+            seen[c.lower()] = c
+    if shared_channels:
+        for d in _wc_list(include_dismissed=True):
+            c = shared_channels.clean_category(d.get("category"))
+            if c and c.lower() not in seen:
+                seen[c.lower()] = c
+    return sorted(seen.values(), key=str.lower)
+
+
+async def _wc_import_channel(bot: Bot, item: dict, added_by: int, category_override: Optional[str] = None) -> tuple[bool, str, Optional[int]]:
+    """ওয়েটিং চ্যানেল থেকে ১-ক্লিকে Approve Bot-এ চ্যানেল (ও ক্যাটাগরি) যোগ করে।"""
+    raw_cid = str(item.get("channel_id") or "").strip()
+    if not raw_cid:
+        return False, "চ্যানেল আইডি খালি।", None
+    target = shared_channels.to_int_channel_id(raw_cid) if shared_channels else None
+    chat_ref = target if target is not None else raw_cid
+    try:
+        chat: Chat = await bot.get_chat(chat_ref)
+    except Exception as e:
+        return False, f"চ্যানেল খুঁজে পাওয়া যায়নি ({redact(e)[:80]})। আগে Approve Bot-কে চ্যানেলে Admin বানান।", None
+    try:
+        me = await bot.get_me()
+        mem = await bot.get_chat_member(chat.id, me.id)
+        if mem.status not in (ChatMember.ADMINISTRATOR, ChatMember.OWNER):
+            return False, "Approve Bot এখনো এই চ্যানেলে Admin নয়! আগে Admin বানান।", None
+    except Exception as e:
+        return False, f"অ্যাডমিন যাচাই ব্যর্থ ({redact(e)[:80]})।", None
+
+    invite = await make_invite_link(bot, chat.id, chat.username or "")
+    cat_val = category_override if category_override is not None else (item.get("category") or "")
+    clean_cat = (shared_channels.clean_category(cat_val) if shared_channels else str(cat_val or "").strip()) or "Uncategorized"
+    title = chat.title or item.get("title") or str(chat.id)
+    upsert_channel(chat.id, title, chat.username or "", invite, added_by, category=clean_cat)
+    cat_note = f" · 📂 <b>{esc(clean_cat)}</b>" if clean_cat != "Uncategorized" else ""
+    return True, f"✅ <b>{esc(title)}</b> সফলভাবে যোগ হয়েছে!{cat_note}", chat.id
+
+
+def _kb_waiting_list(page: int = 0) -> tuple[str, InlineKeyboardMarkup]:
+    items = _wc_list()
+    per_page = 6
+    total = len(items)
+    max_page = max(0, (total - 1) // per_page)
+    page = max(0, min(page, max_page))
+    chunk = items[page * per_page : (page + 1) * per_page]
+    ids, unames = _wc_existing_sets()
+    dismissed_cnt = shared_channels.count_dismissed_for("approve_bot", ids, unames) if shared_channels else 0
+
+    rows = []
+    if not chunk:
+        txt = (
+            "⏳ <b>ওয়েটিং চ্যানেল</b>\n"
+            f"{'─'*26}\n"
+            "✅ এখন কোনো ওয়েটিং চ্যানেল নেই!\n\n"
+            "💡 <i>অন্য কোনো কানেক্টেড বটে (যেমন Shortener Bot) নতুন চ্যানেল অ্যাড করলে বা এই বট অ্যাডমিন হলে তা এখানে স্বয়ংক্রিয়ভাবে দেখাবে।</i>"
+        )
+    else:
+        lines = [
+            f"⏳ <b>ওয়েটিং চ্যানেল ({total}টি)</b>",
+            "─" * 26,
+            "অন্য বটে অ্যাড করা বা অটো-ডিটেক্ট হওয়া চ্যানেলগুলো এক ক্লিকে ক্যাটাগরিসহ যোগ করুন:\n",
+        ]
+        for it in chunk:
+            ttl = it.get("title") or it.get("channel_id") or "?"
+            cat_nm = it.get("category") or ""
+            src = it.get("source_label") or "Bot"
+            cat_badge = f" · 📂 {cat_nm}" if cat_nm else ""
+            lines.append(
+                f"• <b>{esc(ttl)}</b> (<code>{esc(it.get('channel_id'))}</code>)\n"
+                f"   🏷 {esc(src)}{esc(cat_badge)}"
+            )
+            btn_lbl = f"➕ {str(ttl)[:20]}" + (f" [📂 {cat_nm[:12]}]" if cat_nm else "")
+            rows.append([
+                InlineKeyboardButton(btn_lbl, callback_data=f"wc:add:{it['wc_id']}"),
+                InlineKeyboardButton("⚙️", callback_data=f"wc:view:{it['wc_id']}"),
+                InlineKeyboardButton("✖", callback_data=f"wc:dis:{it['wc_id']}"),
+            ])
+        txt = "\n".join(lines)
+        nav = []
+        if page > 0:
+            nav.append(InlineKeyboardButton("◀️", callback_data=f"wc:list:{page - 1}"))
+        if total > per_page:
+            nav.append(InlineKeyboardButton(f"{page + 1}/{max_page + 1}", callback_data="noop"))
+        if (page + 1) * per_page < total:
+            nav.append(InlineKeyboardButton("▶️", callback_data=f"wc:list:{page + 1}"))
+        if nav:
+            rows.append(nav)
+        rows.append([InlineKeyboardButton(f"⚡ সবগুলো এক ক্লিকে যোগ ({total}টি)", callback_data="wc:all")])
+
+    if dismissed_cnt > 0:
+        rows.append([InlineKeyboardButton(f"🔄 বাদ দেওয়া ফিরিয়ে আনুন ({dismissed_cnt}টি)", callback_data="wc:rst")])
+    rows.append([
+        InlineKeyboardButton("🔄 রিফ্রেশ", callback_data=f"wc:list:{page}"),
+        InlineKeyboardButton("🔙 মেনু", callback_data="menu:main"),
+    ])
+    return txt, InlineKeyboardMarkup(rows)
+
+
+def _kb_waiting_detail(item: dict) -> tuple[str, InlineKeyboardMarkup]:
+    wc_id = item["wc_id"]
+    ttl = item.get("title") or item.get("channel_id") or "?"
+    cat_nm = item.get("category") or ""
+    src = item.get("source_label") or "Bot"
+    uname = f"@{item['username']}" if item.get("username") else "🔒 প্রাইভেট"
+    txt = (
+        f"⏳ <b>ওয়েটিং চ্যানেল ডিটেইলস</b>\n"
+        f"{'─'*26}\n"
+        f"📡 <b>{esc(ttl)}</b>\n"
+        f"🆔 <code>{esc(item.get('channel_id'))}</code> | {uname}\n"
+        f"🏷 সোর্স: <b>{esc(src)}</b>\n"
+        f"📂 ক্যাটাগরি: <b>{esc(cat_nm) if cat_nm else 'Uncategorized'}</b>\n\n"
+        f"এক ক্লিকে যোগ করুন অথবা অন্য ক্যাটাগরি বেছে নিন:"
+    )
+    add_lbl = f"✅ ১-ক্লিকে যোগ (📂 {cat_nm[:16]})" if cat_nm else "✅ ১-ক্লিকে যোগ (Uncategorized)"
+    rows = [
+        [InlineKeyboardButton(add_lbl, callback_data=f"wc:add:{wc_id}")],
+        [InlineKeyboardButton("📂 অন্য ক্যাটাগরি বেছে যোগ করুন", callback_data=f"wc:cats:{wc_id}")],
+        [
+            InlineKeyboardButton("❌ বাদ দিন", callback_data=f"wc:dis:{wc_id}"),
+            InlineKeyboardButton("🔙 ব্যাক", callback_data="wc:list:0"),
+        ],
+    ]
+    return txt, InlineKeyboardMarkup(rows)
+
+
+async def handle_my_chat_member(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """বটকে কোনো চ্যানেল/সুপারগ্রুপে Admin বানালে স্বয়ংক্রিয়ভাবে অ্যাডমিনদের মেসেজ দেয় ও ওয়েটিং হাবে পাঠায়।"""
+    mcm = update.my_chat_member
+    if not mcm or not mcm.chat:
+        return
+    chat = mcm.chat
+    if chat.type not in (Chat.CHANNEL, Chat.SUPERGROUP):
+        return
+    old_status = mcm.old_chat_member.status if mcm.old_chat_member else ChatMember.LEFT
+    new_status = mcm.new_chat_member.status if mcm.new_chat_member else ChatMember.LEFT
+    actor_id = mcm.from_user.id if mcm.from_user else None
+    actor_name = esc(mcm.from_user.first_name) if mcm.from_user and mcm.from_user.first_name else "অজানা"
+    adder = f"{actor_name} (<code>{actor_id}</code>)" if actor_id else "অজানা"
+    ch_id = chat.id
+    title = chat.title or str(ch_id)
+    uname = chat.username or ""
+
+    # নোটিফিকেশন প্রাপক: যিনি অ্যাড করেছেন (অ্যাডমিন হলে) + সব সুপার অ্যাডমিন
+    recipients = []
+    if actor_id and is_admin(actor_id):
+        recipients.append(actor_id)
+    for aid in ADMIN_IDS:
+        if aid not in recipients:
+            recipients.append(aid)
+
+    # ✅ বট অ্যাডমিন হয়েছে (বা আগে থেকে অ্যাডমিন থাকলেও এখনো বটে সেভ না থাকলে)
+    already = get_channel(ch_id)
+    if new_status == ChatMember.ADMINISTRATOR and (old_status != ChatMember.ADMINISTRATOR or already is None):
+        now_ts = time.time()
+        if old_status == ChatMember.ADMINISTRATOR and (now_ts - _DC_RECENT_NOTIFY.get(ch_id, 0) < 30):
+            return
+        _DC_RECENT_NOTIFY[ch_id] = now_ts
+
+        shared_doc = _wc_publish_approve(ch_id, title=title, username=uname, clear_dismiss=True)
+        known_cat = (shared_doc or {}).get("category") or ""
+        wc_id = (shared_doc or {}).get("wc_id") or ""
+        can_invite = bool(getattr(mcm.new_chat_member, "can_invite_users", False))
+        perm_warn = "" if can_invite else "\n⚠️ <b>বটের 'Invite Users' পারমিশন নেই!</b> জয়েন রিকুয়েস্ট একসেপ্ট করতে এটি চালু করুন।\n"
+        cat_line = f"📂 প্রস্তাবিত ক্যাটাগরি: <b>{esc(known_cat)}</b>\n" if known_cat else ""
+        saved_note = "\nℹ️ <i>এই চ্যানেলটি আগে থেকেই Approve Bot-এ সেভ আছে।</i>" if already else ""
+
+        rows = []
+        if not already:
+            if wc_id:
+                save_lbl = f"✅ ১-ক্লিকে সেভ (📂 {known_cat[:16]})" if known_cat else "✅ ১-ক্লিকে সেভ করুন"
+                rows.append([InlineKeyboardButton(save_lbl, callback_data=f"wc:add:{wc_id}")])
+                rows.append([InlineKeyboardButton("📂 অন্য ক্যাটাগরি বেছে সেভ", callback_data=f"wc:cats:{wc_id}")])
+                rows.append([InlineKeyboardButton("❌ সেভ করবো না", callback_data=f"wc:dis:{wc_id}")])
+            else:
+                rows.append([InlineKeyboardButton("✅ ১-ক্লিকে সেভ করুন", callback_data=f"dc:save:{ch_id}")])
+
+        txt = (
+            f"🎉 <b>নতুন চ্যানেলে Approve Bot-কে Admin বানানো হয়েছে!</b>\n\n"
+            f"📡 <b>{esc(title)}</b>\n"
+            f"🆔 <code>{ch_id}</code>" + (f" | @{esc(uname)}" if uname else " | 🔒 প্রাইভেট") + "\n"
+            f"👤 অ্যাড করেছেন: {adder}\n"
+            f"{cat_line}{perm_warn}{saved_note}"
+        )
+        if not already:
+            txt += "\n❓ <b>চ্যানেলটি Approve Bot-এ সেভ করবেন?</b> 👇"
+
+        kb = InlineKeyboardMarkup(rows) if rows else None
+        for rid in recipients:
+            try:
+                await ctx.bot.send_message(rid, txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+            except Exception as e:
+                logger.warning(f"ApproveBot my_chat_member notify {rid} failed: {redact(e)}")
+        return
+
+    # ⚠️ বটকে অ্যাডমিন থেকে সরানো হয়েছে
+    if old_status == ChatMember.ADMINISTRATOR and new_status != ChatMember.ADMINISTRATOR and already:
+        txt = (
+            f"⚠️ <b>Approve Bot-কে একটি চ্যানেল থেকে সরানো হয়েছে!</b>\n\n"
+            f"📡 <b>{esc(title)}</b>\n🆔 <code>{ch_id}</code>\n"
+            f"👤 সরিয়েছেন: {adder}\n\n"
+            f"চ্যানেলটি তালিকা থেকে সরিয়ে দিতে চান?"
+        )
+        kb = InlineKeyboardMarkup([[
+            InlineKeyboardButton("🗑️ তালিকা থেকে মুছুন", callback_data=f"ch:remove:{ch_id}"),
+            InlineKeyboardButton("📌 রেখে দিন", callback_data="menu:main"),
+        ]])
+        for rid in recipients:
+            try:
+                await ctx.bot.send_message(rid, txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+            except Exception as e:
+                logger.warning(f"ApproveBot removal notify {rid} failed: {redact(e)}")
 
 
 def remove_channel(channel_id: int):
@@ -1151,11 +1486,14 @@ def admin_only(func):
 # ─── KEYBOARD BUILDERS ───────────────────────────────────────────────────────
 def kb_main_menu() -> InlineKeyboardMarkup:
     held = len(get_pending_queue())
+    wc_cnt = _wc_count()
+    wc_txt = f"⏳ ওয়েটিং চ্যানেল ({wc_cnt})" if wc_cnt else "⏳ ওয়েটিং চ্যানেল"
     hold_txt = "🛑 হোল্ড মোড: চালু ✅ (বন্ধ করুন)" if hold_enabled() else "🟢 হোল্ড মোড: বন্ধ (চালু করুন)"
     return InlineKeyboardMarkup([
         [InlineKeyboardButton(hold_txt, callback_data="hold:toggle")],
         [InlineKeyboardButton(f"✅ সব পেন্ডিং একসেপ্ট করুন ({held})", callback_data="hold:bulk_ask")],
-        [InlineKeyboardButton("📡 চ্যানেল ম্যানেজমেন্ট", callback_data="menu:channels")],
+        [InlineKeyboardButton("📡 চ্যানেল ম্যানেজমেন্ট", callback_data="menu:channels"),
+         InlineKeyboardButton(wc_txt, callback_data="wc:list:0")],
         [InlineKeyboardButton("📢 ব্রডকাস্ট পোস্ট", callback_data="menu:broadcast")],
         [InlineKeyboardButton("📊 স্ট্যাটিস্টিক্স",       callback_data="menu:stats"),
          InlineKeyboardButton("⏳ পেন্ডিং কিউ",           callback_data="menu:queue")],
@@ -1187,6 +1525,9 @@ def kb_channels_list(page=0) -> InlineKeyboardMarkup:
         nav.append(InlineKeyboardButton("▶️", callback_data=f"ch:list:{page+1}"))
     if nav:
         rows.append(nav)
+    wc_cnt = _wc_count()
+    wc_txt = f"⏳ ওয়েটিং চ্যানেল ({wc_cnt})" if wc_cnt else "⏳ ওয়েটিং চ্যানেল"
+    rows.append([InlineKeyboardButton(wc_txt, callback_data="wc:list:0")])
     rows.append([InlineKeyboardButton("➕ নতুন চ্যানেল যোগ করুন", callback_data="ch:add_guide")])
     rows.append([InlineKeyboardButton("🔙 মেনু", callback_data="menu:main")])
     return InlineKeyboardMarkup(rows)
@@ -1978,6 +2319,178 @@ async def _dispatch_callback(q, uid: int, data: str, ctx: ContextTypes.DEFAULT_T
 
     # ── NOOP ──
     if data == "noop":
+        return
+
+    # ── WAITING CHANNELS & AUTO-DETECT ──
+    if data.startswith("wc:list:"):
+        USER_STATES.pop(uid, None)
+        try: page = int(data.split(":")[-1])
+        except ValueError: page = 0
+        txt, kb = _kb_waiting_list(page)
+        await q.edit_message_text(txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+        return
+
+    if data.startswith("wc:view:"):
+        wc_id = data.split(":", 2)[2]
+        item = shared_channels.get_by_wc_id(wc_id) if shared_channels else None
+        if not item:
+            await _ans("⚠️ চ্যানেল পাওয়া যায়নি!", show_alert=True)
+            txt, kb = _kb_waiting_list(0)
+            await q.edit_message_text(txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+            return
+        txt, kb = _kb_waiting_detail(item)
+        await q.edit_message_text(txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+        return
+
+    if data.startswith("wc:add:"):
+        wc_id = data.split(":", 2)[2]
+        item = shared_channels.get_by_wc_id(wc_id) if shared_channels else None
+        if not item:
+            await _ans("⚠️ চ্যানেল পাওয়া যায়নি!", show_alert=True)
+            return
+        ok, msg_txt, new_cid = await _wc_import_channel(ctx.bot, item, uid)
+        await _ans("✅ চ্যানেল যোগ হয়েছে!" if ok else msg_txt[:180], show_alert=not ok)
+        if ok:
+            try:
+                await ctx.bot.send_message(
+                    q.message.chat_id,
+                    msg_txt,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup([[
+                        InlineKeyboardButton("⚙️ চ্যানেল সেটিংস", callback_data=f"ch:manage:{new_cid}"),
+                        InlineKeyboardButton("⏳ ওয়েটিং চ্যানেল", callback_data="wc:list:0"),
+                    ]]),
+                )
+            except Exception:
+                pass
+            txt, kb = _kb_waiting_list(0)
+            await q.edit_message_text(txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+        return
+
+    if data.startswith("wc:cats:"):
+        wc_id = data.split(":", 2)[2]
+        item = shared_channels.get_by_wc_id(wc_id) if shared_channels else None
+        if not item:
+            await _ans("⚠️ চ্যানেল পাওয়া যায়নি!", show_alert=True); return
+        cats = _all_known_categories()
+        USER_STATES[uid] = {"action": "wc_pick_cat_cache", "wc_id": wc_id, "cats": cats}
+        rows = []
+        for idx, cname in enumerate(cats[:20]):
+            rows.append([InlineKeyboardButton(f"📂 {cname}", callback_data=f"wc:pcat:{wc_id}:{idx}")])
+        rows.append([InlineKeyboardButton("📁 Uncategorized (ক্যাটাগরি ছাড়া)", callback_data=f"wc:pcat:{wc_id}:none")])
+        rows.append([InlineKeyboardButton("✏️ নতুন ক্যাটাগরি লিখে যোগ", callback_data=f"wc:newcat:{wc_id}")])
+        rows.append([InlineKeyboardButton("🔙 ব্যাক", callback_data=f"wc:view:{wc_id}")])
+        await q.edit_message_text(
+            f"📂 <b>{esc(item.get('title') or item.get('channel_id'))}</b> কোন ক্যাটাগরিতে যোগ করবেন?",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(rows),
+        )
+        return
+
+    if data.startswith("wc:pcat:"):
+        parts = data.split(":")
+        if len(parts) < 4:
+            return
+        wc_id, idx_raw = parts[2], parts[3]
+        item = shared_channels.get_by_wc_id(wc_id) if shared_channels else None
+        if not item:
+            await _ans("⚠️ চ্যানেল পাওয়া যায়নি!", show_alert=True); return
+        if idx_raw == "none":
+            chosen_cat = "Uncategorized"
+        else:
+            st = USER_STATES.get(uid) or {}
+            cats = st.get("cats") if (st.get("action") == "wc_pick_cat_cache" and st.get("wc_id") == wc_id) else _all_known_categories()
+            try:
+                chosen_cat = cats[int(idx_raw)]
+            except Exception:
+                chosen_cat = "Uncategorized"
+        USER_STATES.pop(uid, None)
+        ok, msg_txt, new_cid = await _wc_import_channel(ctx.bot, item, uid, category_override=chosen_cat)
+        await _ans("✅ চ্যানেল যোগ হয়েছে!" if ok else msg_txt[:180], show_alert=not ok)
+        if ok:
+            try:
+                await ctx.bot.send_message(
+                    q.message.chat_id,
+                    msg_txt,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup([[
+                        InlineKeyboardButton("⚙️ চ্যানেল সেটিংস", callback_data=f"ch:manage:{new_cid}"),
+                        InlineKeyboardButton("⏳ ওয়েটিং চ্যানেল", callback_data="wc:list:0"),
+                    ]]),
+                )
+            except Exception:
+                pass
+            txt, kb = _kb_waiting_list(0)
+            await q.edit_message_text(txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+        return
+
+    if data.startswith("wc:newcat:"):
+        wc_id = data.split(":", 2)[2]
+        item = shared_channels.get_by_wc_id(wc_id) if shared_channels else None
+        if not item:
+            await _ans("⚠️ চ্যানেল পাওয়া যায়নি!", show_alert=True); return
+        USER_STATES[uid] = {"action": "wc_new_cat", "wc_id": wc_id}
+        await q.edit_message_text(
+            f"✏️ <b>{esc(item.get('title') or item.get('channel_id'))}</b>-এর জন্য নতুন ক্যাটাগরির নাম লিখে পাঠান:\n"
+            f"(সর্বোচ্চ ৪০ বাইট / ~১৩ বাংলা অক্ষর)",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ বাতিল", callback_data=f"wc:view:{wc_id}")]]),
+        )
+        return
+
+    if data.startswith("wc:dis:"):
+        wc_id = data.split(":", 2)[2]
+        if shared_channels:
+            shared_channels.dismiss_for(wc_id, "approve_bot")
+        await _ans("❌ ওয়েটিং লিস্ট থেকে বাদ দেওয়া হয়েছে")
+        txt, kb = _kb_waiting_list(0)
+        await q.edit_message_text(txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+        return
+
+    if data == "wc:rst":
+        n = shared_channels.restore_dismissed_for("approve_bot") if shared_channels else 0
+        await _ans(f"🔄 {n}টি চ্যানেল ফিরিয়ে আনা হয়েছে!", show_alert=True)
+        txt, kb = _kb_waiting_list(0)
+        await q.edit_message_text(txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+        return
+
+    if data == "wc:all":
+        items = _wc_list()
+        if not items:
+            await _ans("কোনো ওয়েটিং চ্যানেল নেই!", show_alert=True); return
+        await _ans(f"⏳ {len(items)}টি চ্যানেল যাচাই করে যোগ করা হচ্ছে...")
+        added, skipped = [], []
+        for it in items:
+            ok, msg_txt, _ = await _wc_import_channel(ctx.bot, it, uid)
+            if ok:
+                added.append(it.get("title") or it.get("channel_id"))
+            else:
+                skipped.append(f"{it.get('title') or it.get('channel_id')}: {msg_txt}")
+            await asyncio.sleep(0.15)
+        lines = [
+            "⚡ <b>বাল্ক ওয়েটিং চ্যানেল যোগ সম্পন্ন!</b>",
+            f"✅ যোগ হয়েছে: <b>{len(added)}</b>টি",
+        ]
+        if skipped:
+            lines.append(f"⚠️ বাদ পড়েছে (বট Admin নয়/ত্রুটি): <b>{len(skipped)}</b>টি\n" + "\n".join(f"• {esc(s)}" for s in skipped[:10]))
+        try:
+            await ctx.bot.send_message(q.message.chat_id, "\n".join(lines), parse_mode=ParseMode.HTML)
+        except Exception:
+            pass
+        txt, kb = _kb_waiting_list(0)
+        await q.edit_message_text(txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+        return
+
+    if data.startswith("dc:save:"):
+        cid = int(data.split(":")[-1])
+        ok, msg_txt, new_cid = await _wc_import_channel(ctx.bot, {"channel_id": str(cid)}, uid)
+        await _ans("✅ সেভ হয়েছে!" if ok else msg_txt[:180], show_alert=not ok)
+        if ok:
+            await q.edit_message_text(
+                msg_txt,
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⚙️ চ্যানেল সেটিংস", callback_data=f"ch:manage:{new_cid}")]]),
+            )
         return
 
     # ── HOLD MODE / BULK ACCEPT ──
@@ -2848,6 +3361,29 @@ async def handle_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    # ── Waiting channel custom category ──
+    if action == "wc_new_cat":
+        wc_id = state.get("wc_id")
+        text = msg.text.strip() if msg.text else ""
+        if not text:
+            await msg.reply_text("❌ সঠিক ক্যাটাগরি নাম দিন।")
+            return
+        if len(text.encode("utf-8")) > 40:
+            await msg.reply_text("❌ ক্যাটাগরির নাম অনেক বড় (সর্বোচ্চ ৪০ বাইট / ~১৩ বাংলা অক্ষর)। ছোট নাম দিন।")
+            return
+        item = shared_channels.get_by_wc_id(wc_id) if shared_channels else None
+        USER_STATES.pop(uid, None)
+        if not item:
+            await msg.reply_text("⚠️ ওয়েটিং চ্যানেলটি আর পাওয়া যায়নি।", reply_markup=kb_main_menu())
+            return
+        ok, msg_txt, new_cid = await _wc_import_channel(ctx.bot, item, uid, category_override=text)
+        kb = InlineKeyboardMarkup([[
+            InlineKeyboardButton("⚙️ চ্যানেল সেটিংস", callback_data=f"ch:manage:{new_cid}"),
+            InlineKeyboardButton("⏳ ওয়েটিং চ্যানেল", callback_data="wc:list:0"),
+        ]]) if ok else InlineKeyboardMarkup([[InlineKeyboardButton("⏳ ওয়েটিং চ্যানেল", callback_data="wc:list:0")]])
+        await msg.reply_text(msg_txt, parse_mode=ParseMode.HTML, reply_markup=kb)
+        return
+
     # ── Post Broadcast Wait Content ──
     if action == "post_wait_content":
         media_id = None
@@ -3469,6 +4005,7 @@ def main():
     app.add_handler(CommandHandler("relink", cmd_relink))
 
     app.add_handler(ChatJoinRequestHandler(handle_join_request))
+    app.add_handler(ChatMemberHandler(handle_my_chat_member, ChatMemberHandler.MY_CHAT_MEMBER))
 
     # callback: restore confirm আলাদা (state-based)
     app.add_handler(CallbackQueryHandler(handle_restore_confirm, pattern="^confirm:restore:"))
@@ -3484,7 +4021,12 @@ def main():
 
     logger.info("Bot starting... 🚀")
     try:
-        app.run_polling(drop_pending_updates=True, close_loop=False, stop_signals=None)
+        app.run_polling(
+            allowed_updates=Update.ALL_TYPES,
+            drop_pending_updates=False,
+            close_loop=False,
+            stop_signals=None,
+        )
     finally:
         if scheduler and scheduler.running:
             scheduler.shutdown(wait=False)

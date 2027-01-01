@@ -504,8 +504,11 @@ def show_auto_save_category_picker(chat_id, ch_id: str) -> None:
     )
 
 
+_POSTBOT_RECENT_DETECT: dict[str, float] = {}
+
+
 def handle_my_chat_member(mcm: dict) -> None:
-    """Auto-notify admin(s) when the bot is promoted to admin in a channel."""
+    """Auto-notify admin(s) when the bot is promoted to admin in a channel (isolated from other bots)."""
     admin_ids = get_admin_ids()
     if not admin_ids:
         return
@@ -515,10 +518,18 @@ def handle_my_chat_member(mcm: dict) -> None:
 
     old_status = (mcm.get("old_chat_member") or {}).get("status")
     new_status = (mcm.get("new_chat_member") or {}).get("status")
-    if new_status != "administrator" or old_status == "administrator":
+    if new_status != "administrator":
         return
 
     ch_id = str(chat["id"])
+    already_saved = any(str(c.get("chat_id")) == ch_id for c in (db.list_channels() or []))
+    if old_status == "administrator" and already_saved:
+        return
+    now_ts = time.time()
+    if old_status == "administrator" and (now_ts - _POSTBOT_RECENT_DETECT.get(ch_id, 0) < 30):
+        return
+    _POSTBOT_RECENT_DETECT[ch_id] = now_ts
+
     title = chat.get("title") or ""
     db.save_detected_channel(ch_id, title)
 

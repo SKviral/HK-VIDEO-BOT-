@@ -6,7 +6,7 @@
 ╚══════════════════════════════════════════════════════════════╝
 """
 
-import os, io, re, gzip, time, json, uuid, shutil, tempfile, subprocess, threading, requests, telebot, logging, base64, hmac, hashlib, secrets
+import os, sys, io, re, gzip, time, json, uuid, shutil, tempfile, subprocess, threading, requests, telebot, logging, base64, hmac, hashlib, secrets
 import html as _html
 from datetime import datetime, timedelta, timezone
 from functools import wraps
@@ -23,6 +23,13 @@ except ImportError:
     pass
 
 _BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+_ROOT_DIR = os.path.dirname(_BASE_DIR)
+if _ROOT_DIR not in sys.path:
+    sys.path.insert(0, _ROOT_DIR)
+try:
+    import shared_channels
+except Exception:
+    shared_channels = None
 
 # ══════════════════════════════════════════════════
 #  লগিং
@@ -1663,7 +1670,9 @@ def _main_menu():
     m.row(_btn("📢 ব্রডকাস্ট", "broadcast"), _btn("⏰ সিডিউল", "menu_schedule"))
     m.row(_btn("📂 ক্যাটাগরি", "menu_categories"), _btn("ℹ️ হেল্প", "help_menu"))
     m.row(_btn("📊 পোল সিস্টেম", "menu_poll"), _btn("🕒 Temp Post", "menu_temp_post"))
-    m.add(_btn("🔁 পুরনো পোস্ট রিপোস্ট", "menu_repost"))
+    wc_cnt = _wc_count()
+    wc_lbl = f"⏳ ওয়েটিং চ্যানেল ({wc_cnt})" if wc_cnt else "⏳ ওয়েটিং চ্যানেল"
+    m.row(_btn(wc_lbl, "wc_menu"), _btn("🔁 পুরনো পোস্ট রিপোস্ট", "menu_repost"))
     return m
 
 def _admin_reply_keyboard():
@@ -2137,8 +2146,441 @@ def _dc_header(rec):
             f"🆔 <code>{rec['channel_id']}</code> | {uname}\n"
             f"💾 সেভ আছে: <b>{', '.join(saved) if saved else 'কোথাও না'}</b>\n")
 
-def _dc_main_kb(dc):
+_DC_RECENT_NOTIFY = {}
+_WC_BOOTSTRAPPED = False
+_ME_BOT_ID_CACHE = None
+
+def _wc_publish(channel_id, title="", username="", invite_link="", category="",
+                channel_type="", lang="", clear_dismiss=False):
+    """অন্য কানেক্টেড বটগুলোর 'ওয়েটিং চ্যানেল'-এ চ্যানেলটি (ক্যাটাগরিসহ) পাঠায়।"""
+    if not shared_channels:
+        return None
+    try:
+        return shared_channels.publish_channel(
+            channel_id=channel_id,
+            title=title,
+            username=username,
+            invite_link=invite_link,
+            category=category,
+            channel_type=channel_type,
+            lang=lang,
+            source_bot="shortener_bot",
+            clear_dismiss_for="shortener_bot" if clear_dismiss else None,
+        )
+    except Exception as e:
+        logger.warning(f"WaitingChannel publish error: {e}")
+        return None
+
+def _wc_existing_ids():
+    ids = set()
+    try:
+        for c in auto_channels_col.find({}, {"channel_id": 1}):
+            k = _norm_ch_key(c.get("channel_id"))
+            if k: ids.add(k)
+        for cat in categories_col.find({}, {"channels": 1}):
+            for c in (cat.get("channels") or []):
+                if isinstance(c, dict):
+                    k = _norm_ch_key(c.get("channel_id"))
+                    if k: ids.add(k)
+        for fc in force_sub_col.find({}, {"channel_id": 1}):
+            k = _norm_ch_key(fc.get("channel_id"))
+            if k: ids.add(k)
+    except Exception as e:
+        logger.warning(f"_wc_existing_ids error: {e}")
+    return ids
+
+def _wc_ensure_bootstrapped():
+    global _WC_BOOTSTRAPPED
+    if _WC_BOOTSTRAPPED or not shared_channels:
+        return
+    try:
+        shared_channels.sync_existing_mongo_channels()
+        _WC_BOOTSTRAPPED = True
+    except Exception as e:
+        logger.debug(f"WaitingChannel bootstrap skipped: {e}")
+
+def _wc_list(include_dismissed=False):
+    if not shared_channels:
+        return []
+    _wc_ensure_bootstrapped()
+    try:
+        return shared_channels.list_waiting_for(
+            "shortener_bot",
+            existing_channel_ids=_wc_existing_ids(),
+            include_dismissed=include_dismissed,
+        )
+    except Exception as e:
+        logger.warning(f"_wc_list error: {e}")
+        return []
+
+def _wc_count():
+    try:
+        return len(_wc_list())
+    except Exception:
+        return 0
+
+def _wc_get_bot_id():
+    global _ME_BOT_ID_CACHE
+    if _ME_BOT_ID_CACHE:
+        return _ME_BOT_ID_CACHE
+    me = bot.get_me()
+    _ME_BOT_ID_CACHE = me.id
+    return _ME_BOT_ID_CACHE
+
+def _wc_check_admin(raw_cid):
+    """Shortener Bot ওই চ্যানেলে Admin কি না যাচাই করে। (ok, chat_id_str, title, username, err_msg)"""
+    raw = str(raw_cid or "").strip()
+    if not raw:
+        return False, "", "", "", "চ্যানেল আইডি খালি।"
+    try:
+        target = int(raw)
+    except ValueError:
+        target = raw
+    try:
+        chat = bot.get_chat(target)
+        resolved_id = str(chat.id)
+        title = chat.title or raw
+        username = chat.username or ""
+    except Exception as e:
+        return False, raw, "", "", f"চ্যানেল খুঁজে পাওয়া যায়নি ({str(e)[:80]})। আগে বটকে চ্যানেলে Admin বানান।"
+    try:
+        me_id = _wc_get_bot_id()
+        mem = bot.get_chat_member(chat.id, me_id)
+        if getattr(mem, "status", "") not in ("administrator", "creator"):
+            return False, resolved_id, title, username, "Shortener Bot এখনো এই চ্যানেলে Admin নয়! আগে Admin বানান।"
+    except Exception as e:
+        return False, resolved_id, title, username, f"অ্যাডমিন যাচাই ব্যর্থ ({str(e)[:80]})।"
+    return True, resolved_id, title, username, ""
+
+def _wc_find_or_create_category(cat_name, lang="en"):
+    clean_nm = shared_channels.clean_category(cat_name) if shared_channels else str(cat_name or "").strip()
+    if not clean_nm:
+        return None
+    low = clean_nm.lower()
+    for c in get_categories():
+        if str(c.get("name") or "").strip().lower() == low:
+            return c
+    new_id = str(uuid.uuid4().hex)[:8]
+    doc = {
+        "cat_id": new_id,
+        "name": clean_nm,
+        "lang": lang if lang in LANG_TEXTS else "en",
+        "channels": [],
+        "created_at": datetime.now().isoformat(),
+    }
+    categories_col.insert_one(doc)
+    try:
+        sync_categories_to_firebase()
+    except Exception as e:
+        logger.warning(f"Category sync: {e}")
+    return get_category(new_id)
+
+def _wc_add_item(item, ch_type=None, lang=None, cat_name=None, explicit_cat_id=None, skip_admin_check=False):
+    """ওয়েটিং চ্যানেল থেকে ১-ক্লিকে চ্যানেল (ও ক্যাটাগরি) Shortener Bot-এ যোগ করে। (ok, message)"""
+    raw_cid = item.get("channel_id") or ""
+    title = item.get("title") or raw_cid
+    username = item.get("username") or ""
+    c_type = (ch_type or item.get("channel_type") or "ad").strip().lower()
+    if c_type not in ("ad", "premium", "log", "fs"):
+        c_type = "ad"
+    c_lang = (lang or item.get("lang") or "en").strip().lower()
+    if c_lang not in LANG_TEXTS:
+        c_lang = "en"
+
+    resolved_id = str(raw_cid).strip()
+    if not skip_admin_check:
+        ok, resolved_id, fresh_title, fresh_uname, err = _wc_check_admin(raw_cid)
+        if not ok:
+            return False, err
+        if fresh_title:
+            title = fresh_title
+        if fresh_uname:
+            username = fresh_uname
+
+    if c_type == "fs":
+        if not force_sub_col.find_one({"channel_id": resolved_id}):
+            url = item.get("invite_link") or (f"https://t.me/{username}" if username else "")
+            if not url:
+                try:
+                    url = bot.export_chat_invite_link(int(resolved_id))
+                except Exception:
+                    url = ""
+            if not url:
+                return False, "ইনভাইট লিংক তৈরি করা যায়নি! বটকে 'Invite Users' পারমিশন দিন।"
+            force_sub_col.insert_one({
+                "fs_id": uuid.uuid4().hex[:8],
+                "name": title,
+                "channel_id": resolved_id,
+                "url": url,
+                "status": "on",
+            })
+        _wc_publish(resolved_id, title=title, username=username, channel_type="fs", clear_dismiss=True)
+        return True, f"✅ <b>{_html.escape(str(title))}</b> → 🔒 Force Sub হিসেবে যোগ হয়েছে!"
+
+    _ensure_auto_channel_record(title, resolved_id, ch_type=c_type, lang=c_lang)
+    cat_obj = None
+    if explicit_cat_id:
+        cat_obj = get_category(explicit_cat_id)
+    else:
+        target_cat = cat_name if cat_name is not None else (item.get("category") or "")
+        if target_cat:
+            cat_obj = _wc_find_or_create_category(target_cat, lang=c_lang)
+
+    cat_label = ""
+    if cat_obj:
+        channels = list(cat_obj.get("channels") or [])
+        ch_key = _norm_ch_key(resolved_id)
+        if not any(_norm_ch_key(c.get("channel_id")) == ch_key for c in channels):
+            channels.append({
+                "name": title,
+                "channel_id": resolved_id,
+                "type": c_type,
+                "lang": c_lang,
+                "tutorial_url_1": "",
+                "tutorial_url_2": "",
+                "status": "on",
+            })
+            categories_col.update_one({"_id": cat_obj["_id"]}, {"$set": {"channels": channels}})
+            try:
+                sync_categories_to_firebase()
+            except Exception:
+                pass
+        cat_label = cat_obj.get("name") or ""
+
+    detected_ch_col.update_one({"channel_id": resolved_id}, {"$set": {"status": "saved"}})
+    _wc_publish(
+        resolved_id,
+        title=title,
+        username=username,
+        category=cat_label,
+        channel_type=c_type,
+        lang=c_lang,
+        clear_dismiss=True,
+    )
+    type_lbl = _DC_TYPE_NAMES.get(c_type, c_type)
+    cat_part = f" · 📂 <b>{_html.escape(str(cat_label))}</b>" if cat_label else ""
+    return True, f"✅ <b>{_html.escape(str(title))}</b> → {type_lbl}{cat_part} যোগ হয়েছে!"
+
+def _wc_render_list(cid, mid, page=0):
+    items = _wc_list()
+    per_page = 6
+    total = len(items)
+    max_page = max(0, (total - 1) // per_page)
+    page = max(0, min(page, max_page))
+    chunk = items[page * per_page : (page + 1) * per_page]
+    dismissed_cnt = (
+        shared_channels.count_dismissed_for("shortener_bot", _wc_existing_ids())
+        if shared_channels else 0
+    )
+
     m = _mk()
+    if not chunk:
+        txt = (
+            "⏳ <b>ওয়েটিং চ্যানেল</b>\n"
+            f"{'─'*26}\n"
+            "✅ এখন কোনো ওয়েটিং চ্যানেল নেই!\n\n"
+            "💡 <i>অন্য কোনো কানেক্টেড বটে (যেমন Approve Bot) নতুন চ্যানেল অ্যাড করলে বা বট অ্যাডমিন হলে তা এখানে স্বয়ংক্রিয়ভাবে দেখাবে।</i>"
+        )
+    else:
+        lines = [
+            f"⏳ <b>ওয়েটিং চ্যানেল ({total}টি)</b>",
+            "─" * 26,
+            "অন্য বটে অ্যাড করা বা অটো-ডিটেক্ট হওয়া চ্যানেলগুলো এক ক্লিকে ক্যাটাগরিসহ যোগ করুন:\n",
+        ]
+        for it in chunk:
+            ttl = it.get("title") or it.get("channel_id") or "?"
+            cat_nm = it.get("category") or ""
+            src = it.get("source_label") or "Bot"
+            cat_badge = f" · 📂 {cat_nm}" if cat_nm else ""
+            lines.append(
+                f"• <b>{_html.escape(str(ttl))}</b> (<code>{_html.escape(str(it.get('channel_id')))}</code>)\n"
+                f"   🏷 {_html.escape(str(src))}{_html.escape(cat_badge)}"
+            )
+            btn_lbl = f"➕ {str(ttl)[:20]}" + (f" [📂 {cat_nm[:12]}]" if cat_nm else "")
+            m.row(
+                _sbtn(btn_lbl, f"wc_q_{it['wc_id']}", "success"),
+                _sbtn("⚙️", f"wc_v_{it['wc_id']}", "primary"),
+                _sbtn("✖", f"wc_d_{it['wc_id']}", "danger"),
+            )
+        txt = "\n".join(lines)
+
+        nav = []
+        if page > 0:
+            nav.append(_btn("◀️", f"wc_p_{page - 1}"))
+        if total > per_page:
+            nav.append(_btn(f"{page + 1}/{max_page + 1}", "noop"))
+        if (page + 1) * per_page < total:
+            nav.append(_btn("▶️", f"wc_p_{page + 1}"))
+        if nav:
+            m.row(*nav)
+        m.add(_sbtn(f"⚡ সবগুলো এক ক্লিকে যোগ ({total}টি)", "wc_all", "success"))
+
+    if dismissed_cnt > 0:
+        m.add(_btn(f"🔄 বাদ দেওয়া ফিরিয়ে আনুন ({dismissed_cnt}টি)", "wc_rst"))
+    m.row(_btn("🔄 রিফ্রেশ", f"wc_p_{page}"), _back("main_menu"))
+    _dc_edit(txt, cid, mid, m)
+
+def _wc_render_detail(cid, mid, wc_id):
+    item = shared_channels.get_by_wc_id(wc_id) if shared_channels else None
+    if not item:
+        _wc_render_list(cid, mid, 0)
+        return
+    ttl = item.get("title") or item.get("channel_id") or "?"
+    cat_nm = item.get("category") or ""
+    src = item.get("source_label") or "Bot"
+    ctype = item.get("channel_type") or "ad"
+    lang = item.get("lang") or "en"
+    uname = f"@{item['username']}" if item.get("username") else "🔒 প্রাইভেট"
+    txt = (
+        f"⏳ <b>ওয়েটিং চ্যানেল ডিটেইলস</b>\n"
+        f"{'─'*26}\n"
+        f"📡 <b>{_html.escape(str(ttl))}</b>\n"
+        f"🆔 <code>{_html.escape(str(item.get('channel_id')))}</code> | {uname}\n"
+        f"🏷 সোর্স: <b>{_html.escape(str(src))}</b>\n"
+        f"📂 ক্যাটাগরি: <b>{_html.escape(cat_nm) if cat_nm else 'সেট নেই'}</b>\n\n"
+        f"নিচের অপশন থেকে এক ক্লিকে যোগ করুন:"
+    )
+    m = _mk()
+    quick_lbl = (
+        f"✅ ১-ক্লিকে যোগ ({_DC_TYPE_NAMES.get(ctype, '📺 Ad')} · 📂 {cat_nm[:14]})"
+        if cat_nm else f"✅ ১-ক্লিকে যোগ ({_DC_TYPE_NAMES.get(ctype, '📺 Ad')})"
+    )
+    m.add(_sbtn(quick_lbl, f"wc_q_{wc_id}", "success"))
+    m.row(
+        _sbtn("📺 Ad", f"wc_t_{wc_id}_ad", "primary"),
+        _sbtn("💎 Premium", f"wc_t_{wc_id}_premium", "primary"),
+    )
+    m.row(
+        _sbtn("💾 Log", f"wc_t_{wc_id}_log", "primary"),
+        _sbtn("🔒 Force Sub", f"wc_t_{wc_id}_fs", "primary"),
+    )
+    m.add(_sbtn("📂 অন্য ক্যাটাগরি বেছে যোগ করুন", f"wc_cats_{wc_id}", "primary"))
+    m.row(_sbtn("❌ বাদ দিন", f"wc_d_{wc_id}", "danger"), _back("wc_menu"))
+    _dc_edit(txt, cid, mid, m)
+
+def _handle_waiting_ch_cb(call, cid, mid, data):
+    if not shared_channels:
+        bot.answer_callback_query(call.id, "⚠️ শেয়ার্ড চ্যানেল মডিউল লোড হয়নি!", show_alert=True)
+        return
+    if data == "wc_menu":
+        bot.answer_callback_query(call.id)
+        _wc_render_list(cid, mid, 0)
+        return
+    if data.startswith("wc_p_"):
+        bot.answer_callback_query(call.id)
+        try: p = int(data[5:])
+        except ValueError: p = 0
+        _wc_render_list(cid, mid, p)
+        return
+    if data.startswith("wc_v_"):
+        bot.answer_callback_query(call.id)
+        _wc_render_detail(cid, mid, data[5:])
+        return
+    if data.startswith("wc_q_"):
+        wc_id = data[5:]
+        item = shared_channels.get_by_wc_id(wc_id)
+        if not item:
+            bot.answer_callback_query(call.id, "⚠️ চ্যানেল পাওয়া যায়নি!", show_alert=True)
+            _wc_render_list(cid, mid, 0); return
+        ok, msg = _wc_add_item(item)
+        bot.answer_callback_query(call.id, "✅ যোগ হয়েছে!" if ok else msg[:180], show_alert=not ok)
+        if ok:
+            try: bot.send_message(cid, msg)
+            except Exception: pass
+            _wc_render_list(cid, mid, 0)
+        return
+    if data.startswith("wc_t_"):
+        parts = data[5:].rsplit("_", 1)
+        if len(parts) != 2: return
+        wc_id, ctype = parts
+        item = shared_channels.get_by_wc_id(wc_id)
+        if not item:
+            bot.answer_callback_query(call.id, "⚠️ চ্যানেল পাওয়া যায়নি!", show_alert=True); return
+        ok, msg = _wc_add_item(item, ch_type=ctype)
+        bot.answer_callback_query(call.id, "✅ যোগ হয়েছে!" if ok else msg[:180], show_alert=not ok)
+        if ok:
+            try: bot.send_message(cid, msg)
+            except Exception: pass
+            _wc_render_list(cid, mid, 0)
+        return
+    if data.startswith("wc_cats_"):
+        wc_id = data[8:]
+        item = shared_channels.get_by_wc_id(wc_id)
+        if not item:
+            bot.answer_callback_query(call.id, "⚠️ চ্যানেল পাওয়া যায়নি!", show_alert=True); return
+        bot.answer_callback_query(call.id)
+        m = _mk()
+        for c in get_categories():
+            m.add(_sbtn(f"📂 {c.get('name', '?')}", f"wc_c_{wc_id}_{c['cat_id']}", "primary"))
+        m.add(_sbtn("🌐 ক্যাটাগরি ছাড়া (শুধু Ad)", f"wc_c_{wc_id}_none", "primary"))
+        m.add(_back(f"wc_v_{wc_id}"))
+        _dc_edit(
+            f"📂 <b>{_html.escape(str(item.get('title') or item.get('channel_id')))}</b> কোন ক্যাটাগরিতে যোগ করবেন?",
+            cid, mid, m,
+        )
+        return
+    if data.startswith("wc_c_"):
+        parts = data[5:].split("_", 1)
+        if len(parts) != 2: return
+        wc_id, target_cat = parts
+        item = shared_channels.get_by_wc_id(wc_id)
+        if not item:
+            bot.answer_callback_query(call.id, "⚠️ চ্যানেল পাওয়া যায়নি!", show_alert=True); return
+        if target_cat == "none":
+            ok, msg = _wc_add_item(item, ch_type="ad", cat_name="")
+        else:
+            ok, msg = _wc_add_item(item, ch_type="ad", explicit_cat_id=target_cat)
+        bot.answer_callback_query(call.id, "✅ যোগ হয়েছে!" if ok else msg[:180], show_alert=not ok)
+        if ok:
+            try: bot.send_message(cid, msg)
+            except Exception: pass
+            _wc_render_list(cid, mid, 0)
+        return
+    if data.startswith("wc_d_"):
+        wc_id = data[5:]
+        shared_channels.dismiss_for(wc_id, "shortener_bot")
+        bot.answer_callback_query(call.id, "❌ ওয়েটিং লিস্ট থেকে বাদ দেওয়া হয়েছে")
+        _wc_render_list(cid, mid, 0)
+        return
+    if data == "wc_rst":
+        n = shared_channels.restore_dismissed_for("shortener_bot")
+        bot.answer_callback_query(call.id, f"🔄 {n}টি চ্যানেল ফিরিয়ে আনা হয়েছে!", show_alert=True)
+        _wc_render_list(cid, mid, 0)
+        return
+    if data == "wc_all":
+        items = _wc_list()
+        if not items:
+            bot.answer_callback_query(call.id, "কোনো ওয়েটিং চ্যানেল নেই!", show_alert=True)
+            return
+        bot.answer_callback_query(call.id, f"⏳ {len(items)}টি চ্যানেল যাচাই করে যোগ করা হচ্ছে...")
+        added, skipped = [], []
+        for it in items:
+            ok, msg = _wc_add_item(it)
+            if ok:
+                added.append(it.get("title") or it.get("channel_id"))
+            else:
+                skipped.append(f"{it.get('title') or it.get('channel_id')}: {msg}")
+            time.sleep(0.15)
+        lines = [
+            f"⚡ <b>বাল্ক ওয়েটিং চ্যানেল যোগ সম্পন্ন!</b>",
+            f"✅ যোগ হয়েছে: <b>{len(added)}</b>টি",
+        ]
+        if skipped:
+            lines.append(f"⚠️ বাদ পড়েছে (বট Admin নয়/ত্রুটি): <b>{len(skipped)}</b>টি\n" + "\n".join(f"• {_html.escape(str(s))}" for s in skipped[:10]))
+        try:
+            bot.send_message(cid, "\n".join(lines))
+        except Exception:
+            pass
+        _wc_render_list(cid, mid, 0)
+        return
+
+def _dc_main_kb(dc, ch_id=None, username=""):
+    m = _mk()
+    if shared_channels and ch_id:
+        shared_doc = shared_channels.get_by_channel_id(ch_id, username)
+        if shared_doc and shared_doc.get("category") and shared_doc.get("wc_id"):
+            cat_nm = shared_doc["category"]
+            m.add(_sbtn(f"✅ ১-ক্লিকে সেভ (📺 Ad · 📂 {cat_nm[:16]})", f"wc_q_{shared_doc['wc_id']}", "success"))
     m.row(_sbtn("📺 Ad চ্যানেল", f"dc_save_{dc}_ad", "primary"),
           _sbtn("💎 Premium চ্যানেল", f"dc_save_{dc}_premium", "primary"))
     m.row(_sbtn("💾 Log চ্যানেল", f"dc_save_{dc}_log", "primary"),
@@ -2147,12 +2589,17 @@ def _dc_main_kb(dc):
     return m
 
 def _dc_send(target, txt, m=None):
-    # এডমিনকে মেসেজ; ব্যর্থ হলে মেইন এডমিনকে পাঠায়
+    # যিনি অ্যাড করেছেন (যদি এডমিন হন) এবং মেইন এডমিন — দুজনকেই নোটিফাই করে যাতে মেসেজ মিস না হয়
+    sent = 0
     for t_id in dict.fromkeys([str(target), str(MAIN_ADMIN_ID)]):
+        if not t_id:
+            continue
         try:
-            bot.send_message(t_id, txt, reply_markup=m, disable_web_page_preview=True); return
+            bot.send_message(t_id, txt, reply_markup=m, disable_web_page_preview=True)
+            sent += 1
         except Exception as e:
             logger.warning(f"DetectChannel notify {t_id} failed: {e}")
+    return sent > 0
 
 @bot.my_chat_member_handler()
 def on_bot_chat_member_update(upd):
@@ -2169,8 +2616,13 @@ def on_bot_chat_member_update(upd):
         adder = (f"{_html.escape(upd.from_user.first_name or '')} (<code>{actor}</code>)"
                  if upd.from_user else "অজানা")
 
-        # ✅ বট নতুন করে অ্যাডমিন হয়েছে
-        if new_s == "administrator" and old_s != "administrator":
+        # ✅ বট অ্যাডমিন হয়েছে (অথবা আগে থেকেই অ্যাডমিন থাকলেও এখনো সেভ করা না থাকলে)
+        if new_s == "administrator" and (old_s != "administrator" or not _dc_saved_where(ch_id)):
+            now_ts = time.time()
+            if old_s == "administrator" and (now_ts - _DC_RECENT_NOTIFY.get(ch_id, 0) < 30):
+                return
+            _DC_RECENT_NOTIFY[ch_id] = now_ts
+
             old = detected_ch_col.find_one({"channel_id": ch_id})
             dc = old["dc_id"] if old and old.get("dc_id") else uuid.uuid4().hex[:8]
             rec = {
@@ -2179,6 +2631,7 @@ def on_bot_chat_member_update(upd):
                 "status": "pending", "detected_at": datetime.now().isoformat(),
             }
             detected_ch_col.update_one({"channel_id": ch_id}, {"$set": rec}, upsert=True)
+            _wc_publish(ch_id, title=chat.title or "Unknown", username=chat.username or "", clear_dismiss=True)
             re_n = _reenable_channel(ch_id)
             re_txt = f"\n🔄 <b>অটো-বন্ধ থাকা {re_n}টি এন্ট্রি আবার চালু হয়েছে!</b>\n" if re_n else ""
             warn = "" if actor_is_admin else "\n⚠️ <i>যিনি অ্যাড করেছেন তিনি বটের এডমিন নন!</i>\n"
@@ -2190,7 +2643,7 @@ def on_bot_chat_member_update(upd):
                    f"🔑 পারমিশন: {_dc_perm_text(upd.new_chat_member)}\n"
                    f"{warn}{perm_warn}{re_txt}\n"
                    f"❓ <b>চ্যানেলটি বটে সেভ করবেন?</b> কোন হিসেবে সেভ করবেন সিলেক্ট করুন 👇")
-            _dc_send(target, txt, _dc_main_kb(dc))
+            _dc_send(target, txt, _dc_main_kb(dc, ch_id=ch_id, username=chat.username or ""))
 
         # ⚠️ বটকে অ্যাডমিন থেকে সরানো / চ্যানেল থেকে বের করা হয়েছে
         elif old_s == "administrator" and new_s != "administrator":
@@ -2238,7 +2691,7 @@ def _handle_detected_channel_cb(call, cid, mid, data):
     if action in ("back", "done"):
         bot.answer_callback_query(call.id)
         if action == "back":
-            _dc_edit(f"{_dc_header(rec)}\n❓ <b>কোন হিসেবে সেভ করবেন?</b> 👇", cid, mid, _dc_main_kb(dc))
+            _dc_edit(f"{_dc_header(rec)}\n❓ <b>কোন হিসেবে সেভ করবেন?</b> 👇", cid, mid, _dc_main_kb(dc, ch_id=ch_id, username=rec.get("username", "")))
         else:
             _dc_edit(f"{_dc_header(rec)}\n✔️ <b>সম্পন্ন!</b>", cid, mid)
         return
@@ -2252,6 +2705,8 @@ def _handle_detected_channel_cb(call, cid, mid, data):
                 auto_channels_col.insert_one({"ch_id": uuid.uuid4().hex[:8], "type": ctype, "name": name,
                                               "channel_id": ch_id, "status": "on"})
                 bot.answer_callback_query(call.id, f"✅ {_DC_TYPE_NAMES[ctype]} চ্যানেল হিসেবে সেভ হয়েছে!")
+            if ctype != "log":
+                _wc_publish(ch_id, title=name, username=rec.get("username", ""), channel_type=ctype, clear_dismiss=True)
         elif ctype == "fs":
             if force_sub_col.find_one({"channel_id": ch_id}):
                 bot.answer_callback_query(call.id, "ℹ️ আগে থেকেই Force Sub এ আছে")
@@ -2266,6 +2721,7 @@ def _handle_detected_channel_cb(call, cid, mid, data):
                     return
                 force_sub_col.insert_one({"fs_id": uuid.uuid4().hex[:8], "name": name,
                                           "channel_id": ch_id, "url": url, "status": "on"})
+                _wc_publish(ch_id, title=name, username=rec.get("username", ""), invite_link=url, channel_type="fs", clear_dismiss=True)
                 bot.answer_callback_query(call.id, "✅ Force Sub চ্যানেল হিসেবে সেভ হয়েছে!")
         else:
             return
@@ -2311,6 +2767,9 @@ def _handle_detected_channel_cb(call, cid, mid, data):
                              "tutorial_url_1": src.get("tutorial_url_1", ""),
                              "tutorial_url_2": src.get("tutorial_url_2", ""), "status": "on"})
             categories_col.update_one({"_id": cat["_id"]}, {"$set": {"channels": channels}})
+            if ctype != "log":
+                _wc_publish(ch_id, title=name, username=rec.get("username", ""),
+                            category=cat.get("name", ""), channel_type=ctype, lang=lang, clear_dismiss=True)
             try: sync_categories_to_firebase()
             except Exception as e: logger.warning(f"Category sync: {e}")
             bot.answer_callback_query(call.id, f"✅ '{cat.get('name')}' ক্যাটাগরিতে যোগ হয়েছে!")
@@ -4327,6 +4786,9 @@ def _cb_inner(call):
     if data.startswith("dc_"):
         _handle_detected_channel_cb(call, cid, mid, data); return
 
+    if data.startswith("wc_"):
+        _handle_waiting_ch_cb(call, cid, mid, data); return
+
     if data.startswith(("chk_", "exp_")) or data in ("menu_expire", "toggle_post_preview", "postprev_cancel"):
         _handle_extra_cb(call, cid, mid, data); return
 
@@ -5128,6 +5590,9 @@ def _cb_inner(call):
             "status": "on"
         })
         categories_col.update_one({"_id": cat["_id"]}, {"$set": {"channels": channels}})
+        if ch_type != "log":
+            _wc_publish(str(ch.get("channel_id", "")), title=ch.get("name", "?"),
+                        category=cat.get("name", ""), channel_type=ch_type, lang=lang, clear_dismiss=True)
         bot.answer_callback_query(call.id, f"✅ {ch.get('name','?')} যোগ হয়েছে!", show_alert=True)
         call.data = f"catchlist_{cat_id2}_{lang}"; cb(call)
 
@@ -5564,6 +6029,8 @@ def _cb_inner(call):
 
     elif data == "menu_auto_post":
         m = _mk()
+        wc_cnt = _wc_count()
+        m.add(_btn(f"⏳ ওয়েটিং চ্যানেল ({wc_cnt}টি)", "wc_menu"))
         m.add(_btn(f"📺 Ad Channel   ({auto_channels_col.count_documents({'type':'ad'})}টি)",      "list_ch_ad"))
         m.add(_btn(f"💎 Premium       ({auto_channels_col.count_documents({'type':'premium'})}টি)", "list_ch_premium"))
         m.add(_btn(f"💾 Log Channel   ({auto_channels_col.count_documents({'type':'log'})}টি)",     "list_ch_log"))
@@ -6127,6 +6594,8 @@ def _handle_message_inner(message):
                 })
                 categories_col.update_one({"_id": cat["_id"]}, {"$set": {"channels": channels}})
                 _ensure_auto_channel_record(cn, ci, ch_type=type_n, lang=lang_n)
+                if type_n != "log":
+                    _wc_publish(ci, title=cn, category=cat.get("name", ""), channel_type=type_n, lang=lang_n, clear_dismiss=True)
                 update_step(cid, "none")
                 lang_name = LANG_TEXTS.get(lang_n, {}).get("name", lang_n)
                 type_names = {"ad":"📺 Ad","premium":"💎 Premium","log":"💾 Log"}
@@ -6220,6 +6689,8 @@ def _handle_message_inner(message):
                 channels.append({"name":cn,"channel_id":ci,"type":ch_type_new,"status":"on"})
                 categories_col.update_one({"_id":cat["_id"]},{"$set":{"channels":channels}})
                 _ensure_auto_channel_record(cn, ci, ch_type=ch_type_new, lang=cat.get("lang") or "en")
+                if ch_type_new != "log":
+                    _wc_publish(ci, title=cn, category=cat.get("name", ""), channel_type=ch_type_new, lang=cat.get("lang") or "en", clear_dismiss=True)
                 update_step(cid,"none")
                 type_names = {"ad":"📺 Ad","premium":"💎 Premium","log":"💾 Log"}
                 bot.send_message(cid,f"✅ {type_names.get(ch_type_new,'?')} চ্যানেল যোগ হয়েছে: <b>{_html.escape(cn)}</b>")
@@ -6283,6 +6754,8 @@ def _handle_message_inner(message):
         if "|" in text:
             cn,ci=[p.strip() for p in text.split("|",1)]; ct=step.split("_")[2]
             auto_channels_col.insert_one({"ch_id":str(uuid.uuid4().hex)[:8],"type":ct,"name":cn,"channel_id":ci,"status":"on"})
+            if ct != "log":
+                _wc_publish(ci, title=cn, channel_type=ct, clear_dismiss=True)
             update_step(cid,"none"); bot.send_message(cid,f"✅ চ্যানেল যোগ: <b>{_html.escape(cn)}</b>")
         else: bot.send_message(cid,"⚠️ ফরম্যাট: <code>নাম | চ্যানেল_আইডি</code>")
         return
@@ -8090,6 +8563,8 @@ def api_add_channel():
         "tutorial_url_2": tutorial_url_2,
         "status": "on"
     })
+    if type_ != "log":
+        _wc_publish(channel_id, title=name, channel_type=type_, lang=lang if lang in LANG_TEXTS else "en", clear_dismiss=True)
     return jsonify({"ok": True})
 
 @shortener_bp.route('/api/channels/update/<ch_id>', methods=['POST','OPTIONS'])
@@ -8201,6 +8676,12 @@ def api_update_category(cat_id):
     if update_fields:
         categories_col.update_one({"_id": cat["_id"]}, {"$set": update_fields})
         sync_categories_to_firebase()
+        if "channels" in update_fields:
+            c_name = update_fields.get("name") or cat.get("name") or ""
+            for ch in update_fields["channels"]:
+                if ch.get("type") != "log" and ch.get("channel_id"):
+                    _wc_publish(ch.get("channel_id"), title=ch.get("name") or "", category=c_name,
+                                channel_type=ch.get("type") or "ad", lang=ch.get("lang") or "en", clear_dismiss=True)
     return jsonify({"ok": True})
 
 @shortener_bp.route('/api/categories/delete/<cat_id>', methods=['DELETE','OPTIONS'])
@@ -8223,6 +8704,11 @@ def api_update_category_channels(cat_id):
     cat = get_category(cat_id)
     if cat:
         categories_col.update_one({"_id": cat["_id"]}, {"$set": {"channels": channels}})
+        c_name = cat.get("name") or ""
+        for ch in channels:
+            if ch.get("type") != "log" and ch.get("channel_id"):
+                _wc_publish(ch.get("channel_id"), title=ch.get("name") or "", category=c_name,
+                            channel_type=ch.get("type") or "ad", lang=ch.get("lang") or "en", clear_dismiss=True)
     else:
         categories_col.update_one({"cat_id": cat_id}, {"$set": {"channels": channels}})
     return jsonify({"ok": True})
@@ -8315,6 +8801,10 @@ def run_bot():
         logger.error("❌ SHORTENER_BOT_TOKEN or BOT_TOKEN is not set in environment variables! Polling aborted.")
         return
     logger.info(f"🚀 Shortener Bot Polling started (v{BOT_VERSION})...")
+    try:
+        bot.remove_webhook()
+    except Exception as e:
+        logger.warning(f"Shortener Bot remove_webhook warning: {e}")
     while True:
         try:
             bot.polling(none_stop=True, timeout=60, long_polling_timeout=60, allowed_updates=ALLOWED_UPDATES)
