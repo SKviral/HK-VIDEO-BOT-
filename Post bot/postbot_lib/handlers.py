@@ -1365,6 +1365,15 @@ def _channel_short_label(ch: dict, name_counts: dict[str, int]) -> str:
     return cname
 
 
+def _channel_filter_mark(flt: Optional[dict]) -> tuple[str, str]:
+    """Return (prefix_mark, button_style) clearly marking filtered vs normal channels."""
+    if not flt or not db.has_filter_rules(flt):
+        return "⚪", "primary"
+    if flt.get("enabled"):
+        return "✅ 🎛️", "success"
+    return "⏸️ 🎛️", "primary"
+
+
 def show_post_filter_menu(chat_id) -> None:
     channels = db.list_channels()
     if not channels:
@@ -1376,101 +1385,179 @@ def show_post_filter_menu(chat_id) -> None:
         return
 
     filters_map = db.list_channel_filters()
-    name_counts: dict[str, int] = {}
-    for ch in channels:
-        nm = resolve_channel_name(ch)
-        name_counts[nm] = name_counts.get(nm, 0) + 1
 
-    filtered_channels = []
-    normal_channels = []
-    active_cnt = 0
+    by_cat: dict[str, list[dict]] = {}
+    total_filtered = 0
+    total_active = 0
     for ch in channels:
+        cat_name = db.norm_category(ch.get("category"))
+        by_cat.setdefault(cat_name, []).append(ch)
         flt = filters_map.get(ch["chat_id"])
         if flt and db.has_filter_rules(flt):
-            filtered_channels.append((ch, flt))
+            total_filtered += 1
             if flt.get("enabled"):
-                active_cnt += 1
-        else:
-            normal_channels.append(ch)
+                total_active += 1
+
+    paused_cnt = total_filtered - total_active
+    normal_cnt = len(channels) - total_filtered
 
     lines = [
-        "🎛️ পোস্ট ফিল্টার (শুধু নির্দিষ্ট চ্যানেলের জন্য)\n",
-        f"✅ ফিল্টার যুক্ত চ্যানেল: {len(filtered_channels)} টি (🟢 চালু: {active_cnt} টি)",
-        f"⚪ সাধারণ (নরমাল) চ্যানেল: {len(normal_channels)} টি\n",
-        "ℹ️ নতুন বা বাকি সব চ্যানেল ডিফল্টভাবে নরমাল থাকবে।",
-        "শুধু যে নির্দিষ্ট চ্যানেলগুলোতে এখানে ফিল্টার যোগ করবে, কেবল সেই চ্যানেলগুলোতেই ফিল্টার কাজ করবে — একই ক্যাটাগরির অন্য চ্যানেলে কোনো প্রভাব পড়বে না।",
+        "🎛️ পোস্ট ফিল্টার\n",
+        f"🟢 ফিল্টার চালু: {total_active} টি | ⏸️ বন্ধ: {paused_cnt} টি | ⚪ নরমাল: {normal_cnt} টি\n",
+        "যেকোনো ক্যাটাগরি সিলেক্ট করে ওই ক্যাটাগরির নির্দিষ্ট চ্যানেল বেছে ফিল্টার সেট করো।",
+        "ℹ️ ফিল্টার শুধু তোমার সিলেক্ট করা নির্দিষ্ট চ্যানেলেই কাজ করবে — বাকি চ্যানেলগুলো নরমাল থাকবে:",
     ]
-    if filtered_channels:
-        lines.append("\nনিচে ফিল্টার যুক্ত চ্যানেলগুলো (এডিট করতে ক্লিক করো):")
-    else:
-        lines.append("\nএখনো কোনো চ্যানেলে পোস্ট ফিল্টার যোগ করা হয়নি। নিচের বাটনে ক্লিক করে নির্দিষ্ট চ্যানেল সিলেক্ট করো:")
 
     rows = []
-    for ch, flt in filtered_channels:
-        cid = ch["chat_id"]
-        label = _channel_short_label(ch, name_counts)
-        badge, style = _filter_summary_badge(flt)
+    if total_filtered > 0:
         rows.append([
             {
-                "text": f"📢 {label} — {badge}",
-                "callback_data": f"pf_ch:{cid}",
-                "style": style,
+                "text": f"⭐ ফিল্টার যুক্ত চ্যানেলসমূহ ({total_filtered}টি)",
+                "callback_data": "pf_active",
+                "style": "success",
             }
         ])
 
-    if normal_channels:
-        rows.append([{"text": "➕ নির্দিষ্ট চ্যানেলে ফিল্টার যোগ করো", "callback_data": "pf_add_pick", "style": "success"}])
+    ordered_cats = _all_categories_with_default()
+    seen_names = set()
+    for cat in ordered_cats:
+        cname = cat["name"]
+        seen_names.add(cname)
+        cat_chs = by_cat.get(cname) or []
+        if not cat_chs:
+            continue
+        cid = int(cat["id"])
+        f_cnt = sum(
+            1 for c in cat_chs
+            if (filters_map.get(c["chat_id"]) and db.has_filter_rules(filters_map.get(c["chat_id"])))
+        )
+        act_cnt = sum(
+            1 for c in cat_chs
+            if (filters_map.get(c["chat_id"]) and filters_map[c["chat_id"]].get("enabled") and db.has_filter_rules(filters_map[c["chat_id"]]))
+        )
+        if f_cnt > 0:
+            btn_txt = f"📁 {_cat_display(cname)} — 📢 {len(cat_chs)} | 🎛️ {f_cnt}"
+            style = "success" if act_cnt > 0 else "primary"
+        else:
+            btn_txt = f"📁 {_cat_display(cname)} — 📢 {len(cat_chs)}"
+            style = "primary"
+        rows.append([{"text": btn_txt, "callback_data": f"pf_cat:{cid}", "style": style}])
+
+    for cname, cat_chs in by_cat.items():
+        if cname in seen_names or not cat_chs:
+            continue
+        cid = db.get_category_id(cname)
+        f_cnt = sum(
+            1 for c in cat_chs
+            if (filters_map.get(c["chat_id"]) and db.has_filter_rules(filters_map.get(c["chat_id"])))
+        )
+        btn_txt = f"📁 {_cat_display(cname)} — 📢 {len(cat_chs)}" + (f" | 🎛️ {f_cnt}" if f_cnt else "")
+        rows.append([{"text": btn_txt, "callback_data": f"pf_cat:{cid}", "style": "success" if f_cnt else "primary"}])
 
     rows.append([{"text": "🔙 মেইন মেনু", "callback_data": "main_menu", "style": "primary"}])
     send_message(chat_id, "\n".join(lines), reply_markup=inline_keyboard(rows))
 
 
-def show_post_filter_add_picker(chat_id) -> None:
-    channels = db.list_channels()
-    if not channels:
-        send_message(
-            chat_id,
-            "🎛️ পোস্ট ফিল্টার\n\nকোনো চ্যানেল যোগ করা নেই। আগে মেনু থেকে চ্যানেল যোগ করো।",
-            reply_markup=build_main_menu(),
-        )
+def show_post_filter_category_channels(chat_id, cat_id: int) -> None:
+    resolved_id, cat_name = _resolve_category(cat_id)
+    if not cat_name:
+        send_message(chat_id, "ক্যাটাগরি পাওয়া যায়নি।")
+        show_post_filter_menu(chat_id)
         return
 
+    cat_channels = db.list_channels(category=cat_name)
+    if not cat_channels:
+        send_message(
+            chat_id,
+            f"📁 {_cat_display(cat_name)} ক্যাটাগরিতে এখনো কোনো চ্যানেল যোগ করা নেই।",
+        )
+        show_post_filter_menu(chat_id)
+        return
+
+    filters_map = db.list_channel_filters()
+    name_counts: dict[str, int] = {}
+    for ch in cat_channels:
+        nm = resolve_channel_name(ch)
+        name_counts[nm] = name_counts.get(nm, 0) + 1
+
+    f_cnt = sum(
+        1 for c in cat_channels
+        if (filters_map.get(c["chat_id"]) and db.has_filter_rules(filters_map.get(c["chat_id"])))
+    )
+
+    lines = [
+        f"🎛️ পোস্ট ফিল্টার — 📁 {_cat_display(cat_name)}\n",
+        f"📢 চ্যানেল: {len(cat_channels)} টি | 🎛️ ফিল্টার যুক্ত: {f_cnt} টি\n",
+        "যেকোনো নির্দিষ্ট চ্যানেলে ক্লিক করে শুধু ওই চ্যানেলের ফিল্টার সেট বা এডিট করো",
+        "(✅ 🎛️ = ফিল্টার চালু | ⏸️ 🎛️ = বন্ধ | ⚪ = নরমাল):",
+    ]
+
+    rows = []
+    for ch in cat_channels:
+        cid = ch["chat_id"]
+        label = _channel_short_label(ch, name_counts)
+        flt = filters_map.get(cid)
+        mark, style = _channel_filter_mark(flt)
+        if flt and db.has_filter_rules(flt):
+            suffix = " (চালু)" if flt.get("enabled") else " (বন্ধ)"
+        else:
+            suffix = ""
+        rows.append([
+            {
+                "text": f"{mark} {label}{suffix}",
+                "callback_data": f"pf_ch:{cid}",
+                "style": style,
+            }
+        ])
+
+    rows.append([
+        {"text": "🔙 সব ক্যাটাগরি", "callback_data": "pf_menu", "style": "primary"},
+        {"text": "🏠 মেইন মেনু", "callback_data": "main_menu", "style": "primary"},
+    ])
+    send_message(chat_id, "\n".join(lines), reply_markup=inline_keyboard(rows))
+
+
+def show_post_filter_active_channels(chat_id) -> None:
+    channels = db.list_channels()
     filters_map = db.list_channel_filters()
     name_counts: dict[str, int] = {}
     for ch in channels:
         nm = resolve_channel_name(ch)
         name_counts[nm] = name_counts.get(nm, 0) + 1
 
-    normal_channels = [
-        ch for ch in channels
-        if not (filters_map.get(ch["chat_id"]) and db.has_filter_rules(filters_map.get(ch["chat_id"])))
-    ]
-    if not normal_channels:
-        send_message(
-            chat_id,
-            "✅ তোমার সব চ্যানেলেই পোস্ট ফিল্টার যুক্ত আছে। যেকোনো চ্যানেল এডিট করতে নিচের লিস্ট থেকে সিলেক্ট করো।",
-        )
+    filtered = []
+    for ch in channels:
+        flt = filters_map.get(ch["chat_id"])
+        if flt and db.has_filter_rules(flt):
+            filtered.append((ch, flt))
+
+    if not filtered:
+        send_message(chat_id, "এখনো কোনো চ্যানেলে পোস্ট ফিল্টার যোগ করা হয়নি। ক্যাটাগরি থেকে নির্দিষ্ট চ্যানেল সিলেক্ট করো।")
         show_post_filter_menu(chat_id)
         return
 
     lines = [
-        "➕ কোন নির্দিষ্ট চ্যানেলে পোস্ট ফিল্টার যোগ করবে?\n",
-        f"নিচে নরমাল মোডে থাকা {len(normal_channels)}টি চ্যানেল দেখানো হচ্ছে।",
-        "যেকোনো ১টি চ্যানেল সিলেক্ট করো — ফিল্টারটি শুধুমাত্র ওই চ্যানেলেই কাজ করবে (ক্যাটাগরির অন্য চ্যানেলে নয়):",
+        f"⭐ ফিল্টার যুক্ত চ্যানেলসমূহ ({len(filtered)} টি)\n",
+        "শুধুমাত্র নিচের চ্যানেলগুলোতে কাস্টম পোস্ট ফিল্টার যুক্ত আছে (বাকি সব চ্যানেল নরমাল):",
     ]
     rows = []
-    for ch in normal_channels:
+    for ch, flt in filtered:
         cid = ch["chat_id"]
         label = _channel_short_label(ch, name_counts)
+        cat_lbl = _cat_display(ch.get("category") or db.DEFAULT_CATEGORY)
+        badge, style = _filter_summary_badge(flt)
+        mark, _ = _channel_filter_mark(flt)
+        lines.append(f"• {mark} {label} (📁 {cat_lbl}) — {badge}")
         rows.append([
             {
-                "text": f"📢 {label}",
+                "text": f"{mark} {label} — {badge}",
                 "callback_data": f"pf_ch:{cid}",
-                "style": "primary",
+                "style": style,
             }
         ])
+
     rows.append([
-        {"text": "🔙 ফিল্টার লিস্ট", "callback_data": "pf_menu", "style": "primary"},
+        {"text": "🔙 সব ক্যাটাগরি", "callback_data": "pf_menu", "style": "primary"},
         {"text": "🏠 মেইন মেনু", "callback_data": "main_menu", "style": "primary"},
     ])
     send_message(chat_id, "\n".join(lines), reply_markup=inline_keyboard(rows))
@@ -1484,6 +1571,7 @@ def show_post_filter_copy_picker(chat_id, src_channel_id: str) -> None:
         return
 
     channels = db.list_channels()
+    filters_map = db.list_channel_filters()
     name_counts: dict[str, int] = {}
     for ch in channels:
         nm = resolve_channel_name(ch)
@@ -1504,9 +1592,10 @@ def show_post_filter_copy_picker(chat_id, src_channel_id: str) -> None:
     for ch in targets:
         cid = ch["chat_id"]
         label = _channel_short_label(ch, name_counts)
+        mark, _ = _channel_filter_mark(filters_map.get(cid))
         rows.append([
             {
-                "text": f"📢 {label}",
+                "text": f"{mark} {label}",
                 "callback_data": f"pf_cp:{src_channel_id}:{cid}",
                 "style": "primary",
             }
@@ -1521,6 +1610,8 @@ def show_post_filter_copy_picker(chat_id, src_channel_id: str) -> None:
 def show_channel_post_filter_hub(chat_id, channel_id: str) -> None:
     ch = db.get_channel(channel_id)
     ch_name = resolve_channel_name(ch if ch else channel_id)
+    ch_cat = db.norm_category(ch.get("category") if ch else None)
+    ch_cat_id = db.get_category_id(ch_cat)
     flt = db.get_channel_filter(channel_id)
     has_rules = db.has_filter_rules(flt)
     enabled = bool(flt.get("enabled")) if flt else False
@@ -1542,7 +1633,7 @@ def show_channel_post_filter_hub(chat_id, channel_id: str) -> None:
     lines = [
         f"🎛️ পোস্ট ফিল্টার — 📢 {ch_name}\n",
         f"🆔 চ্যানেল ID: {channel_id}",
-        "🎯 প্রযোজ্য: শুধুমাত্র এই চ্যানেলে (অন্য কোনো চ্যানেলে নয়)",
+        "🎯 প্রযোজ্য: শুধুমাত্র এই চ্যানেলে (ক্যাটাগরির অন্য চ্যানেলে নয়)",
         f"📌 স্ট্যাটাস: {status_txt}\n",
         f"📌 হেডার বদল: {h_state}",
     ]
@@ -1574,8 +1665,8 @@ def show_channel_post_filter_hub(chat_id, channel_id: str) -> None:
         ])
 
     rows.append([
-        {"text": "🔙 ফিল্টার লিস্ট", "callback_data": "pf_menu", "style": "primary"},
-        {"text": "🏠 মেইন মেনু", "callback_data": "main_menu", "style": "primary"},
+        {"text": f"🔙 📁 {_truncate(_cat_display(ch_cat), 16)}", "callback_data": f"pf_cat:{ch_cat_id}", "style": "primary"},
+        {"text": "🎛️ সব ক্যাটাগরি", "callback_data": "pf_menu", "style": "primary"},
     ])
     send_message(chat_id, "\n".join(lines), reply_markup=inline_keyboard(rows))
 
@@ -2095,13 +2186,18 @@ def handle_callback(cq: dict) -> None:
         show_category_quality_hub(chat_id, cat_id)
 
     # ---------- per-channel post filter callbacks ----------
-    elif data == "pf_menu":
+    elif data in ("pf_menu", "pf_add_pick"):
         _clear_schedule_pending(chat_id)
         show_post_filter_menu(chat_id)
 
-    elif data == "pf_add_pick":
+    elif data == "pf_active":
         _clear_schedule_pending(chat_id)
-        show_post_filter_add_picker(chat_id)
+        show_post_filter_active_channels(chat_id)
+
+    elif data.startswith("pf_cat:"):
+        cat_id = _safe_int(data.split(":", 1)[1]) or 0
+        _clear_schedule_pending(chat_id)
+        show_post_filter_category_channels(chat_id, cat_id)
 
     elif data.startswith("pf_copy:"):
         src_id = data.split(":", 1)[1]
@@ -2231,13 +2327,16 @@ def handle_callback(cq: dict) -> None:
 
     elif data.startswith("pf_clr:"):
         ch_id = data.split(":", 1)[1]
-        ch_name = resolve_channel_name(ch_id)
+        ch = db.get_channel(ch_id)
+        ch_name = resolve_channel_name(ch if ch else ch_id)
+        ch_cat = db.norm_category(ch.get("category") if ch else None)
+        ch_cat_id = db.get_category_id(ch_cat)
         db.clear_channel_filter(ch_id)
         send_message(
             chat_id,
             f"🗑️ 📢 {ch_name} থেকে পোস্ট ফিল্টার সরানো হয়েছে — এখন এই চ্যানেলে সাধারণভাবে (নরমাল) পোস্ট যাবে ✅",
         )
-        show_post_filter_menu(chat_id)
+        show_post_filter_category_channels(chat_id, ch_cat_id)
 
     # ---------- analytics & queue manager callbacks ----------
     elif data == "analytics_menu":
